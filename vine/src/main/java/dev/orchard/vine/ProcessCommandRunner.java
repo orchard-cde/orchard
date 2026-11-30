@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -12,33 +13,50 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Runs one child process to completion: feeds its stdin, drains its stdout and stderr, enforces the
- * timeout, and turns the outcome into a result or an {@link IOException}. The local and SSH runners
- * differ only in how they build the process and what the messages call it.
+ * A {@link CommandRunner} that runs each command as a child process: feeds its stdin, drains its
+ * stdout and stderr, enforces the timeout, and turns the outcome into a result or an
+ * {@link IOException}. Subclasses say how to build the process and what messages call it.
  *
  * <p>Each pipe has its own virtual thread. Reading stdout or stderr only after the child exits
  * deadlocks any child that writes more than the OS pipe buffer, and writing stdin from the caller's
  * thread would block once the child stops reading, so the caller could never reach its timeout and
  * kill the child.
  */
-final class ProcessExecution {
+public abstract class ProcessCommandRunner implements CommandRunner {
 
-    private static final Logger log = LoggerFactory.getLogger(ProcessExecution.class);
+    private static final Logger log = LoggerFactory.getLogger(ProcessCommandRunner.class);
+    private static final long DEFAULT_TIMEOUT_SECONDS = 60;
     private static final long GRACE_MS = 2_000L;
     private static final int STDERR_CAPTURE_CAP_BYTES = 64 * 1024;
 
     private final String label;
 
     /** @param label what messages call the command, such as {@code Local command} */
-    ProcessExecution(String label) {
+    protected ProcessCommandRunner(String label) {
         this.label = label;
     }
 
-    /** Runs the process and returns its stdout; {@code stdin}, when non-null, is written and closed. */
-    String run(ProcessBuilder builder, String command, byte[] stdin, long timeoutSeconds)
-        throws IOException, InterruptedException {
+    /** The process that runs {@code command}; stdin, stdout and stderr are left as pipes. */
+    protected abstract ProcessBuilder process(String command);
+
+    @Override
+    public String execute(String command) throws IOException, InterruptedException {
+        return execute(command, DEFAULT_TIMEOUT_SECONDS);
+    }
+
+    @Override
+    public String execute(String command, long timeoutSeconds) throws IOException, InterruptedException {
+        return run(command, null, timeoutSeconds);
+    }
+
+    @Override
+    public String execute(String command, byte[] stdin, long timeoutSeconds) throws IOException, InterruptedException {
+        return run(command, Objects.requireNonNull(stdin, "stdin"), timeoutSeconds);
+    }
+
+    private String run(String command, byte[] stdin, long timeoutSeconds) throws IOException, InterruptedException {
         log.debug("Executing {}: {}", label, command);
-        Process process = builder.start();
+        Process process = process(command).start();
         Feed feed = stdin == null ? null : new Feed(process, stdin);
         StringBuffer stdout = new StringBuffer();
         StringBuffer stderr = new StringBuffer();
@@ -56,11 +74,12 @@ final class ProcessExecution {
         return stdout.toString();
     }
 
-    /** Runs the process, handing each stdout line to {@code lineConsumer}; a consumer that throws kills the child. */
-    void stream(ProcessBuilder builder, String command, Consumer<String> lineConsumer, long timeoutSeconds)
+    /** Hands each stdout line to {@code lineConsumer} as it arrives; a consumer that throws kills the child. */
+    @Override
+    public void executeStreaming(String command, Consumer<String> lineConsumer, long timeoutSeconds)
         throws IOException, InterruptedException {
         log.debug("Streaming {}: {}", label, command);
-        Process process = builder.start();
+        Process process = process(command).start();
         AtomicReference<Throwable> consumerFailure = new AtomicReference<>();
         Thread stdoutReader = Thread.ofVirtual().name("exec-stdout").start(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
