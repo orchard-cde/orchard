@@ -73,7 +73,7 @@ subprojects {
         testImplementation(platform("org.junit:junit-bom:6.1.3"))
         testImplementation("org.junit.jupiter:junit-jupiter")
         testImplementation("org.mockito:mockito-core:5.25.0")
-        testImplementation("org.mockito:mockito-junit-jupiter:5.24.0")
+        testImplementation("org.mockito:mockito-junit-jupiter:5.25.0")
         testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     }
 
