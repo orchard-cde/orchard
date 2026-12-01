@@ -39,7 +39,9 @@ buildscript {
     }
 }
 
-apply plugin: 'org.openrewrite.rewrite'
+// By class, not by id: a plugin on a script plugin's own buildscript classpath is not found by id
+// when the script is applied from the root build ("Plugin with id ... not found").
+apply plugin: org.openrewrite.gradle.RewritePlugin
 
 repositories {
     exclusiveContent {
