@@ -53,9 +53,13 @@ are served only to Moderne customers and return 403, so the active recipes use n
 Then:
 
 ```bash
-./gradlew rewriteDryRun   # report under build/reports/rewrite/
-./gradlew rewriteRun      # apply the active recipes
+./gradlew --no-parallel rewriteDryRun   # report under build/reports/rewrite/
+./gradlew --no-parallel rewriteRun      # apply the active recipes
 ```
+
+`--no-parallel` matters: the rewrite tasks resolve every subproject's classpath from the root
+project, which Gradle refuses under parallel execution, and the plugin then parses without
+those dependencies.
 
 The weekly `OpenRewrite` workflow runs the same tasks with the organisation's `CGP_USERNAME` and
 `CGP_ACCESS_TOKEN` secrets and opens a pull request with the result.
