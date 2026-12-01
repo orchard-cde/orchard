@@ -2,7 +2,7 @@ plugins {
     java
     id("org.springframework.boot") version "4.2.0" apply false
     id("io.spring.dependency-management") version "1.1.7" apply false
-    id("org.graalvm.buildtools.native") version "1.1.19" apply false
+    id("org.graalvm.buildtools.native") version "1.1.20" apply false
     id("me.champeau.jmh") version "0.7.4" apply false
 }
 
@@ -41,8 +41,8 @@ subprojects {
         testImplementation("org.assertj:assertj-core:3.27.7")
         testImplementation(platform("org.junit:junit-bom:6.1.3"))
         testImplementation("org.junit.jupiter:junit-jupiter")
-        testImplementation("org.mockito:mockito-core:5.24.0")
-        testImplementation("org.mockito:mockito-junit-jupiter:5.24.0")
+        testImplementation("org.mockito:mockito-core:5.25.0")
+        testImplementation("org.mockito:mockito-junit-jupiter:5.25.0")
         testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     }
 

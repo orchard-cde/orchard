@@ -19,7 +19,7 @@ dependencies {
 
     "integrationTestImplementation"("info.picocli:picocli:4.7.7")
     "integrationTestImplementation"("org.assertj:assertj-core:3.27.7")
-    "integrationTestImplementation"("org.awaitility:awaitility:4.3.0")
+    "integrationTestImplementation"("org.awaitility:awaitility:4.4.0")
     "integrationTestImplementation"(platform("org.junit:junit-bom:6.1.3"))
     "integrationTestImplementation"("org.junit.jupiter:junit-jupiter")
     "integrationTestRuntimeOnly"("org.junit.platform:junit-platform-launcher")
@@ -33,7 +33,7 @@ dependencies {
     "integrationTestImplementation"("org.testcontainers:testcontainers:2.0.5")
     "integrationTestImplementation"("org.testcontainers:testcontainers-junit-jupiter:2.0.5")
     "integrationTestImplementation"("org.testcontainers:testcontainers-localstack:2.0.5")
-    "integrationTestImplementation"(platform("software.amazon.awssdk:bom:2.59.5"))
+    "integrationTestImplementation"(platform("software.amazon.awssdk:bom:2.59.10"))
     "integrationTestImplementation"("software.amazon.awssdk:ec2")
     "integrationTestImplementation"("software.amazon.awssdk:url-connection-client")
     implementation(project(":trellis"))
