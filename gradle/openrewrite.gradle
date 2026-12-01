@@ -1,0 +1,71 @@
+// OpenRewrite wiring, applied from build.gradle.kts only when codegenomePassword is set, so a
+// build without the token never touches the Code Genome Project. OpenRewrite publishes there now,
+// not to Maven Central; the repository is exclusive for org.openrewrite* and io.moderne* so stale
+// Central releases are never picked. Credentials and the licence boundary: CONTRIBUTING.md.
+
+buildscript {
+    repositories {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = 'codegenome'
+                    url = 'https://artifacts.codegenomeproject.org/maven'
+                    credentials {
+                        username = providers.gradleProperty('codegenomeUsername').get()
+                        password = providers.gradleProperty('codegenomePassword').get()
+                    }
+                }
+            }
+            filter {
+                includeGroupAndSubgroups('org.openrewrite')
+                includeGroupAndSubgroups('io.moderne')
+            }
+        }
+        mavenCentral()
+    }
+    dependencies {
+        // Pinned on purpose: a floating plugin version lets an upstream release break this build
+        // with no commit of ours. Bump deliberately.
+        classpath 'org.openrewrite:plugin:7.44.1'
+    }
+}
+
+// By class: a plugin on a script plugin's own classpath is not found by id from the root build.
+apply plugin: org.openrewrite.gradle.RewritePlugin
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'codegenome'
+                url = 'https://artifacts.codegenomeproject.org/maven'
+                credentials {
+                    username = providers.gradleProperty('codegenomeUsername').get()
+                    password = providers.gradleProperty('codegenomePassword').get()
+                }
+            }
+        }
+        filter {
+            includeGroupAndSubgroups('org.openrewrite')
+            includeGroupAndSubgroups('io.moderne')
+        }
+    }
+}
+
+rewrite {
+    activeRecipe(
+        // DependencyCleanup (rewrite.yml) stays inactive: re-running it removes versionless
+        // declarations that are still needed.
+        'dev.orchard.BestPractices',
+    )
+    // Force explicit imports (no wildcard folding); see dev.orchard.Style in rewrite.yml.
+    // Without this, OrderImports folds into star imports and collides with JUnit 6's
+    // org.junit.jupiter.api.MediaType, breaking compilation of the E2E tests.
+    activeStyle('dev.orchard.Style')
+    exportDatatables = true
+}
+
+dependencies {
+    rewrite platform('org.openrewrite.recipe:rewrite-recipe-bom:latest.release')
+    rewrite 'org.openrewrite.recipe:rewrite-java-dependencies'
+}

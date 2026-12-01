@@ -32,13 +32,21 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6.4.1
 
+      # --no-parallel: the rewrite tasks resolve every subproject's classpath from the root project;
+      # under parallel execution Gradle refuses and the plugin parses without those dependencies.
       - name: Dry run
         if: ${{ inputs.dry_run }}
-        run: ./gradlew rewriteDryRun
+        run: ./gradlew --no-parallel rewriteDryRun
+        env:
+          ORG_GRADLE_PROJECT_codegenomeUsername: ${{ secrets.CGP_USERNAME }}
+          ORG_GRADLE_PROJECT_codegenomePassword: ${{ secrets.CGP_ACCESS_TOKEN }}
 
       - name: Apply recipes
         if: ${{ !inputs.dry_run }}
-        run: ./gradlew rewriteRun
+        run: ./gradlew --no-parallel rewriteRun
+        env:
+          ORG_GRADLE_PROJECT_codegenomeUsername: ${{ secrets.CGP_USERNAME }}
+          ORG_GRADLE_PROJECT_codegenomePassword: ${{ secrets.CGP_ACCESS_TOKEN }}
 
       - name: Upload dry run report
         if: ${{ inputs.dry_run }}
@@ -58,7 +66,6 @@ jobs:
             Automated changes from the OpenRewrite weekly recipe run.
 
             Recipes applied:
-            - `dev.orchard.DependencyCleanup`
             - `dev.orchard.BestPractices`
           branch: openrewrite/auto
           delete-branch: true
