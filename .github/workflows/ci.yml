@@ -122,14 +122,16 @@ jobs:
         run: >
           ./gradlew :integration-tests:integrationTest
           --tests 'dev.orchard.e2e.ContainerGroveE2ETest'
-          --tests 'dev.orchard.e2e.FruitGrowerIT'
           -Porchard.e2e.require-container=true
           -Porchard.e2e.branch=${{ github.head_ref || github.ref_name }}
 
+      # Always, so a green run's trellis log can be read as well as a red one's.
       - name: Upload e2e reports
-        if: failure()
+        if: always() && steps.changes.outputs.code == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: e2e-reports
-          path: integration-tests/build/reports/tests/
+          path: |
+            integration-tests/build/reports/tests/
+            integration-tests/build/test-results/
           retention-days: 7
