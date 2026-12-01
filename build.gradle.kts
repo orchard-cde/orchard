@@ -3,44 +3,14 @@ plugins {
     id("org.springframework.boot") version "4.2.0" apply false
     id("io.spring.dependency-management") version "1.1.7" apply false
     id("org.graalvm.buildtools.native") version "1.1.19" apply false
-    // Pinned, not "latest.release": 7.41.0 depends on org.openrewrite:rewrite-bom:8.91.0, which was
-    // never published (latest on Maven Central is 8.90.4), so every Gradle invocation failed to
-    // resolve. A floating plugin version means an upstream mistake breaks this build with no commit
-    // of ours. Bump deliberately.
-    id("org.openrewrite.rewrite") version "7.39.0"
     id("me.champeau.jmh") version "0.7.4" apply false
 }
 
-rewrite {
-    activeRecipe(
-        // DependencyCleanup was run once to remove redundant BOM pins (see commit history).
-        // It is kept in rewrite.yml for reference but is NOT active — re-running it would
-        // remove versionless dependency declarations that are still needed.
-        "dev.orchard.BestPractices",
-    )
-    // Force explicit imports (no wildcard folding) — see dev.orchard.Style in rewrite.yml.
-    // Without this, OrderImports folds into star imports and collides with JUnit 6's
-    // org.junit.jupiter.api.MediaType, breaking compilation of the E2E tests.
-    activeStyle("dev.orchard.Style")
-    // TEMPORARY (tracked by #152): CommonStaticAnalysis' MinimumSwitchCases recipe throws
-    // IndexOutOfBoundsException on pattern-matching switches (case Type x ->), which aborts the
-    // whole run. These two files are the only ones using that idiom. The bug is already fixed
-    // upstream in rewrite-static-analysis; once a release with the fix lands (picked up
-    // automatically via latest.release), drop this exclusion block. Note: this excludes the files
-    // from ALL active recipes, and a third file adopting a pattern switch will re-break the run.
-    exclusion(
-        "greenhouse/**/ImageBuilder.java",
-        "nursery/**/FruitGrower.java",
-    )
-    setExportDatatables(true)
-}
-
-dependencies {
-    rewrite("org.openrewrite.recipe:rewrite-java-dependencies")
-    rewrite(platform("org.openrewrite.recipe:rewrite-recipe-bom:latest.release"))
-    rewrite("org.openrewrite.recipe:rewrite-spring")
-    rewrite("org.openrewrite.recipe:rewrite-static-analysis")
-    rewrite("org.openrewrite.recipe:rewrite-testing-frameworks")
+// OpenRewrite is opt-in. Its artifacts live on the Code Genome Project repository, which needs a
+// download token, so gradle/openrewrite.gradle is applied only when the token is present and every
+// other build never touches that repository. See CONTRIBUTING.md.
+if (providers.gradleProperty("codegenomePassword").isPresent) {
+    apply(from = "gradle/openrewrite.gradle")
 }
 
 allprojects {

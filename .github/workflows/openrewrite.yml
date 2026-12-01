@@ -35,10 +35,16 @@ jobs:
       - name: Dry run
         if: ${{ inputs.dry_run }}
         run: ./gradlew rewriteDryRun
+        env:
+          ORG_GRADLE_PROJECT_codegenomeUsername: orchard
+          ORG_GRADLE_PROJECT_codegenomePassword: ${{ secrets.CGP_ACCESS_TOKEN }}
 
       - name: Apply recipes
         if: ${{ !inputs.dry_run }}
         run: ./gradlew rewriteRun
+        env:
+          ORG_GRADLE_PROJECT_codegenomeUsername: orchard
+          ORG_GRADLE_PROJECT_codegenomePassword: ${{ secrets.CGP_ACCESS_TOKEN }}
 
       - name: Upload dry run report
         if: ${{ inputs.dry_run }}
@@ -58,7 +64,6 @@ jobs:
             Automated changes from the OpenRewrite weekly recipe run.
 
             Recipes applied:
-            - `dev.orchard.DependencyCleanup`
             - `dev.orchard.BestPractices`
           branch: openrewrite/auto
           delete-branch: true

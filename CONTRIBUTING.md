@@ -29,3 +29,28 @@ yet available), build it locally from the sibling `orchard-ui/` checkout:
 ./gradlew :backend:nativeCompile
 cp backend/build/native/nativeCompile/orchard-ui-backend ~/.orchard/bin/
 ```
+
+## Code cleanup with OpenRewrite
+
+OpenRewrite artifacts are published by the [Code Genome Project](https://codegenomeproject.org/),
+which requires a download token. The plugin is therefore opt-in: `build.gradle.kts` applies
+`gradle/openrewrite.gradle` only when the `codegenomePassword` Gradle property is set, and a build
+without it never contacts that repository.
+
+To run the recipes locally, sign in to the Code Genome Project, create a download token, and add
+it to `~/.gradle/gradle.properties`. The username is not checked; any value works.
+
+```properties
+codegenomeUsername=orchard
+codegenomePassword=<your download token>
+```
+
+Then:
+
+```bash
+./gradlew rewriteDryRun   # report under build/reports/rewrite/
+./gradlew rewriteRun      # apply the active recipes
+```
+
+The weekly `OpenRewrite` workflow runs the same tasks with the organisation's `CGP_ACCESS_TOKEN`
+secret and opens a pull request with the result.

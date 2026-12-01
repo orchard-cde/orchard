@@ -1,0 +1,93 @@
+// OpenRewrite wiring. build.gradle.kts applies this script only when the codegenomePassword
+// Gradle property is present, so a build without it (contributors, fork pull requests,
+// Dependabot) never touches the Code Genome Project repository.
+//
+// OpenRewrite releases moved from Maven Central and the Gradle Plugin Portal to the Code Genome
+// Project (https://codegenomeproject.org/) in August 2026. The repository is declared as
+// exclusive for the org.openrewrite and io.moderne groups: nothing else resolves from it, and
+// those groups never fall back to Maven Central, whose last OpenRewrite releases are stale.
+//
+// Credentials are the Gradle properties codegenomeUsername (any value) and codegenomePassword
+// (a Code Genome Project download token). Locally they go in ~/.gradle/gradle.properties; the
+// weekly workflow passes them as ORG_GRADLE_PROJECT_* environment variables. See CONTRIBUTING.md.
+
+buildscript {
+    repositories {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = 'codegenome'
+                    url = 'https://artifacts.codegenomeproject.org/maven'
+                    credentials {
+                        username = providers.gradleProperty('codegenomeUsername').getOrElse('orchard')
+                        password = providers.gradleProperty('codegenomePassword').get()
+                    }
+                }
+            }
+            filter {
+                includeGroupAndSubgroups('org.openrewrite')
+                includeGroupAndSubgroups('io.moderne')
+            }
+        }
+        mavenCentral()
+    }
+    dependencies {
+        // Pinned on purpose: a floating plugin version lets an upstream release break this build
+        // with no commit of ours. Bump deliberately.
+        classpath 'org.openrewrite:plugin:7.44.1'
+    }
+}
+
+apply plugin: 'org.openrewrite.rewrite'
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'codegenome'
+                url = 'https://artifacts.codegenomeproject.org/maven'
+                credentials {
+                    username = providers.gradleProperty('codegenomeUsername').getOrElse('orchard')
+                    password = providers.gradleProperty('codegenomePassword').get()
+                }
+            }
+        }
+        filter {
+            includeGroupAndSubgroups('org.openrewrite')
+            includeGroupAndSubgroups('io.moderne')
+        }
+    }
+}
+
+rewrite {
+    activeRecipe(
+        // DependencyCleanup was run once to remove redundant BOM pins (see commit history).
+        // It is kept in rewrite.yml for reference but is NOT active: re-running it would
+        // remove versionless dependency declarations that are still needed.
+        'dev.orchard.BestPractices',
+    )
+    // Force explicit imports (no wildcard folding); see dev.orchard.Style in rewrite.yml.
+    // Without this, OrderImports folds into star imports and collides with JUnit 6's
+    // org.junit.jupiter.api.MediaType, breaking compilation of the E2E tests.
+    activeStyle('dev.orchard.Style')
+    // TEMPORARY (tracked by #152): CommonStaticAnalysis' MinimumSwitchCases recipe threw
+    // IndexOutOfBoundsException on pattern-matching switches (case Type x ->), which aborted the
+    // whole run. The fix is released in rewrite-static-analysis, and rewrite-recipe-bom's
+    // latest.release moves again now that it resolves from the Code Genome Project, so run
+    // rewriteDryRun without this block and drop it if the run stays green. Note: this excludes
+    // the files from ALL active recipes, and other files already use pattern switches without
+    // being listed here.
+    exclusion(
+        'greenhouse/**/ImageBuilder.java',
+        'nursery/**/FruitGrower.java',
+    )
+    exportDatatables = true
+}
+
+dependencies {
+    rewrite platform('org.openrewrite.recipe:rewrite-recipe-bom:latest.release')
+    rewrite 'org.openrewrite.recipe:rewrite-java-dependencies'
+    rewrite 'org.openrewrite.recipe:rewrite-spring'
+    rewrite 'org.openrewrite.recipe:rewrite-static-analysis'
+    rewrite 'org.openrewrite.recipe:rewrite-testing-frameworks'
+}
