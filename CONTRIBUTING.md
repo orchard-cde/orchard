@@ -38,12 +38,17 @@ which requires a download token. The plugin is therefore opt-in: `build.gradle.k
 without it never contacts that repository.
 
 To run the recipes locally, sign in to the Code Genome Project, copy the download token it shows,
-and add it to `~/.gradle/gradle.properties` with the email you signed in with:
+and add it to `~/.gradle/gradle.properties`. The username is not validated; the email you signed
+in with is the convention:
 
 ```properties
 codegenomeUsername=<your sign-in email>
 codegenomePassword=<your download token>
 ```
+
+A personal token serves only the Apache-2.0 modules. Modules under the Moderne Source Available
+License, such as `rewrite-static-analysis`, `rewrite-testing-frameworks` and `rewrite-spring`,
+are served only to Moderne customers and return 403, so the active recipes use none of them.
 
 Then:
 

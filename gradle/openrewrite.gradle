@@ -7,10 +7,14 @@
 // exclusive for the org.openrewrite and io.moderne groups: nothing else resolves from it, and
 // those groups never fall back to Maven Central, whose last OpenRewrite releases are stale.
 //
-// Credentials are the Gradle properties codegenomeUsername (the Code Genome Project sign-in
-// email) and codegenomePassword (its download token). Locally they go in
+// Credentials are the Gradle properties codegenomeUsername (not validated; the account email by
+// convention) and codegenomePassword (a Code Genome Project download token). Locally they go in
 // ~/.gradle/gradle.properties; the weekly workflow passes them as ORG_GRADLE_PROJECT_*
 // environment variables. See CONTRIBUTING.md.
+//
+// Only Apache-2.0 modules are used. Modules under the Moderne Source Available License
+// (rewrite-static-analysis, rewrite-testing-frameworks, rewrite-spring and what they pull in)
+// are served only to Moderne customers; a personal token gets 403 Forbidden on their jars.
 
 buildscript {
     repositories {
@@ -73,24 +77,10 @@ rewrite {
     // Without this, OrderImports folds into star imports and collides with JUnit 6's
     // org.junit.jupiter.api.MediaType, breaking compilation of the E2E tests.
     activeStyle('dev.orchard.Style')
-    // TEMPORARY (tracked by #152): CommonStaticAnalysis' MinimumSwitchCases recipe threw
-    // IndexOutOfBoundsException on pattern-matching switches (case Type x ->), which aborted the
-    // whole run. The fix is released in rewrite-static-analysis, and rewrite-recipe-bom's
-    // latest.release moves again now that it resolves from the Code Genome Project, so run
-    // rewriteDryRun without this block and drop it if the run stays green. Note: this excludes
-    // the files from ALL active recipes, and other files already use pattern switches without
-    // being listed here.
-    exclusion(
-        'greenhouse/**/ImageBuilder.java',
-        'nursery/**/FruitGrower.java',
-    )
     exportDatatables = true
 }
 
 dependencies {
     rewrite platform('org.openrewrite.recipe:rewrite-recipe-bom:latest.release')
     rewrite 'org.openrewrite.recipe:rewrite-java-dependencies'
-    rewrite 'org.openrewrite.recipe:rewrite-spring'
-    rewrite 'org.openrewrite.recipe:rewrite-static-analysis'
-    rewrite 'org.openrewrite.recipe:rewrite-testing-frameworks'
 }

@@ -16,13 +16,14 @@ recipeList:
       groupId: com.fasterxml.jackson.datatype
       artifactId: jackson-datatype-jsr310
 ---
+# Only recipes from the Apache-2.0 OpenRewrite core. CommonStaticAnalysis and
+# JUnit5BestPractices live in modules under the Moderne Source Available License, which the
+# Code Genome Project serves only to Moderne customers (see CONTRIBUTING.md).
 type: specs.openrewrite.org/v1beta/recipe
 name: dev.orchard.BestPractices
 displayName: Orchard best practices
 recipeList:
   - org.openrewrite.gradle.GradleBestPractices
-  - org.openrewrite.java.testing.junit5.JUnit5BestPractices
-  - org.openrewrite.staticanalysis.CommonStaticAnalysis
   - org.openrewrite.java.RemoveUnusedImports
   - org.openrewrite.java.format.EmptyNewlineAtEndOfFile
 ---
@@ -44,10 +45,10 @@ styleConfigs:
         - <blank line>
         - import static all other imports
 ---
-# NOT ACTIVE: This recipe is intentionally excluded from the activeRecipe() list in build.gradle.kts.
-# It is a placeholder for the Spring Boot 4 migration effort tracked in issue #10.
-# To activate: add "dev.orchard.SpringBootMigration" to the rewrite {} block and thoroughly
-# test the result — Spring Boot 4 introduces breaking changes across the whole stack.
+# NOT ACTIVE: This recipe is intentionally excluded from the activeRecipe() list in
+# gradle/openrewrite.gradle. It is a placeholder for the Spring Boot 4 migration effort tracked
+# in issue #10. It needs rewrite-spring, a Moderne Source Available License module that the Code
+# Genome Project serves only to Moderne customers, so it cannot run with the project's token.
 type: specs.openrewrite.org/v1beta/recipe
 name: dev.orchard.SpringBootMigration
 displayName: Migrate to Spring Boot 4 (INACTIVE - see issue #10)
@@ -57,7 +58,9 @@ recipeList:
 # NOT ACTIVE: One-shot migration used to upgrade the integration tests to the
 # Testcontainers 2.x API (LocalStackContainer package move, Service enum removal,
 # getEndpointOverride -> getEndpoint). Activated transiently to run `rewriteRun`,
-# then removed from activeRecipe(). Kept here for reference / re-runnability.
+# then removed from activeRecipe(). Kept here for reference; re-running it needs
+# rewrite-testing-frameworks, a Moderne Source Available License module that the Code Genome
+# Project serves only to Moderne customers.
 # Note: this recipe migrates Java source only — the Gradle dependency coordinate
 # rename (junit-jupiter -> testcontainers-junit-jupiter, localstack ->
 # testcontainers-localstack) is handled directly in integration-tests/build.gradle.kts.
