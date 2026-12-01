@@ -1,20 +1,7 @@
-// OpenRewrite wiring. build.gradle.kts applies this script only when the codegenomePassword
-// Gradle property is present, so a build without it (contributors, fork pull requests,
-// Dependabot) never touches the Code Genome Project repository.
-//
-// OpenRewrite releases moved from Maven Central and the Gradle Plugin Portal to the Code Genome
-// Project (https://codegenomeproject.org/) in August 2026. The repository is declared as
-// exclusive for the org.openrewrite and io.moderne groups: nothing else resolves from it, and
-// those groups never fall back to Maven Central, whose last OpenRewrite releases are stale.
-//
-// Credentials are the Gradle properties codegenomeUsername (not validated; the account email by
-// convention) and codegenomePassword (a Code Genome Project download token). Locally they go in
-// ~/.gradle/gradle.properties; the weekly workflow passes them as ORG_GRADLE_PROJECT_*
-// environment variables. See CONTRIBUTING.md.
-//
-// Only Apache-2.0 modules are used. Modules under the Moderne Source Available License
-// (rewrite-static-analysis, rewrite-testing-frameworks, rewrite-spring and what they pull in)
-// are served only to Moderne customers; a personal token gets 403 Forbidden on their jars.
+// OpenRewrite wiring, applied from build.gradle.kts only when codegenomePassword is set, so a
+// build without the token never touches the Code Genome Project. OpenRewrite publishes there now,
+// not to Maven Central; the repository is exclusive for org.openrewrite* and io.moderne* so stale
+// Central releases are never picked. Credentials and the licence boundary: CONTRIBUTING.md.
 
 buildscript {
     repositories {
@@ -43,8 +30,7 @@ buildscript {
     }
 }
 
-// By class, not by id: a plugin on a script plugin's own buildscript classpath is not found by id
-// when the script is applied from the root build ("Plugin with id ... not found").
+// By class: a plugin on a script plugin's own classpath is not found by id from the root build.
 apply plugin: org.openrewrite.gradle.RewritePlugin
 
 repositories {
@@ -68,9 +54,8 @@ repositories {
 
 rewrite {
     activeRecipe(
-        // DependencyCleanup was run once to remove redundant BOM pins (see commit history).
-        // It is kept in rewrite.yml for reference but is NOT active: re-running it would
-        // remove versionless dependency declarations that are still needed.
+        // DependencyCleanup (rewrite.yml) stays inactive: re-running it removes versionless
+        // declarations that are still needed.
         'dev.orchard.BestPractices',
     )
     // Force explicit imports (no wildcard folding); see dev.orchard.Style in rewrite.yml.

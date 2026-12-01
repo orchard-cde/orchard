@@ -6,9 +6,8 @@ plugins {
     id("me.champeau.jmh") version "0.7.4" apply false
 }
 
-// OpenRewrite is opt-in. Its artifacts live on the Code Genome Project repository, which needs a
-// download token, so gradle/openrewrite.gradle is applied only when the token is present and every
-// other build never touches that repository. See CONTRIBUTING.md.
+// OpenRewrite is opt-in: gradle/openrewrite.gradle needs a Code Genome Project token, so it is
+// applied only when one is present. See CONTRIBUTING.md.
 if (providers.gradleProperty("codegenomePassword").isPresent) {
     apply(from = "gradle/openrewrite.gradle")
 }

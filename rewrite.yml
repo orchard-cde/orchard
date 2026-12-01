@@ -16,9 +16,8 @@ recipeList:
       groupId: com.fasterxml.jackson.datatype
       artifactId: jackson-datatype-jsr310
 ---
-# Only recipes from the Apache-2.0 OpenRewrite core. CommonStaticAnalysis and
-# JUnit5BestPractices live in modules under the Moderne Source Available License, which the
-# Code Genome Project serves only to Moderne customers (see CONTRIBUTING.md).
+# Apache-2.0 core recipes only. CommonStaticAnalysis and JUnit5BestPractices live in MSAL modules
+# the Code Genome Project serves to Moderne customers only (CONTRIBUTING.md).
 type: specs.openrewrite.org/v1beta/recipe
 name: dev.orchard.BestPractices
 displayName: Orchard best practices
@@ -45,25 +44,17 @@ styleConfigs:
         - <blank line>
         - import static all other imports
 ---
-# NOT ACTIVE: This recipe is intentionally excluded from the activeRecipe() list in
-# gradle/openrewrite.gradle. It is a placeholder for the Spring Boot 4 migration effort tracked
-# in issue #10. It needs rewrite-spring, a Moderne Source Available License module that the Code
-# Genome Project serves only to Moderne customers, so it cannot run with the project's token.
+# NOT ACTIVE: placeholder for the Spring Boot 4 migration (#10). Needs rewrite-spring, an MSAL
+# module served to Moderne customers only.
 type: specs.openrewrite.org/v1beta/recipe
 name: dev.orchard.SpringBootMigration
 displayName: Migrate to Spring Boot 4 (INACTIVE - see issue #10)
 recipeList:
   - org.openrewrite.java.spring.boot4.UpgradeSpringBoot_4_0
 ---
-# NOT ACTIVE: One-shot migration used to upgrade the integration tests to the
-# Testcontainers 2.x API (LocalStackContainer package move, Service enum removal,
-# getEndpointOverride -> getEndpoint). Activated transiently to run `rewriteRun`,
-# then removed from activeRecipe(). Kept here for reference; re-running it needs
-# rewrite-testing-frameworks, a Moderne Source Available License module that the Code Genome
-# Project serves only to Moderne customers.
-# Note: this recipe migrates Java source only — the Gradle dependency coordinate
-# rename (junit-jupiter -> testcontainers-junit-jupiter, localstack ->
-# testcontainers-localstack) is handled directly in integration-tests/build.gradle.kts.
+# NOT ACTIVE: one-shot Testcontainers 2.x migration, already applied. Re-running needs
+# rewrite-testing-frameworks (MSAL, customers only). Java source only: the Gradle coordinate
+# renames were done by hand in integration-tests/build.gradle.kts.
 type: specs.openrewrite.org/v1beta/recipe
 name: dev.orchard.TestcontainersMigration
 displayName: Migrate to Testcontainers 2.x API (INACTIVE - run on demand)
