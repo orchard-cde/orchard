@@ -45,11 +45,13 @@ dependencies {
 }
 
 val qemuBaseImage = file("/tmp/orchard/images/ubuntu-22.04-base.qcow2")
+val qemuRequired = providers.gradleProperty("orchard.e2e.require-qemu").map(String::toBoolean).getOrElse(false)
+val qemuImgOnPath = System.getenv("PATH").orEmpty().split(File.pathSeparator).any { File(it, "qemu-img").canExecute() }
 
 val prepareQemuBaseImage = tasks.register<Exec>("prepareQemuBaseImage") {
-    description = "Downloads the QEMU base image used by the integration tests"
+    description = "Downloads the QEMU base image used by the VM integration tests; skipped without qemu-img unless QEMU is required"
     commandLine(rootProject.file("scripts/setup-base-image.sh"), "--image-path", qemuBaseImage.parent)
-    onlyIf { !qemuBaseImage.exists() }
+    onlyIf { !qemuBaseImage.exists() && (qemuRequired || qemuImgOnPath) }
 }
 
 tasks.register<Test>("integrationTest") {
