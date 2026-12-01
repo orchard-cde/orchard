@@ -36,14 +36,14 @@ jobs:
         if: ${{ inputs.dry_run }}
         run: ./gradlew rewriteDryRun
         env:
-          ORG_GRADLE_PROJECT_codegenomeUsername: orchard
+          ORG_GRADLE_PROJECT_codegenomeUsername: ${{ secrets.CGP_USERNAME }}
           ORG_GRADLE_PROJECT_codegenomePassword: ${{ secrets.CGP_ACCESS_TOKEN }}
 
       - name: Apply recipes
         if: ${{ !inputs.dry_run }}
         run: ./gradlew rewriteRun
         env:
-          ORG_GRADLE_PROJECT_codegenomeUsername: orchard
+          ORG_GRADLE_PROJECT_codegenomeUsername: ${{ secrets.CGP_USERNAME }}
           ORG_GRADLE_PROJECT_codegenomePassword: ${{ secrets.CGP_ACCESS_TOKEN }}
 
       - name: Upload dry run report

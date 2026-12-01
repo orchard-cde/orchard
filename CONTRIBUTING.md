@@ -37,11 +37,11 @@ which requires a download token. The plugin is therefore opt-in: `build.gradle.k
 `gradle/openrewrite.gradle` only when the `codegenomePassword` Gradle property is set, and a build
 without it never contacts that repository.
 
-To run the recipes locally, sign in to the Code Genome Project, create a download token, and add
-it to `~/.gradle/gradle.properties`. The username is not checked; any value works.
+To run the recipes locally, sign in to the Code Genome Project, copy the download token it shows,
+and add it to `~/.gradle/gradle.properties` with the email you signed in with:
 
 ```properties
-codegenomeUsername=orchard
+codegenomeUsername=<your sign-in email>
 codegenomePassword=<your download token>
 ```
 
@@ -52,5 +52,5 @@ Then:
 ./gradlew rewriteRun      # apply the active recipes
 ```
 
-The weekly `OpenRewrite` workflow runs the same tasks with the organisation's `CGP_ACCESS_TOKEN`
-secret and opens a pull request with the result.
+The weekly `OpenRewrite` workflow runs the same tasks with the organisation's `CGP_USERNAME` and
+`CGP_ACCESS_TOKEN` secrets and opens a pull request with the result.

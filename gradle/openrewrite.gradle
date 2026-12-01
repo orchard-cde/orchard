@@ -7,9 +7,10 @@
 // exclusive for the org.openrewrite and io.moderne groups: nothing else resolves from it, and
 // those groups never fall back to Maven Central, whose last OpenRewrite releases are stale.
 //
-// Credentials are the Gradle properties codegenomeUsername (any value) and codegenomePassword
-// (a Code Genome Project download token). Locally they go in ~/.gradle/gradle.properties; the
-// weekly workflow passes them as ORG_GRADLE_PROJECT_* environment variables. See CONTRIBUTING.md.
+// Credentials are the Gradle properties codegenomeUsername (the Code Genome Project sign-in
+// email) and codegenomePassword (its download token). Locally they go in
+// ~/.gradle/gradle.properties; the weekly workflow passes them as ORG_GRADLE_PROJECT_*
+// environment variables. See CONTRIBUTING.md.
 
 buildscript {
     repositories {
@@ -19,7 +20,7 @@ buildscript {
                     name = 'codegenome'
                     url = 'https://artifacts.codegenomeproject.org/maven'
                     credentials {
-                        username = providers.gradleProperty('codegenomeUsername').getOrElse('orchard')
+                        username = providers.gradleProperty('codegenomeUsername').get()
                         password = providers.gradleProperty('codegenomePassword').get()
                     }
                 }
@@ -47,7 +48,7 @@ repositories {
                 name = 'codegenome'
                 url = 'https://artifacts.codegenomeproject.org/maven'
                 credentials {
-                    username = providers.gradleProperty('codegenomeUsername').getOrElse('orchard')
+                    username = providers.gradleProperty('codegenomeUsername').get()
                     password = providers.gradleProperty('codegenomePassword').get()
                 }
             }
