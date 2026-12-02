@@ -24,6 +24,11 @@ class QemuConfigTest {
     }
 
     @Test
+    void nullMachineTypeMapping_usesPlotSizesDefault() {
+        assertThat(QemuConfig.builder().machineTypeMapping(null).build().machineTypeMapping()).isEqualTo(PLOT_SIZES);
+    }
+
+    @Test
     void machineType_unmappedCount_fallsBackToSmall() {
         PlotResources small = PlotSizes.DEFAULT.small();
 

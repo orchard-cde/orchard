@@ -2,10 +2,7 @@ package dev.orchard.nursery;
 
 import java.util.Map;
 
-/**
- * Maps a seedling's CPU count to the substrate's shape; the cloud providers consume it today, QEMU and
- * container entries are consumed once {@code GroveProvider.sizes()} reads the instance (cutover).
- */
+/** Maps a seedling's CPU count to the substrate's machine type; an unmapped count gets {@link #defaultMachineType()}. */
 public interface MachineTypes<T> {
 
     Map<Integer, T> machineTypeMapping();

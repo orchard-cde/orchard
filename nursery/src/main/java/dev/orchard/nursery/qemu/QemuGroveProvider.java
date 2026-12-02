@@ -389,7 +389,7 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
 
     @Override
     public void close() {
-        log.info("QEMU provider closing; leaving {} VM(s) running for reattachment on next startup", runningVms.size());
+        log.info("QEMU provider closing; leaving {} VM(s) running", runningVms.size());
         super.close();
     }
 }

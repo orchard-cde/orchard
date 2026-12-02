@@ -1,11 +1,15 @@
 package dev.orchard.nursery.container;
 
+import dev.orchard.core.model.PlotResources;
+import dev.orchard.core.model.PlotSizes;
 import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Configuration for the local container provider: the host directory under which each plot's workspace
@@ -20,6 +24,10 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
     public record MachineShape(int memoryMb) {
     }
 
+    private static final Map<Integer, MachineShape> DEFAULT_MACHINE_TYPES =
+        Stream.of(PlotSizes.DEFAULT.small(), PlotSizes.DEFAULT.medium(), PlotSizes.DEFAULT.large())
+            .collect(Collectors.toUnmodifiableMap(PlotResources::cpuCores, r -> new MachineShape(r.memoryMb())));
+
     public ContainerConfig {
         if (workspaceRoot == null) {
             workspaceRoot = Path.of(System.getProperty("user.home"), ".orchard", "plots");
@@ -28,15 +36,12 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
             engineUrl = null;
         }
         if (machineTypeMapping == null) {
-            machineTypeMapping = Map.of(
-                2, new MachineShape(4096),
-                4, new MachineShape(8192),
-                8, new MachineShape(16384));
+            machineTypeMapping = DEFAULT_MACHINE_TYPES;
         }
     }
 
     @Override
     public MachineShape defaultMachineType() {
-        return new MachineShape(4096);
+        return DEFAULT_MACHINE_TYPES.get(PlotSizes.DEFAULT.small().cpuCores());
     }
 }

@@ -1,15 +1,23 @@
 package dev.orchard.nursery.container;
 
+import dev.orchard.core.model.PlotResources;
+import dev.orchard.core.model.PlotSizes;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ContainerConfigTest {
+
+    private static final Map<Integer, ContainerConfig.MachineShape> PLOT_SIZES =
+        Stream.of(PlotSizes.DEFAULT.small(), PlotSizes.DEFAULT.medium(), PlotSizes.DEFAULT.large())
+            .collect(Collectors.toMap(PlotResources::cpuCores, r -> new ContainerConfig.MachineShape(r.memoryMb())));
 
     private static ContainerConfig bind(Map<String, String> properties) {
         return new Binder(new MapConfigurationPropertySource(properties))
@@ -22,11 +30,9 @@ class ContainerConfigTest {
 
         assertThat(config.workspaceRoot()).isEqualTo(Path.of(System.getProperty("user.home"), ".orchard", "plots"));
         assertThat(config.engineUrl()).isNull();
-        assertThat(config.machineTypeMapping()).isEqualTo(Map.of(
-            2, new ContainerConfig.MachineShape(4096),
-            4, new ContainerConfig.MachineShape(8192),
-            8, new ContainerConfig.MachineShape(16384)));
-        assertThat(config.machineType(3)).isEqualTo(new ContainerConfig.MachineShape(4096));
+        assertThat(config.machineTypeMapping()).isEqualTo(PLOT_SIZES);
+        assertThat(config.machineType(3))
+            .isEqualTo(new ContainerConfig.MachineShape(PlotSizes.DEFAULT.small().memoryMb()));
     }
 
     @Test

@@ -90,6 +90,19 @@ class ProviderConfigurationsTest {
     }
 
     @Test
+    void bind_nullMachineTypeMapping_qemuAndContainerUseTheirDefaults() {
+        Map<String, Object> qemu = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        qemu.put("machineTypeMapping", null);
+        Map<String, Object> container = TestProviderConfigs.full(ProviderType.CONTAINER);
+        container.put("machineTypeMapping", null);
+
+        assertThat(((QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, qemu)).machineTypeMapping())
+            .isEqualTo(QemuConfig.defaults().machineTypeMapping());
+        assertThat(((ContainerConfig) ProviderConfigurations.bind(ProviderType.CONTAINER, container)).machineTypeMapping())
+            .isEqualTo(new ContainerConfig(null, null, null).machineTypeMapping());
+    }
+
+    @Test
     void bind_nestedShapeMissingField_rejectedNamingItsPath() {
         Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
         map.put("machineTypeMapping", Map.of("2", Map.of("memoryMb", "4096")));

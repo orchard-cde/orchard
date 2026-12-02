@@ -1,10 +1,14 @@
 package dev.orchard.nursery.qemu;
 
+import dev.orchard.core.model.PlotResources;
+import dev.orchard.core.model.PlotSizes;
 import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
 import dev.orchard.nursery.SshKeyed;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Configuration for the QEMU seedling provider.
@@ -29,14 +33,20 @@ public record QemuConfig(
     public record MachineShape(int memoryMb, int diskGb) {
     }
 
-    private static final Map<Integer, MachineShape> DEFAULT_MACHINE_TYPES = Map.of(
-        2, new MachineShape(4096, 50),
-        4, new MachineShape(8192, 100),
-        8, new MachineShape(16384, 200));
+    private static final Map<Integer, MachineShape> DEFAULT_MACHINE_TYPES =
+        Stream.of(PlotSizes.DEFAULT.small(), PlotSizes.DEFAULT.medium(), PlotSizes.DEFAULT.large())
+            .collect(Collectors.toUnmodifiableMap(PlotResources::cpuCores,
+                r -> new MachineShape(r.memoryMb(), r.diskGb())));
+
+    public QemuConfig {
+        if (machineTypeMapping == null) {
+            machineTypeMapping = DEFAULT_MACHINE_TYPES;
+        }
+    }
 
     @Override
     public MachineShape defaultMachineType() {
-        return new MachineShape(4096, 50);
+        return DEFAULT_MACHINE_TYPES.get(PlotSizes.DEFAULT.small().cpuCores());
     }
 
     public static QemuConfig defaults() {
