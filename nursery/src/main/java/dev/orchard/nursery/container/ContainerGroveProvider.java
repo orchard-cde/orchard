@@ -33,7 +33,8 @@ import java.util.concurrent.Executors;
  * Grove provider whose substrate is the local machine: a bind-mounted workspace directory and the
  * local docker or podman engine. Plots are reached through a {@link ContainerCommandRunner}.
  */
-public class ContainerGroveProvider extends AbstractGroveProvider<ContainerPlot, ContainerRuntime> {
+public class ContainerGroveProvider extends AbstractGroveProvider<ContainerPlot, ContainerRuntime>
+        implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(ContainerGroveProvider.class);
 
@@ -278,5 +279,11 @@ public class ContainerGroveProvider extends AbstractGroveProvider<ContainerPlot,
 
     private Path plotRoot(UUID id) {
         return config.workspaceRoot().resolve(id.toString());
+    }
+
+    /** The engine runner holds no resources; closing stops the executor accepting work. */
+    @Override
+    public void close() {
+        super.close();
     }
 }
