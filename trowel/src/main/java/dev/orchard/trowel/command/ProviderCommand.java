@@ -5,9 +5,9 @@ import dev.orchard.trowel.client.OrchardClient;
 import dev.orchard.trowel.client.OrchardClient.ProviderInstanceRequest;
 import dev.orchard.trowel.client.OrchardClient.ProviderInstanceResponse;
 import picocli.CommandLine;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,6 +25,8 @@ import java.util.concurrent.Callable;
     }
 )
 public class ProviderCommand implements Callable<Integer> {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     @CommandLine.ParentCommand
     Trowel parent;
@@ -127,7 +129,7 @@ public class ProviderCommand implements Callable<Integer> {
                 System.out.println("type: " + p.type());
                 System.out.println("created: " + p.createdAt());
                 System.out.println("updated: " + p.updatedAt());
-                System.out.println(ConfigArgs.toPrettyJson(p.config()));
+                System.out.println(JSON.writerWithDefaultPrettyPrinter().writeValueAsString(p.config()));
                 return 0;
             } catch (IOException | InterruptedException e) {
                 return failed("show", e);
@@ -135,39 +137,52 @@ public class ProviderCommand implements Callable<Integer> {
         }
     }
 
-    @CommandLine.Command(name = "add", description = "Create a provider instance")
-    public static class Add implements Callable<Integer> {
+    @CommandLine.Command(name = "add", description = "Create a provider instance of the given type")
+    public static class Add {
 
         @CommandLine.ParentCommand
         ProviderCommand parent;
 
-        @CommandLine.Spec
-        CommandLine.Model.CommandSpec spec;
+        @CommandLine.Command(name = "qemu-local", description = "Create a qemu-local instance")
+        int qemuLocal(@CommandLine.Mixin(name = "options") ProviderOptions.QemuLocal options,
+                      @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
+            return create(options, name);
+        }
 
-        @CommandLine.Option(names = "--type", required = true, description = "Provider type id, e.g. container or aws-ec2")
-        String type;
+        @CommandLine.Command(name = "aws-ec2", description = "Create an aws-ec2 instance")
+        int awsEc2(@CommandLine.Mixin(name = "options") ProviderOptions.AwsEc2 options,
+                   @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
+            return create(options, name);
+        }
 
-        @CommandLine.Option(names = "--name", required = true, description = "Unique instance name")
-        String name;
+        @CommandLine.Command(name = "azure-vm", description = "Create an azure-vm instance")
+        int azureVm(@CommandLine.Mixin(name = "options") ProviderOptions.AzureVm options,
+                    @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
+            return create(options, name);
+        }
 
-        @CommandLine.Option(names = "--config", paramLabel = "KEY=VALUE",
-            description = "Config entry; dotted keys nest, an empty value is null (repeatable)")
-        java.util.List<String> pairs = new java.util.ArrayList<>();
+        @CommandLine.Command(name = "gcp-compute", description = "Create a gcp-compute instance")
+        int gcpCompute(@CommandLine.Mixin(name = "options") ProviderOptions.GcpCompute options,
+                       @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
+            return create(options, name);
+        }
 
-        @CommandLine.Option(names = "--config-file", description = "JSON object to start the config from")
-        Path configFile;
+        @CommandLine.Command(name = "container", description = "Create a container instance")
+        int container(@CommandLine.Mixin(name = "options") ProviderOptions.Container options,
+                      @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
+            return create(options, name);
+        }
 
-        @Override
-        public Integer call() {
+        private int create(ProviderOptions options, String name) {
             Map<String, Object> config;
             try {
-                config = ConfigArgs.parse(pairs, configFile == null ? Map.of() : ConfigArgs.readFile(configFile));
+                config = options.toConfig();
             } catch (IllegalArgumentException e) {
-                return badArgument(spec, e.getMessage());
+                return badArgument(options.spec, e.getMessage());
             }
             try {
                 ProviderInstanceResponse created =
-                    parent.client().createProvider(new ProviderInstanceRequest(name, type, config));
+                    parent.client().createProvider(new ProviderInstanceRequest(name, options.type(), config));
                 System.out.println("Created provider instance " + created.id());
                 return 0;
             } catch (IOException | InterruptedException e) {
@@ -176,43 +191,64 @@ public class ProviderCommand implements Callable<Integer> {
         }
     }
 
-    @CommandLine.Command(name = "edit", description = "Rename a provider instance or change its config")
-    public static class Edit implements Callable<Integer> {
+    @CommandLine.Command(name = "edit", description = "Rename a provider instance or change the options given")
+    public static class Edit {
 
         @CommandLine.ParentCommand
         ProviderCommand parent;
 
-        @CommandLine.Spec
-        CommandLine.Model.CommandSpec spec;
+        @CommandLine.Command(name = "qemu-local", description = "Edit a qemu-local instance")
+        int qemuLocal(@CommandLine.Mixin(name = "options") ProviderOptions.QemuLocal options,
+                      @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
+                      @CommandLine.Option(names = "--name", description = "New instance name") String name) {
+            return update(options, idOrName, name);
+        }
 
-        @CommandLine.Parameters(index = "0", paramLabel = "<id-or-name>", description = "Provider instance id or name")
-        String idOrName;
+        @CommandLine.Command(name = "aws-ec2", description = "Edit an aws-ec2 instance")
+        int awsEc2(@CommandLine.Mixin(name = "options") ProviderOptions.AwsEc2 options,
+                   @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
+                   @CommandLine.Option(names = "--name", description = "New instance name") String name) {
+            return update(options, idOrName, name);
+        }
 
-        @CommandLine.Option(names = "--name", description = "New instance name")
-        String name;
+        @CommandLine.Command(name = "azure-vm", description = "Edit an azure-vm instance")
+        int azureVm(@CommandLine.Mixin(name = "options") ProviderOptions.AzureVm options,
+                    @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
+                    @CommandLine.Option(names = "--name", description = "New instance name") String name) {
+            return update(options, idOrName, name);
+        }
 
-        @CommandLine.Option(names = "--config", paramLabel = "KEY=VALUE",
-            description = "Config entry overlaid on the stored config; dotted keys nest, an empty value is null (repeatable)")
-        java.util.List<String> pairs = new java.util.ArrayList<>();
+        @CommandLine.Command(name = "gcp-compute", description = "Edit a gcp-compute instance")
+        int gcpCompute(@CommandLine.Mixin(name = "options") ProviderOptions.GcpCompute options,
+                       @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
+                       @CommandLine.Option(names = "--name", description = "New instance name") String name) {
+            return update(options, idOrName, name);
+        }
 
-        @CommandLine.Option(names = "--config-file", description = "JSON object that replaces the stored config")
-        Path configFile;
+        @CommandLine.Command(name = "container", description = "Edit a container instance")
+        int container(@CommandLine.Mixin(name = "options") ProviderOptions.Container options,
+                      @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
+                      @CommandLine.Option(names = "--name", description = "New instance name") String name) {
+            return update(options, idOrName, name);
+        }
 
-        @Override
-        public Integer call() {
+        private int update(ProviderOptions options, String idOrName, String name) {
             try {
                 OrchardClient client = parent.client();
-                Optional<ProviderInstanceResponse> found = resolve(client, spec, idOrName);
+                Optional<ProviderInstanceResponse> found = resolve(client, options.spec, idOrName);
                 if (found.isEmpty()) {
                     return 2;
                 }
                 ProviderInstanceResponse current = found.get();
+                if (!current.type().equals(options.type())) {
+                    return badArgument(options.spec, current.name() + " is a " + current.type()
+                        + " instance; use 'provider edit " + current.type() + "'");
+                }
                 Map<String, Object> config;
                 try {
-                    Map<String, Object> base = configFile == null ? current.config() : ConfigArgs.readFile(configFile);
-                    config = ConfigArgs.parse(pairs, base);
+                    config = options.toConfig(current.config());
                 } catch (IllegalArgumentException e) {
-                    return badArgument(spec, e.getMessage());
+                    return badArgument(options.spec, e.getMessage());
                 }
                 String newName = name == null ? current.name() : name;
                 client.updateProvider(current.id(), new ProviderInstanceRequest(newName, current.type(), config));

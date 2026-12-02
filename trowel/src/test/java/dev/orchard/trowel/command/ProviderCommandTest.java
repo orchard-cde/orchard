@@ -6,7 +6,6 @@ import dev.orchard.trowel.Trowel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
@@ -14,8 +13,6 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -32,16 +29,18 @@ class ProviderCommandTest {
     private static final String STAMPS = "\"createdAt\":\"2026-12-01T10:00:00Z\",\"updatedAt\":\"2026-12-01T11:00:00Z\"";
     private static final String STORED = "{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"aws\","
         + "\"config\":{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":null}," + STAMPS + "}";
-    private static final String LIST = "[" + STORED + ",{\"id\":\"" + AWS_PROD_ID + "\",\"type\":\"aws-ec2\","
-        + "\"name\":\"aws-prod\",\"config\":{}," + STAMPS + "}]";
+    private static final String EC2_CONFIG = "{\"region\":\"us-east-1\",\"amiId\":\"ami-0abc\","
+        + "\"keyPairName\":\"orchard\",\"securityGroupId\":\"sg-0abc\",\"subnetId\":\"subnet-0abc\","
+        + "\"machineTypeMapping\":{\"2\":\"t3.small\"},\"ipMode\":\"AUTO\",\"sshKeyPath\":null}";
+    private static final String STORED_EC2 = "{\"id\":\"" + AWS_PROD_ID + "\",\"type\":\"aws-ec2\","
+        + "\"name\":\"aws-prod\",\"config\":" + EC2_CONFIG + "," + STAMPS + "}";
+    private static final String LIST = "[" + STORED + "," + STORED_EC2 + "]";
     private static final String CREATED = "{\"id\":\"" + CREATED_ID + "\",\"type\":\"aws-ec2\",\"name\":\"x\","
         + "\"config\":{}," + STAMPS + "}";
     private static final String BAD_REQUEST =
-        "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"container config: unknown property 'bogus'\"}";
+        "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"container config: workspaceRoot is not writable\"}";
 
     private HttpServer server;
-    private final AtomicReference<String> method = new AtomicReference<>();
-    private final AtomicReference<String> path = new AtomicReference<>();
     private final AtomicReference<String> body = new AtomicReference<>();
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile String listBody = LIST;
@@ -59,15 +58,13 @@ class ProviderCommandTest {
             String p = exchange.getRequestURI().getPath();
             String b = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             requests.add(m + " " + p);
-            method.set(m);
-            path.set(p);
             body.set(b);
             if (badRequest && !m.equals("GET")) {
                 respond(exchange, 400, BAD_REQUEST);
             } else if (m.equals("GET") && p.equals(BASE)) {
                 respond(exchange, 200, listBody);
             } else if (m.equals("GET")) {
-                respond(exchange, 200, STORED);
+                respond(exchange, 200, p.endsWith(AWS_PROD_ID) ? STORED_EC2 : STORED);
             } else if (m.equals("POST")) {
                 respond(exchange, 201, CREATED);
             } else if (m.equals("PUT")) {
@@ -190,60 +187,200 @@ class ProviderCommandTest {
     }
 
     @Test
-    void add_sendsComposedBodyAndPrintsId() {
-        int exit = run("add", "--type", "aws-ec2", "--name", "x",
-            "--config", "region=us-east-1", "--config", "machineTypeMapping.2=t3.small");
+    void add_awsEc2_sendsEveryFieldAndNestedMachineTypes() {
+        int exit = run("add", "aws-ec2", "--name", "sandbox", "--region", "us-east-1", "--ami-id", "ami-0abc",
+            "--key-pair-name", "orchard", "--security-group-id", "sg-0abc", "--subnet-id", "subnet-0abc",
+            "--ip-mode", "PRIVATE", "--ssh-key-path", "/home/me/.ssh/k",
+            "--machine-type", "cpu-count=2,type=t3.small", "--machine-type", "type=t3.medium,cpu-count=4");
 
         assertThat(exit).isZero();
         assertThat(requests).containsExactly("POST " + BASE);
-        assertThat(body.get()).isEqualTo("{\"name\":\"x\",\"type\":\"aws-ec2\","
-            + "\"config\":{\"region\":\"us-east-1\",\"machineTypeMapping\":{\"2\":\"t3.small\"}}}");
+        assertThat(body.get()).isEqualTo("{\"name\":\"sandbox\",\"type\":\"aws-ec2\",\"config\":{"
+            + "\"region\":\"us-east-1\",\"amiId\":\"ami-0abc\",\"keyPairName\":\"orchard\","
+            + "\"securityGroupId\":\"sg-0abc\",\"subnetId\":\"subnet-0abc\","
+            + "\"machineTypeMapping\":{\"2\":\"t3.small\",\"4\":\"t3.medium\"},"
+            + "\"ipMode\":\"PRIVATE\",\"sshKeyPath\":\"/home/me/.ssh/k\"}}");
         assertThat(stdout()).isEqualTo("Created provider instance " + CREATED_ID + System.lineSeparator());
     }
 
     @Test
-    void add_configFileThenPairs(@TempDir Path dir) throws Exception {
-        Path file = dir.resolve("c.json");
-        Files.writeString(file, "{\"region\":\"eu-west-1\",\"subnetId\":\"subnet-1\"}");
-
-        int exit = run("add", "--type", "aws-ec2", "--name", "x",
-            "--config-file", file.toString(), "--config", "region=us-east-1");
+    void add_container_omittedOptionalsSendNull() {
+        int exit = run("add", "container", "--name", "local", "--workspace-root", "/srv/plots");
 
         assertThat(exit).isZero();
         assertThat(requests).containsExactly("POST " + BASE);
-        assertThat(body.get()).isEqualTo("{\"name\":\"x\",\"type\":\"aws-ec2\","
-            + "\"config\":{\"region\":\"us-east-1\",\"subnetId\":\"subnet-1\"}}");
+        assertThat(body.get()).isEqualTo("{\"name\":\"local\",\"type\":\"container\",\"config\":{"
+            + "\"workspaceRoot\":\"/srv/plots\",\"engineUrl\":null,\"machineTypeMapping\":null}}");
     }
 
     @Test
-    void edit_fetchesThenPutsOverlay() {
-        int exit = run("edit", "aws", "--config", "workspaceRoot=/srv/plots");
+    void add_qemu_machineTypeNestedShape() {
+        int exit = run("add", "qemu-local", "--name", "lab",
+            "--qemu-binary", "/usr/bin/qemu-system-aarch64", "--qemu-img-binary", "/usr/bin/qemu-img",
+            "--base-image-path", "/var/lib/orchard/base.qcow2", "--vm-storage-path", "/var/lib/orchard/vms",
+            "--cloud-init-template-path", "/etc/orchard/cloud-init.yaml",
+            "--ssh-port-range-start", "10022", "--ssh-port-range-end", "10099", "--vnc-port-range-start", "5900",
+            "--no-enable-kvm", "--ssh-public-key", "ssh-ed25519 AAAA", "--serial-output", "file",
+            "--auto-provision", "--machine-type", "cpu-count=2,memory-mb=4096,disk-gb=50");
 
         assertThat(exit).isZero();
-        assertThat(requests).containsExactly(
-            "GET " + BASE, "PUT " + BASE + "/" + AWS_ID);
-        assertThat(body.get())
-            .contains("\"engineUrl\":null")
-            .isEqualTo("{\"name\":\"aws\",\"type\":\"container\","
-                + "\"config\":{\"workspaceRoot\":\"/srv/plots\",\"engineUrl\":null}}");
-        assertThat(stdout()).isEqualTo("Updated aws" + System.lineSeparator());
+        assertThat(requests).containsExactly("POST " + BASE);
+        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"qemu-local\",\"config\":{"
+            + "\"qemuBinary\":\"/usr/bin/qemu-system-aarch64\",\"qemuImgBinary\":\"/usr/bin/qemu-img\","
+            + "\"baseImagePath\":\"/var/lib/orchard/base.qcow2\",\"vmStoragePath\":\"/var/lib/orchard/vms\","
+            + "\"cloudInitTemplatePath\":\"/etc/orchard/cloud-init.yaml\","
+            + "\"sshPortRangeStart\":\"10022\",\"sshPortRangeEnd\":\"10099\",\"vncPortRangeStart\":\"5900\","
+            + "\"machineTypeMapping\":{\"2\":{\"memoryMb\":\"4096\",\"diskGb\":\"50\"}},"
+            + "\"enableKvm\":\"false\",\"sshPublicKey\":\"ssh-ed25519 AAAA\",\"serialOutput\":\"file\","
+            + "\"autoProvision\":\"true\",\"sshKeyPath\":null}}");
     }
 
     @Test
-    void edit_configFileThenPairs_replacesStored(@TempDir Path dir) throws Exception {
-        Path file = dir.resolve("c.json");
-        Files.writeString(file, "{\"engineUrl\":\"unix:///run/podman.sock\"}");
-
-        int exit = run("edit", AWS_ID, "--name", "local",
-            "--config-file", file.toString(), "--config", "network=orchard");
+    void add_gcpCompute_sendsEveryField() {
+        int exit = run("add", "gcp-compute", "--name", "g", "--project", "p", "--zone", "us-central1-a",
+            "--image-family", "ubuntu-2204-lts", "--image-project", "ubuntu-os-cloud",
+            "--machine-type", "cpu-count=8,type=e2-standard-8");
 
         assertThat(exit).isZero();
-        assertThat(requests).containsExactly("GET " + BASE + "/" + AWS_ID, "PUT " + BASE + "/" + AWS_ID);
-        assertThat(body.get())
-            .doesNotContain("workspaceRoot")
-            .isEqualTo("{\"name\":\"local\",\"type\":\"container\","
-                + "\"config\":{\"engineUrl\":\"unix:///run/podman.sock\",\"network\":\"orchard\"}}");
-        assertThat(stdout()).isEqualTo("Updated local" + System.lineSeparator());
+        assertThat(body.get()).isEqualTo("{\"name\":\"g\",\"type\":\"gcp-compute\",\"config\":{"
+            + "\"project\":\"p\",\"zone\":\"us-central1-a\",\"machineTypeMapping\":{\"8\":\"e2-standard-8\"},"
+            + "\"imageFamily\":\"ubuntu-2204-lts\",\"imageProject\":\"ubuntu-os-cloud\"}}");
+    }
+
+    @Test
+    void add_azureVm_sendsEveryField() {
+        int exit = run("add", "azure-vm", "--name", "az", "--subscription-id", "s", "--resource-group", "g",
+            "--location", "eastus");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"az\",\"type\":\"azure-vm\",\"config\":{"
+            + "\"subscriptionId\":\"s\",\"resourceGroup\":\"g\",\"location\":\"eastus\",\"machineTypeMapping\":null}}");
+    }
+
+    @Test
+    void add_missingRequiredOption_exit2_noRequest() {
+        int exit = run("add", "aws-ec2", "--name", "sandbox", "--region", "us-east-1", "--ami-id", "ami-0abc",
+            "--key-pair-name", "orchard", "--security-group-id", "sg-0abc");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr())
+            .startsWith("missing required options: --subnet-id, --ip-mode" + System.lineSeparator())
+            .contains("Usage:");
+    }
+
+    @Test
+    void add_missingFlag_namesBothForms() {
+        int exit = run("add", "qemu-local", "--name", "lab",
+            "--qemu-binary", "q", "--qemu-img-binary", "i", "--base-image-path", "b", "--vm-storage-path", "v",
+            "--cloud-init-template-path", "c", "--ssh-port-range-start", "1", "--ssh-port-range-end", "2",
+            "--vnc-port-range-start", "3", "--ssh-public-key", "k", "--serial-output", "s", "--auto-provision");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith("missing required option: --[no-]enable-kvm" + System.lineSeparator());
+    }
+
+    @Test
+    void add_machineTypeMissingPart_exit2() {
+        int exit = run("add", "container", "--name", "local", "--workspace-root", "/srv/plots",
+            "--machine-type", "cpu-count=2");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith("--machine-type: missing part 'memory-mb' in 'cpu-count=2'");
+    }
+
+    @Test
+    void add_machineTypeBadCpuCount_exit2() {
+        int exit = run("add", "azure-vm", "--name", "az", "--subscription-id", "s", "--resource-group", "g",
+            "--location", "eastus", "--machine-type", "cpu-count=two,type=Standard_B2s");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith(
+            "--machine-type: cpu-count must be an integer, got 'two' in 'cpu-count=two,type=Standard_B2s'");
+    }
+
+    @Test
+    void add_machineTypePartOfAnotherType_exit2() {
+        int exit = run("add", "container", "--name", "local", "--workspace-root", "/srv/plots",
+            "--machine-type", "cpu-count=2,memory-mb=4096,disk-gb=50");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith(
+            "--machine-type: unknown part 'disk-gb' in 'cpu-count=2,memory-mb=4096,disk-gb=50'");
+    }
+
+    @Test
+    void add_withoutType_exit2_noRequest() {
+        int exit = run("add", "--name", "x");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+    }
+
+    @Test
+    void edit_sendsOnlyGivenOptionsOverStored() {
+        int exit = run("edit", "aws-ec2", "aws-prod", "--region", "eu-west-1", "--name", "prod");
+
+        assertThat(exit).isZero();
+        assertThat(requests).containsExactly("GET " + BASE, "PUT " + BASE + "/" + AWS_PROD_ID);
+        assertThat(body.get()).isEqualTo("{\"name\":\"prod\",\"type\":\"aws-ec2\","
+            + "\"config\":" + EC2_CONFIG.replace("us-east-1", "eu-west-1") + "}");
+        assertThat(stdout()).isEqualTo("Updated prod" + System.lineSeparator());
+    }
+
+    @Test
+    void edit_storedNullRetained() {
+        int exit = run("edit", "container", "aws", "--workspace-root", "/srv/plots");
+
+        assertThat(exit).isZero();
+        assertThat(requests).containsExactly("GET " + BASE, "PUT " + BASE + "/" + AWS_ID);
+        assertThat(body.get()).isEqualTo("{\"name\":\"aws\",\"type\":\"container\","
+            + "\"config\":{\"workspaceRoot\":\"/srv/plots\",\"engineUrl\":null}}");
+    }
+
+    @Test
+    void edit_clearEngineUrl_sendsNull() {
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"local\","
+            + "\"config\":{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":\"unix:///run/podman.sock\"}," + STAMPS + "}]";
+
+        int exit = run("edit", "container", "local", "--clear-engine-url");
+
+        assertThat(exit).isZero();
+        assertThat(requests).containsExactly("GET " + BASE, "PUT " + BASE + "/" + AWS_ID);
+        assertThat(body.get()).isEqualTo("{\"name\":\"local\",\"type\":\"container\","
+            + "\"config\":{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":null}}");
+    }
+
+    @Test
+    void edit_valueAndClear_exit2_noPut() {
+        int exit = run("edit", "container", "aws", "--engine-url", "tcp://h:2375", "--clear-engine-url");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).containsExactly("GET " + BASE);
+        assertThat(stderr()).startsWith("--engine-url and --clear-engine-url are mutually exclusive");
+    }
+
+    @Test
+    void edit_wrongType_exit2_noPut() {
+        int exit = run("edit", "aws-ec2", "aws", "--region", "eu-west-1");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).containsExactly("GET " + BASE);
+        assertThat(stderr()).startsWith("aws is a container instance; use 'provider edit container'");
+    }
+
+    @Test
+    void edit_machineTypeReplacesWholeMapping() {
+        int exit = run("edit", "aws-ec2", AWS_PROD_ID, "--machine-type", "cpu-count=4,type=t3.large");
+
+        assertThat(exit).isZero();
+        assertThat(requests).containsExactly("GET " + BASE + "/" + AWS_PROD_ID, "PUT " + BASE + "/" + AWS_PROD_ID);
+        assertThat(body.get()).isEqualTo("{\"name\":\"aws-prod\",\"type\":\"aws-ec2\",\"config\":"
+            + EC2_CONFIG.replace("{\"2\":\"t3.small\"}", "{\"4\":\"t3.large\"}") + "}");
     }
 
     @Test
@@ -259,22 +396,12 @@ class ProviderCommandTest {
     void serverBadRequest_printsBodyExit1() {
         badRequest = true;
 
-        int exit = run("add", "--type", "container", "--name", "x", "--config", "bogus=1");
+        int exit = run("edit", "container", "aws", "--workspace-root", "/srv/plots");
 
         assertThat(exit).isEqualTo(1);
-        assertThat(requests).containsExactly("POST " + BASE);
-        assertThat(body.get()).contains("\"bogus\":\"1\"");
+        assertThat(requests).containsExactly("GET " + BASE, "PUT " + BASE + "/" + AWS_ID);
         assertThat(stderr())
-            .startsWith("Failed to create provider instance: Server returned 400: ")
-            .contains("container config: unknown property 'bogus'");
-    }
-
-    @Test
-    void add_badPair_exit2_noRequest() {
-        int exit = run("add", "--type", "aws-ec2", "--name", "x", "--config", "region");
-
-        assertThat(exit).isEqualTo(2);
-        assertThat(requests).isEmpty();
-        assertThat(stderr()).contains("expected KEY=VALUE, got 'region'");
+            .startsWith("Failed to update provider instance: Server returned 400: ")
+            .contains("container config: workspaceRoot is not writable");
     }
 }

@@ -1,0 +1,355 @@
+package dev.orchard.trowel.command;
+
+import picocli.CommandLine;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+@CommandLine.Command
+abstract class ProviderOptions {
+
+    @CommandLine.Spec(CommandLine.Spec.Target.MIXEE)
+    CommandLine.Model.CommandSpec spec;
+
+    abstract void collect(Fields fields);
+
+    String type() {
+        return spec.name();
+    }
+
+    Map<String, Object> toConfig() {
+        Fields fields = new Fields(true);
+        collect(fields);
+        if (!fields.missing.isEmpty()) {
+            throw new IllegalArgumentException("missing required option"
+                + (fields.missing.size() > 1 ? "s" : "") + ": " + String.join(", ", fields.missing));
+        }
+        return fields.values;
+    }
+
+    Map<String, Object> toConfig(Map<String, Object> stored) {
+        Fields fields = new Fields(false);
+        collect(fields);
+        Map<String, Object> config = new LinkedHashMap<>(stored);
+        config.putAll(fields.values);
+        return config;
+    }
+
+    static final class Fields {
+
+        private final boolean complete;
+        private final Map<String, Object> values = new LinkedHashMap<>();
+        private final List<String> missing = new ArrayList<>();
+
+        private Fields(boolean complete) {
+            this.complete = complete;
+        }
+
+        void required(String field, Object value) {
+            if (value != null) {
+                values.put(field, value.toString());
+            } else if (complete) {
+                missing.add("--" + kebab(field));
+            }
+        }
+
+        void flag(String field, Boolean value) {
+            if (value != null) {
+                values.put(field, value.toString());
+            } else if (complete) {
+                missing.add("--[no-]" + kebab(field));
+            }
+        }
+
+        void nullable(String field, Object value, boolean clear) {
+            if (value != null && clear) {
+                throw new IllegalArgumentException(
+                    "--" + kebab(field) + " and --clear-" + kebab(field) + " are mutually exclusive");
+            }
+            if (value != null) {
+                values.put(field, value.toString());
+            } else if (complete || clear) {
+                values.put(field, null);
+            }
+        }
+
+        void machineTypes(List<String> entries, MachineTypes syntax) {
+            if (!entries.isEmpty()) {
+                values.put("machineTypeMapping", syntax.parse(entries));
+            } else if (complete) {
+                values.put("machineTypeMapping", null);
+            }
+        }
+
+        private static String kebab(String field) {
+            return field.replaceAll("([A-Z])", "-$1").toLowerCase();
+        }
+    }
+
+    static final class MachineTypes {
+
+        static final MachineTypes INSTANCE_TYPE = new MachineTypes(List.of("type"), false);
+        static final MachineTypes QEMU_SHAPE = new MachineTypes(List.of("memory-mb", "disk-gb"), true);
+        static final MachineTypes CONTAINER_SHAPE = new MachineTypes(List.of("memory-mb"), true);
+
+        private static final String CPU_COUNT = "cpu-count";
+
+        private final List<String> parts;
+        private final boolean shape;
+
+        private MachineTypes(List<String> parts, boolean shape) {
+            this.parts = parts;
+            this.shape = shape;
+        }
+
+        Map<String, Object> parse(List<String> entries) {
+            Map<String, Object> mapping = new LinkedHashMap<>();
+            for (String entry : entries) {
+                Map<String, String> given = new LinkedHashMap<>();
+                for (String part : entry.split(",", -1)) {
+                    int eq = part.indexOf('=');
+                    String key = eq < 0 ? part : part.substring(0, eq);
+                    if (eq < 0 || !(key.equals(CPU_COUNT) || parts.contains(key))) {
+                        throw invalid("unknown part '" + key + "'", entry);
+                    }
+                    if (given.put(key, part.substring(eq + 1)) != null) {
+                        throw invalid("duplicate part '" + key + "'", entry);
+                    }
+                }
+                String cpuCount = Integer.toString(integer(given, CPU_COUNT, entry));
+                if (mapping.containsKey(cpuCount)) {
+                    throw invalid("cpu-count " + cpuCount + " given twice", entry);
+                }
+                mapping.put(cpuCount, shape ? shapeOf(given, entry) : string(given, parts.getFirst(), entry));
+            }
+            return mapping;
+        }
+
+        private Map<String, Object> shapeOf(Map<String, String> given, String entry) {
+            Map<String, Object> shapeMap = new LinkedHashMap<>();
+            for (String part : parts) {
+                shapeMap.put(camel(part), Integer.toString(integer(given, part, entry)));
+            }
+            return shapeMap;
+        }
+
+        private static String camel(String part) {
+            int dash = part.indexOf('-');
+            return dash < 0 ? part
+                : part.substring(0, dash) + Character.toUpperCase(part.charAt(dash + 1)) + part.substring(dash + 2);
+        }
+
+        private static String string(Map<String, String> given, String part, String entry) {
+            String value = given.get(part);
+            if (value == null || value.isEmpty()) {
+                throw invalid("missing part '" + part + "'", entry);
+            }
+            return value;
+        }
+
+        private static int integer(Map<String, String> given, String part, String entry) {
+            String value = string(given, part, entry);
+            try {
+                return Integer.parseInt(value);
+            } catch (NumberFormatException e) {
+                throw invalid(part + " must be an integer, got '" + value + "'", entry);
+            }
+        }
+
+        private static IllegalArgumentException invalid(String problem, String entry) {
+            return new IllegalArgumentException("--machine-type: " + problem + " in '" + entry + "'");
+        }
+    }
+
+    static final class QemuLocal extends ProviderOptions {
+
+        @CommandLine.Option(names = "--qemu-binary", description = "qemu-system binary")
+        Path qemuBinary;
+
+        @CommandLine.Option(names = "--qemu-img-binary", description = "qemu-img binary")
+        Path qemuImgBinary;
+
+        @CommandLine.Option(names = "--base-image-path", description = "Base VM image")
+        Path baseImagePath;
+
+        @CommandLine.Option(names = "--vm-storage-path", description = "Directory for VM overlays")
+        Path vmStoragePath;
+
+        @CommandLine.Option(names = "--cloud-init-template-path", description = "cloud-init template")
+        Path cloudInitTemplatePath;
+
+        @CommandLine.Option(names = "--ssh-port-range-start", description = "First host SSH port")
+        Integer sshPortRangeStart;
+
+        @CommandLine.Option(names = "--ssh-port-range-end", description = "Last host SSH port")
+        Integer sshPortRangeEnd;
+
+        @CommandLine.Option(names = "--vnc-port-range-start", description = "First VNC port")
+        Integer vncPortRangeStart;
+
+        @CommandLine.Option(names = "--machine-type", paramLabel = "cpu-count=N,memory-mb=N,disk-gb=N",
+            description = "VM shape for a CPU count (repeatable); omitted on add uses the defaults")
+        List<String> machineTypes = new ArrayList<>();
+
+        @CommandLine.Option(names = "--enable-kvm", negatable = true, description = "Use KVM acceleration")
+        Boolean enableKvm;
+
+        @CommandLine.Option(names = "--ssh-public-key", description = "Public key injected into VMs")
+        String sshPublicKey;
+
+        @CommandLine.Option(names = "--serial-output", description = "Serial console output target")
+        String serialOutput;
+
+        @CommandLine.Option(names = "--auto-provision", negatable = true,
+            description = "Provision the base image when missing")
+        Boolean autoProvision;
+
+        @CommandLine.Option(names = "--ssh-key-path", description = "Orchard private SSH key")
+        Path sshKeyPath;
+
+        @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null")
+        boolean clearSshKeyPath;
+
+        @Override
+        void collect(Fields f) {
+            f.required("qemuBinary", qemuBinary);
+            f.required("qemuImgBinary", qemuImgBinary);
+            f.required("baseImagePath", baseImagePath);
+            f.required("vmStoragePath", vmStoragePath);
+            f.required("cloudInitTemplatePath", cloudInitTemplatePath);
+            f.required("sshPortRangeStart", sshPortRangeStart);
+            f.required("sshPortRangeEnd", sshPortRangeEnd);
+            f.required("vncPortRangeStart", vncPortRangeStart);
+            f.machineTypes(machineTypes, MachineTypes.QEMU_SHAPE);
+            f.flag("enableKvm", enableKvm);
+            f.required("sshPublicKey", sshPublicKey);
+            f.required("serialOutput", serialOutput);
+            f.flag("autoProvision", autoProvision);
+            f.nullable("sshKeyPath", sshKeyPath, clearSshKeyPath);
+        }
+    }
+
+    static final class AwsEc2 extends ProviderOptions {
+
+        enum IpMode { AUTO, PUBLIC, PRIVATE }
+
+        @CommandLine.Option(names = "--region", description = "AWS region, e.g. us-east-1")
+        String region;
+
+        @CommandLine.Option(names = "--ami-id", description = "Base VM image")
+        String amiId;
+
+        @CommandLine.Option(names = "--key-pair-name", description = "EC2 key pair matching --ssh-key-path")
+        String keyPairName;
+
+        @CommandLine.Option(names = "--security-group-id", description = "Security group allowing SSH")
+        String securityGroupId;
+
+        @CommandLine.Option(names = "--subnet-id", description = "VPC subnet")
+        String subnetId;
+
+        @CommandLine.Option(names = "--machine-type", paramLabel = "cpu-count=N,type=T",
+            description = "Instance type for a CPU count (repeatable); omitted on add uses the defaults")
+        List<String> machineTypes = new ArrayList<>();
+
+        @CommandLine.Option(names = "--ip-mode", description = "One of ${COMPLETION-CANDIDATES}")
+        IpMode ipMode;
+
+        @CommandLine.Option(names = "--ssh-key-path", description = "Orchard private SSH key")
+        Path sshKeyPath;
+
+        @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null")
+        boolean clearSshKeyPath;
+
+        @Override
+        void collect(Fields f) {
+            f.required("region", region);
+            f.required("amiId", amiId);
+            f.required("keyPairName", keyPairName);
+            f.required("securityGroupId", securityGroupId);
+            f.required("subnetId", subnetId);
+            f.machineTypes(machineTypes, MachineTypes.INSTANCE_TYPE);
+            f.required("ipMode", ipMode);
+            f.nullable("sshKeyPath", sshKeyPath, clearSshKeyPath);
+        }
+    }
+
+    static final class AzureVm extends ProviderOptions {
+
+        @CommandLine.Option(names = "--subscription-id", description = "Azure subscription id")
+        String subscriptionId;
+
+        @CommandLine.Option(names = "--resource-group", description = "Resource group for VM management")
+        String resourceGroup;
+
+        @CommandLine.Option(names = "--location", description = "Azure region, e.g. eastus")
+        String location;
+
+        @CommandLine.Option(names = "--machine-type", paramLabel = "cpu-count=N,type=T",
+            description = "VM size for a CPU count (repeatable); omitted on add uses the defaults")
+        List<String> machineTypes = new ArrayList<>();
+
+        @Override
+        void collect(Fields f) {
+            f.required("subscriptionId", subscriptionId);
+            f.required("resourceGroup", resourceGroup);
+            f.required("location", location);
+            f.machineTypes(machineTypes, MachineTypes.INSTANCE_TYPE);
+        }
+    }
+
+    static final class GcpCompute extends ProviderOptions {
+
+        @CommandLine.Option(names = "--project", description = "GCP project id")
+        String project;
+
+        @CommandLine.Option(names = "--zone", description = "GCP zone, e.g. us-central1-a")
+        String zone;
+
+        @CommandLine.Option(names = "--machine-type", paramLabel = "cpu-count=N,type=T",
+            description = "Machine type for a CPU count (repeatable); omitted on add uses the defaults")
+        List<String> machineTypes = new ArrayList<>();
+
+        @CommandLine.Option(names = "--image-family", description = "Image family, e.g. ubuntu-2204-lts")
+        String imageFamily;
+
+        @CommandLine.Option(names = "--image-project", description = "Project hosting the image family")
+        String imageProject;
+
+        @Override
+        void collect(Fields f) {
+            f.required("project", project);
+            f.required("zone", zone);
+            f.machineTypes(machineTypes, MachineTypes.INSTANCE_TYPE);
+            f.required("imageFamily", imageFamily);
+            f.required("imageProject", imageProject);
+        }
+    }
+
+    static final class Container extends ProviderOptions {
+
+        @CommandLine.Option(names = "--workspace-root", description = "Host directory holding plot workspaces")
+        Path workspaceRoot;
+
+        @CommandLine.Option(names = "--engine-url",
+            description = "unix:// or tcp:// engine endpoint; omitted on add uses the environment's engine")
+        String engineUrl;
+
+        @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null")
+        boolean clearEngineUrl;
+
+        @CommandLine.Option(names = "--machine-type", paramLabel = "cpu-count=N,memory-mb=N",
+            description = "Memory for a CPU count (repeatable); omitted on add uses the defaults")
+        List<String> machineTypes = new ArrayList<>();
+
+        @Override
+        void collect(Fields f) {
+            f.required("workspaceRoot", workspaceRoot);
+            f.nullable("engineUrl", engineUrl, clearEngineUrl);
+            f.machineTypes(machineTypes, MachineTypes.CONTAINER_SHAPE);
+        }
+    }
+}

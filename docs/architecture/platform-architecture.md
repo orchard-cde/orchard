@@ -289,7 +289,7 @@ A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.
 | `harvest` | `ProviderConfigSerializer` (config map to and from the JSON column) |
 | `roots` | table `provider_instances` (V1), `ProviderInstanceEntity` (config stored as JSON), `ProviderInstanceRepository` |
 | `trellis` | `ProviderInstanceService` (the only writer of repository and registry), `ProviderInstanceController`, `ProviderReflectionConfig` (native-image hints) |
-| `trowel` | `OrchardClient` provider methods, `ConfigArgs`, `trowel provider` |
+| `trowel` | `OrchardClient` provider methods, `ProviderOptions` (typed per-type options), `trowel provider` |
 
 **Endpoints** (`/api/nursery/providers`; authenticated like every `/api/**` route, enforced by the security chain, not by the handlers):
 

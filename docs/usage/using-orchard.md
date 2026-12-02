@@ -115,39 +115,30 @@ Limitations:
 
 A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), stored in the Trellis database. You create, change, and remove instances with `trowel provider` while the server runs. Planting does not use them yet: it still goes through the provider configured by `orchard.nursery.provider`.
 
+`add` and `edit` take the provider type as a subcommand, then one option per config field, kebab-cased (`sshPortRangeStart` is `--ssh-port-range-start`):
+
 ```bash
-trowel provider add --type container --name local --config workspaceRoot=/srv/plots --config engineUrl= --config machineTypeMapping=
-trowel provider add --type aws-ec2 --name ec2-east --config-file aws.json --config machineTypeMapping.2=t3.small
+trowel provider add container --name local --workspace-root /srv/plots
+trowel provider add aws-ec2 --name ec2-east --region us-east-1 --ami-id ami-0123456789abcdef0 \
+    --key-pair-name orchard --security-group-id sg-0123456789abcdef0 --subnet-id subnet-0123456789abcdef0 \
+    --ip-mode AUTO --ssh-key-path ~/.orchard/keys/orchard \
+    --machine-type cpu-count=2,type=t3.small --machine-type cpu-count=4,type=t3.medium
+trowel provider add qemu-local --name lab --qemu-binary /usr/bin/qemu-system-x86_64 ... \
+    --machine-type cpu-count=2,memory-mb=4096,disk-gb=50
 trowel provider show local
-trowel provider edit local --config workspaceRoot=/srv/plots2 --config machineTypeMapping.2.memoryMb=4096
+trowel provider edit aws-ec2 ec2-east --region eu-west-1
+trowel provider edit container local --clear-engine-url
 trowel provider list
 trowel provider rm local
 ```
 
-`aws.json` holds the whole config; the `--config` pairs are applied on top of it:
-
-```json
-{
-  "region": "us-east-1",
-  "amiId": "ami-0123456789abcdef0",
-  "keyPairName": "orchard",
-  "securityGroupId": "sg-0123456789abcdef0",
-  "subnetId": "subnet-0123456789abcdef0",
-  "machineTypeMapping": { "2": "t3.medium", "4": "t3.xlarge" },
-  "ipMode": "AUTO",
-  "sshKeyPath": null
-}
-```
-
 An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is also `delete` and `rm`.
 
-- Every config field must be present, even when its value is null. The server's 400 names the offending key.
-- Values are strings (`enableKvm=true`, `sshPortRangeStart=10022`); the server parses them per field type. JSON numbers, booleans, and arrays are rejected.
-- `--config KEY=` with an empty value sends JSON null. Null is accepted only on non-primitive fields.
-- A dotted key nests: `machineTypeMapping.2=t3.small` sets key `2` of the `machineTypeMapping` map.
-- `--config-file` is the whole config; `--config` pairs override it key by key.
-- `edit` starts from the stored config (or from `--config-file` if given) and changes only the keys you pass.
-- The type cannot be changed after creation; names are unique (a clash is a 409).
+- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`); omitting one of those sends null. A null `machineTypeMapping` gives `qemu-local` and `container` their default shapes. A missing option is named on stderr and nothing is sent.
+- Booleans are `--enable-kvm`/`--no-enable-kvm` and `--auto-provision`/`--no-auto-provision`; `add qemu-local` needs one form of each. `--ip-mode` takes `AUTO`, `PUBLIC`, or `PRIVATE`.
+- `--machine-type` is repeatable, one CPU count per occurrence, as comma-separated `key=value` parts: `cpu-count=<int>,type=<name>` for `aws-ec2`, `azure-vm`, and `gcp-compute`; `cpu-count=<int>,memory-mb=<int>,disk-gb=<int>` for `qemu-local`; `cpu-count=<int>,memory-mb=<int>` for `container`. A missing, unknown, duplicate, or non-integer part exits 2 and changes nothing.
+- `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path` and `--clear-engine-url` set those fields to null.
+- The type cannot be changed after creation: `edit` with a different type subcommand is refused. Names are unique (a clash is a 409).
 - There is no admin gating yet: any authenticated cultivator can edit instances (issue #276).
 
 ### Config fields
@@ -164,7 +155,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 | `sshPortRangeStart` | int | |
 | `sshPortRangeEnd` | int | |
 | `vncPortRangeStart` | int | |
-| `machineTypeMapping` | map (int → {memoryMb, diskGb}) | Keys are CPU counts; an unmapped count uses the 2-CPU shape; null uses the defaults. |
+| `machineTypeMapping` | map (int → {memoryMb, diskGb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N,disk-gb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
 | `enableKvm` | boolean | |
 | `sshPublicKey` | string | |
 | `serialOutput` | string | |
@@ -180,7 +171,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 | `keyPairName` | string | EC2 key pair for SSH; must match `sshKeyPath`. |
 | `securityGroupId` | string | Must allow SSH (port 22) and application ports. |
 | `subnetId` | string | VPC subnet to launch instances into. |
-| `machineTypeMapping` | map (int → string) | CPU core count to EC2 instance type; an unmapped count falls back to `t3.small`. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the EC2 instance type. An unmapped count falls back to `t3.small`. |
 | `ipMode` | enum (AUTO, PUBLIC, PRIVATE) | `AUTO` prefers the public IP, `PUBLIC` requires one, `PRIVATE` always uses the private IP. |
 | `sshKeyPath` | path | Private key; the `.pub` beside it goes into cloud-init. Nullable: the provider then reports itself unavailable. |
 
@@ -191,7 +182,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 | `subscriptionId` | string | |
 | `resourceGroup` | string | Resource group for VM management. |
 | `location` | string | Azure region, for example `eastus`. |
-| `machineTypeMapping` | map (int → string) | CPU core count to VM size; an unmapped count falls back to `Standard_B2s`. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the VM size. An unmapped count falls back to `Standard_B2s`. |
 
 #### gcp-compute
 
@@ -199,7 +190,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 |-------|------|-------|
 | `project` | string | GCP project ID. |
 | `zone` | string | For example `us-central1-a`. |
-| `machineTypeMapping` | map (int → string) | CPU core count to machine type; an unmapped count falls back to `e2-standard-2`. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the machine type. An unmapped count falls back to `e2-standard-2`. |
 | `imageFamily` | string | For example `ubuntu-2204-lts`. |
 | `imageProject` | string | Project hosting the image family, for example `ubuntu-os-cloud`. |
 
@@ -209,7 +200,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 |-------|------|-------|
 | `workspaceRoot` | path | Host directory under which each plot's workspace lives. |
 | `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
-| `machineTypeMapping` | map (int → {memoryMb}) | Keys are CPU counts; an unmapped count uses the 2-CPU shape; null uses the defaults. |
+| `machineTypeMapping` | map (int → {memoryMb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
 
 ## Connecting to a Grove
 
