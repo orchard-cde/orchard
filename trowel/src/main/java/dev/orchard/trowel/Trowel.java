@@ -26,6 +26,7 @@ import java.util.concurrent.Callable;
         DevServerCommand.class,
         SshKeyCommand.class,
         SecretCommand.class,
+        ProviderCommand.class,
         LoginCommand.class,
         CommandLine.HelpCommand.class
     },
