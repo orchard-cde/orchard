@@ -111,6 +111,104 @@ Limitations:
 - Lifecycle commands (`postCreateCommand`, `postStartCommand`, and the rest) run inside `devcontainer up`, before delivery, and do not see secrets. Neither does a non-login, non-interactive shell such as `sh -c`; use `sh -lc`.
 - A grove blights instead of flourishing without a stored secret it cannot deliver safely: a container plot whose fruit runs with `--ipc=host` (its `/dev/shm` is the host's), and the legacy provisioning path (`orchard.nursery.use-devcontainer-cli=false`), which cannot resolve the remote user.
 
+## Providers
+
+A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), stored in the Trellis database. You create, change, and remove instances with `trowel provider` while the server runs. Planting does not use them yet: it still goes through the provider configured by `orchard.nursery.provider`.
+
+```bash
+trowel provider add --type container --name local --config workspaceRoot=/srv/plots --config engineUrl=
+trowel provider add --type aws-ec2 --name ec2-east --config-file aws.json --config instanceTypeMapping.2=t3.small
+trowel provider show local
+trowel provider edit local --config workspaceRoot=/srv/plots2
+trowel provider list
+trowel provider rm local
+```
+
+`aws.json` holds the whole config; the `--config` pairs are applied on top of it:
+
+```json
+{
+  "region": "us-east-1",
+  "amiId": "ami-0123456789abcdef0",
+  "keyPairName": "orchard",
+  "securityGroupId": "sg-0123456789abcdef0",
+  "subnetId": "subnet-0123456789abcdef0",
+  "instanceTypeMapping": { "2": "t3.medium", "4": "t3.xlarge" },
+  "ipMode": "AUTO",
+  "sshKeyPath": null
+}
+```
+
+An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is also `delete` and `rm`.
+
+- Every config field must be present, even when its value is null. The server's 400 names the offending key.
+- Values are strings (`enableKvm=true`, `sshPortRangeStart=10022`); the server parses them per field type. JSON numbers, booleans, and arrays are rejected.
+- `--config KEY=` with an empty value sends JSON null. Null is accepted only on non-primitive fields.
+- A dotted key nests: `instanceTypeMapping.2=t3.small` sets key `2` of the `instanceTypeMapping` map.
+- `--config-file` is the whole config; `--config` pairs override it key by key.
+- `edit` starts from the stored config (or from `--config-file` if given) and changes only the keys you pass.
+- The type cannot be changed after creation; names are unique (a clash is a 409).
+- There is no admin gating yet: any authenticated cultivator can edit instances (issue #276).
+
+### Config fields
+
+#### qemu-local
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `qemuBinary` | path | |
+| `qemuImgBinary` | path | |
+| `baseImagePath` | path | |
+| `vmStoragePath` | path | |
+| `cloudInitTemplatePath` | path | |
+| `sshPortRangeStart` | int | |
+| `sshPortRangeEnd` | int | |
+| `vncPortRangeStart` | int | |
+| `enableKvm` | boolean | |
+| `sshPublicKey` | string | |
+| `serialOutput` | string | |
+| `autoProvision` | boolean | |
+| `sshKeyPath` | path | |
+
+#### aws-ec2
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `region` | string | For example `us-east-1`. |
+| `amiId` | string | Base VM image; vanilla Ubuntu LTS recommended, cloud-init does the rest. |
+| `keyPairName` | string | EC2 key pair for SSH; must match `sshKeyPath`. |
+| `securityGroupId` | string | Must allow SSH (port 22) and application ports. |
+| `subnetId` | string | VPC subnet to launch instances into. |
+| `instanceTypeMapping` | map (int → string) | CPU core count to EC2 instance type; an unmapped count falls back to `t3.small`. |
+| `ipMode` | enum (AUTO, PUBLIC, PRIVATE) | `AUTO` prefers the public IP, `PUBLIC` requires one, `PRIVATE` always uses the private IP. |
+| `sshKeyPath` | path | Private key; the `.pub` beside it goes into cloud-init. Nullable: the provider then reports itself unavailable. |
+
+#### azure-vm
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `subscriptionId` | string | |
+| `resourceGroup` | string | Resource group for VM management. |
+| `location` | string | Azure region, for example `eastus`. |
+| `vmSizeMapping` | map (int → string) | CPU core count to VM size; an unmapped count falls back to `Standard_B2s`. |
+
+#### gcp-compute
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `project` | string | GCP project ID. |
+| `zone` | string | For example `us-central1-a`. |
+| `machineTypeMapping` | map (int → string) | CPU core count to machine type; an unmapped count falls back to `e2-standard-2`. |
+| `imageFamily` | string | For example `ubuntu-2204-lts`. |
+| `imageProject` | string | Project hosting the image family, for example `ubuntu-os-cloud`. |
+
+#### container
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `workspaceRoot` | path | Host directory under which each plot's workspace lives. |
+| `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
+
 ## Connecting to a Grove
 
 Once a grove reaches FLOURISHING, connect via SSH:
