@@ -103,3 +103,13 @@ CREATE TABLE secrets (
     CONSTRAINT uq_secrets_owner_name UNIQUE (owner, name)
 );
 CREATE INDEX idx_secrets_cultivator ON secrets(cultivator_id);
+
+CREATE TABLE provider_instances (
+    id UUID PRIMARY KEY,
+    name VARCHAR(255) NOT NULL UNIQUE,
+    type VARCHAR(50) NOT NULL,
+    config_json TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+CREATE INDEX idx_provider_instances_type ON provider_instances(type);
