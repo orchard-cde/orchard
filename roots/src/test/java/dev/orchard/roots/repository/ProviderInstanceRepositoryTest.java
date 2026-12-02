@@ -14,6 +14,8 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,7 +62,9 @@ class ProviderInstanceRepositoryTest {
         config.put("tags", List.of("a", "b"));
         config.put("nested", Map.of("key", "value"));
         config.put("absent", null);
-        ProviderInstance saved = instance(uniqueName(), ProviderType.AWS_EC2, config);
+        Instant nanos = Instant.parse("2026-01-01T00:00:00.123456400Z");
+        ProviderInstance saved = new ProviderInstance(
+            UUID.randomUUID(), uniqueName(), ProviderType.AWS_EC2, config, nanos, nanos);
 
         repository.saveAndFlush(ProviderInstanceEntity.fromModel(saved));
 
@@ -69,8 +73,8 @@ class ProviderInstanceRepositoryTest {
         assertThat(loaded.type()).isEqualTo(ProviderType.AWS_EC2);
         assertThat(loaded.config()).isEqualTo(saved.config());
         assertThat(loaded.config()).containsEntry("absent", null);
-        assertThat(loaded.createdAt()).isEqualTo(saved.createdAt());
-        assertThat(loaded.updatedAt()).isEqualTo(saved.updatedAt());
+        assertThat(loaded.createdAt()).isEqualTo(saved.createdAt().truncatedTo(ChronoUnit.MICROS));
+        assertThat(loaded.updatedAt()).isEqualTo(saved.updatedAt().truncatedTo(ChronoUnit.MICROS));
     }
 
     @Test
