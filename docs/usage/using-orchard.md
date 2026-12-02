@@ -117,7 +117,7 @@ A provider instance is a named, runtime-managed configuration of one provider ty
 
 ```bash
 trowel provider add --type container --name local --config workspaceRoot=/srv/plots --config engineUrl=
-trowel provider add --type aws-ec2 --name ec2-east --config-file aws.json --config instanceTypeMapping.2=t3.small
+trowel provider add --type aws-ec2 --name ec2-east --config-file aws.json --config machineTypeMapping.2=t3.small
 trowel provider show local
 trowel provider edit local --config workspaceRoot=/srv/plots2
 trowel provider list
@@ -133,7 +133,7 @@ trowel provider rm local
   "keyPairName": "orchard",
   "securityGroupId": "sg-0123456789abcdef0",
   "subnetId": "subnet-0123456789abcdef0",
-  "instanceTypeMapping": { "2": "t3.medium", "4": "t3.xlarge" },
+  "machineTypeMapping": { "2": "t3.medium", "4": "t3.xlarge" },
   "ipMode": "AUTO",
   "sshKeyPath": null
 }
@@ -144,7 +144,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 - Every config field must be present, even when its value is null. The server's 400 names the offending key.
 - Values are strings (`enableKvm=true`, `sshPortRangeStart=10022`); the server parses them per field type. JSON numbers, booleans, and arrays are rejected.
 - `--config KEY=` with an empty value sends JSON null. Null is accepted only on non-primitive fields.
-- A dotted key nests: `instanceTypeMapping.2=t3.small` sets key `2` of the `instanceTypeMapping` map.
+- A dotted key nests: `machineTypeMapping.2=t3.small` sets key `2` of the `machineTypeMapping` map.
 - `--config-file` is the whole config; `--config` pairs override it key by key.
 - `edit` starts from the stored config (or from `--config-file` if given) and changes only the keys you pass.
 - The type cannot be changed after creation; names are unique (a clash is a 409).
@@ -179,7 +179,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 | `keyPairName` | string | EC2 key pair for SSH; must match `sshKeyPath`. |
 | `securityGroupId` | string | Must allow SSH (port 22) and application ports. |
 | `subnetId` | string | VPC subnet to launch instances into. |
-| `instanceTypeMapping` | map (int → string) | CPU core count to EC2 instance type; an unmapped count falls back to `t3.small`. |
+| `machineTypeMapping` | map (int → string) | CPU core count to EC2 instance type; an unmapped count falls back to `t3.small`. |
 | `ipMode` | enum (AUTO, PUBLIC, PRIVATE) | `AUTO` prefers the public IP, `PUBLIC` requires one, `PRIVATE` always uses the private IP. |
 | `sshKeyPath` | path | Private key; the `.pub` beside it goes into cloud-init. Nullable: the provider then reports itself unavailable. |
 
@@ -190,7 +190,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 | `subscriptionId` | string | |
 | `resourceGroup` | string | Resource group for VM management. |
 | `location` | string | Azure region, for example `eastus`. |
-| `vmSizeMapping` | map (int → string) | CPU core count to VM size; an unmapped count falls back to `Standard_B2s`. |
+| `machineTypeMapping` | map (int → string) | CPU core count to VM size; an unmapped count falls back to `Standard_B2s`. |
 
 #### gcp-compute
 

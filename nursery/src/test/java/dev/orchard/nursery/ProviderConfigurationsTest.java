@@ -39,7 +39,7 @@ class ProviderConfigurationsTest {
         Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2,
             TestProviderConfigs.full(ProviderType.AWS_EC2));
 
-        assertThat(config.instanceTypeMapping().get(2)).isEqualTo("t3.small");
+        assertThat(config.machineTypeMapping().get(2)).isEqualTo("t3.small");
     }
 
     @Test
@@ -152,11 +152,11 @@ class ProviderConfigurationsTest {
     @Test
     void bind_nestedNumberLeaf_namesDottedPath() {
         Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
-        map.put("instanceTypeMapping", Map.of("2", 5));
+        map.put("machineTypeMapping", Map.of("2", 5));
 
         assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
             .isInstanceOf(ProviderConfigurationException.class)
-            .hasMessageContaining("instanceTypeMapping.2");
+            .hasMessageContaining("machineTypeMapping.2");
     }
 
     @Test

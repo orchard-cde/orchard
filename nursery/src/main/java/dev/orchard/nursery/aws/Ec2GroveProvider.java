@@ -67,7 +67,7 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
 
         String userDataBase64 = Ec2UserData.renderBase64(
             publicKey, plot.authorizedKeys(), devcontainerCliConfig.version());
-        String instanceType = config.resolveInstanceType(plot.spec().cpuCores());
+        String instanceType = config.machineType(plot.spec().cpuCores());
 
         Map<String, String> tags = Map.of(
             "Name", "orchard-" + plot.id(),
@@ -184,7 +184,7 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
             log.warn("AWS EC2 provider unavailable: sshKeyPath is null");
             return false;
         }
-        Path publicKeyPath = Path.of(config.sshKeyPath() + ".pub");
+        Path publicKeyPath = config.publicKeyPath();
         if (!Files.isReadable(publicKeyPath)) {
             log.warn("AWS EC2 provider unavailable: public key not readable at {}", publicKeyPath);
             return false;
@@ -209,10 +209,10 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
 
     private String readPublicKey() {
         try {
-            return Files.readString(Path.of(config.sshKeyPath() + ".pub")).trim();
+            return Files.readString(config.publicKeyPath()).trim();
         } catch (Exception e) {
             throw new IllegalStateException(
-                "Failed to read SSH public key at " + config.sshKeyPath() + ".pub", e);
+                "Failed to read SSH public key at " + config.publicKeyPath(), e);
         }
     }
 

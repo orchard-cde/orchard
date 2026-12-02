@@ -60,7 +60,7 @@ class DefaultQemuCommands implements QemuCommands {
             // Resolve SSH public key: config property, then fallback to well-known file
             String sshPubKey = config.sshPublicKey();
             if (sshPubKey == null || sshPubKey.isBlank()) {
-                Path defaultKeyPath = Path.of(config.sshKeyPath() + ".pub");
+                Path defaultKeyPath = config.publicKeyPath();
                 if (Files.exists(defaultKeyPath)) {
                     sshPubKey = Files.readString(defaultKeyPath).trim();
                     log.info("Using SSH public key from {}", defaultKeyPath);

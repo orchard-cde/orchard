@@ -192,12 +192,12 @@ class ProviderCommandTest {
     @Test
     void add_sendsComposedBodyAndPrintsId() {
         int exit = run("add", "--type", "aws-ec2", "--name", "x",
-            "--config", "region=us-east-1", "--config", "instanceTypeMapping.2=t3.small");
+            "--config", "region=us-east-1", "--config", "machineTypeMapping.2=t3.small");
 
         assertThat(exit).isZero();
         assertThat(requests).containsExactly("POST " + BASE);
         assertThat(body.get()).isEqualTo("{\"name\":\"x\",\"type\":\"aws-ec2\","
-            + "\"config\":{\"region\":\"us-east-1\",\"instanceTypeMapping\":{\"2\":\"t3.small\"}}}");
+            + "\"config\":{\"region\":\"us-east-1\",\"machineTypeMapping\":{\"2\":\"t3.small\"}}}");
         assertThat(stdout()).isEqualTo("Created provider instance " + CREATED_ID + System.lineSeparator());
     }
 

@@ -16,7 +16,7 @@ class ProviderInstanceTest {
     private static Map<String, Object> nestedConfig(Map<String, Object> mapping) {
         Map<String, Object> config = new HashMap<>();
         config.put("region", "us-east-1");
-        config.put("instanceTypeMapping", mapping);
+        config.put("machineTypeMapping", mapping);
         return config;
     }
 
@@ -42,7 +42,7 @@ class ProviderInstanceTest {
         mapping.put("small", "changed");
         mapping.put("large", "t3.large");
 
-        assertThat(instance.config()).containsEntry("instanceTypeMapping", Map.of("small", "t3.small"));
+        assertThat(instance.config()).containsEntry("machineTypeMapping", Map.of("small", "t3.small"));
     }
 
     @Test
@@ -51,7 +51,7 @@ class ProviderInstanceTest {
             nestedConfig(new HashMap<>(Map.of("small", "t3.small"))));
 
         @SuppressWarnings("unchecked")
-        Map<String, Object> nested = (Map<String, Object>) instance.config().get("instanceTypeMapping");
+        Map<String, Object> nested = (Map<String, Object>) instance.config().get("machineTypeMapping");
 
         assertThatThrownBy(() -> instance.config().put("x", "y")).isInstanceOf(UnsupportedOperationException.class);
         assertThatThrownBy(() -> nested.put("x", "y")).isInstanceOf(UnsupportedOperationException.class);

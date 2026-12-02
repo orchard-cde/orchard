@@ -34,7 +34,7 @@ final class TestProviderConfigs {
                 config.put("keyPairName", "orchard");
                 config.put("securityGroupId", "sg-0123456789abcdef0");
                 config.put("subnetId", "subnet-0123456789abcdef0");
-                config.put("instanceTypeMapping", new LinkedHashMap<>(Map.of("2", "t3.small", "4", "t3.medium")));
+                config.put("machineTypeMapping", new LinkedHashMap<>(Map.of("2", "t3.small", "4", "t3.medium")));
                 config.put("ipMode", "AUTO");
                 config.put("sshKeyPath", "/home/orchard/.ssh/orchard");
             }
@@ -42,7 +42,7 @@ final class TestProviderConfigs {
                 config.put("subscriptionId", "00000000-0000-0000-0000-000000000000");
                 config.put("resourceGroup", "orchard-rg");
                 config.put("location", "eastus");
-                config.put("vmSizeMapping", new LinkedHashMap<>(Map.of("2", "Standard_B2s")));
+                config.put("machineTypeMapping", new LinkedHashMap<>(Map.of("2", "Standard_B2s")));
             }
             case GCP_COMPUTE -> {
                 config.put("project", "orchard-project");

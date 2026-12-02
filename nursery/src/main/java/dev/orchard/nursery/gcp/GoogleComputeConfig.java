@@ -1,5 +1,6 @@
 package dev.orchard.nursery.gcp;
 
+import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
 import java.util.Map;
 
@@ -18,20 +19,17 @@ public record GoogleComputeConfig(
     Map<Integer, String> machineTypeMapping,
     String imageFamily,
     String imageProject
-) implements ProviderConfiguration<GoogleComputeGroveProvider> {
-    /**
-     * Resolves the GCP machine type for a given CPU core count.
-     * Falls back to e2-standard-2 if no mapping exists.
-     */
-    public String resolveMachineType(int cpuCores) {
-        return machineTypeMapping.getOrDefault(cpuCores, "e2-standard-2");
+) implements ProviderConfiguration<GoogleComputeGroveProvider>, MachineTypes {
+    @Override
+    public String defaultMachineType() {
+        return "e2-standard-2";
     }
 
     /**
      * Returns the fully-qualified machine type URL.
      */
     public String machineTypeUrl(int cpuCores) {
-        return "zones/%s/machineTypes/%s".formatted(zone, resolveMachineType(cpuCores));
+        return "zones/%s/machineTypes/%s".formatted(zone, machineType(cpuCores));
     }
 
     /**
