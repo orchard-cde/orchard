@@ -1,5 +1,6 @@
 package dev.orchard.nursery.gcp;
 
+import dev.orchard.nursery.ProviderConfiguration;
 import java.util.Map;
 
 /**
@@ -17,7 +18,7 @@ public record GoogleComputeConfig(
     Map<Integer, String> machineTypeMapping,
     String imageFamily,
     String imageProject
-) {
+) implements ProviderConfiguration<GoogleComputeGroveProvider> {
     /**
      * Resolves the GCP machine type for a given CPU core count.
      * Falls back to e2-standard-2 if no mapping exists.

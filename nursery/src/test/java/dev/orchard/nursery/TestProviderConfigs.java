@@ -1,0 +1,61 @@
+package dev.orchard.nursery;
+
+import dev.orchard.core.model.ProviderType;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+final class TestProviderConfigs {
+
+    private TestProviderConfigs() {
+    }
+
+    static Map<String, Object> full(ProviderType type) {
+        Map<String, Object> config = new LinkedHashMap<>();
+        switch (type) {
+            case QEMU_LOCAL -> {
+                config.put("qemuBinary", "/usr/bin/qemu-system-x86_64");
+                config.put("qemuImgBinary", "/usr/bin/qemu-img");
+                config.put("baseImagePath", "/var/lib/orchard/images/base.qcow2");
+                config.put("vmStoragePath", "/var/lib/orchard/vms");
+                config.put("cloudInitTemplatePath", "/etc/orchard/cloud-init");
+                config.put("sshPortRangeStart", "49152");
+                config.put("sshPortRangeEnd", "49999");
+                config.put("vncPortRangeStart", "5900");
+                config.put("enableKvm", "true");
+                config.put("sshPublicKey", "ssh-ed25519 AAAA test");
+                config.put("serialOutput", "stdio");
+                config.put("autoProvision", "true");
+                config.put("sshKeyPath", "/home/orchard/.ssh/id_ed25519");
+            }
+            case AWS_EC2 -> {
+                config.put("region", "us-east-1");
+                config.put("amiId", "ami-0123456789abcdef0");
+                config.put("keyPairName", "orchard");
+                config.put("securityGroupId", "sg-0123456789abcdef0");
+                config.put("subnetId", "subnet-0123456789abcdef0");
+                config.put("instanceTypeMapping", new LinkedHashMap<>(Map.of("2", "t3.small", "4", "t3.medium")));
+                config.put("ipMode", "AUTO");
+                config.put("sshKeyPath", "/home/orchard/.ssh/orchard");
+            }
+            case AZURE_VM -> {
+                config.put("subscriptionId", "00000000-0000-0000-0000-000000000000");
+                config.put("resourceGroup", "orchard-rg");
+                config.put("location", "eastus");
+                config.put("vmSizeMapping", new LinkedHashMap<>(Map.of("2", "Standard_B2s")));
+            }
+            case GCP_COMPUTE -> {
+                config.put("project", "orchard-project");
+                config.put("zone", "us-central1-a");
+                config.put("machineTypeMapping", new LinkedHashMap<>(Map.of("2", "e2-standard-2")));
+                config.put("imageFamily", "ubuntu-2204-lts");
+                config.put("imageProject", "ubuntu-os-cloud");
+            }
+            case CONTAINER -> {
+                config.put("workspaceRoot", "/var/lib/orchard/plots");
+                config.put("engineUrl", "unix:///run/podman/podman.sock");
+            }
+        }
+        return config;
+    }
+}

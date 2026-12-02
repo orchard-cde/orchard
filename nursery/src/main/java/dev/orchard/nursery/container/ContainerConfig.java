@@ -1,5 +1,6 @@
 package dev.orchard.nursery.container;
 
+import dev.orchard.nursery.ProviderConfiguration;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.nio.file.Path;
@@ -10,7 +11,8 @@ import java.nio.file.Path;
  * {@code tcp://}), null to use the environment's engine.
  */
 @ConfigurationProperties("orchard.nursery.container")
-public record ContainerConfig(Path workspaceRoot, String engineUrl) {
+public record ContainerConfig(Path workspaceRoot, String engineUrl)
+    implements ProviderConfiguration<ContainerGroveProvider> {
     public ContainerConfig {
         if (workspaceRoot == null) {
             workspaceRoot = Path.of(System.getProperty("user.home"), ".orchard", "plots");

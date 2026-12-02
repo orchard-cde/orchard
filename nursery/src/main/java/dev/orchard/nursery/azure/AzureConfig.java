@@ -1,5 +1,6 @@
 package dev.orchard.nursery.azure;
 
+import dev.orchard.nursery.ProviderConfiguration;
 import java.util.Map;
 
 /**
@@ -15,7 +16,7 @@ public record AzureConfig(
     String resourceGroup,
     String location,
     Map<Integer, String> vmSizeMapping
-) {
+) implements ProviderConfiguration<AzureVmGroveProvider> {
     /**
      * Resolves the Azure VM size for a given CPU core count.
      * Falls back to Standard_B2s if no mapping exists.

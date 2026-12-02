@@ -1,0 +1,192 @@
+package dev.orchard.nursery;
+
+import dev.orchard.core.model.ProviderType;
+import dev.orchard.nursery.aws.Ec2Config;
+import dev.orchard.nursery.azure.AzureConfig;
+import dev.orchard.nursery.container.ContainerConfig;
+import dev.orchard.nursery.gcp.GoogleComputeConfig;
+import dev.orchard.nursery.qemu.QemuConfig;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class ProviderConfigurationsTest {
+
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void bind_eachType_fullMap_bindsRecord(ProviderType type) {
+        ProviderConfiguration<?> bound = ProviderConfigurations.bind(type, TestProviderConfigs.full(type));
+
+        assertThat(bound).isInstanceOf(ProviderConfigurations.configClass(type));
+        switch (type) {
+            case AWS_EC2 -> assertThat(((Ec2Config) bound).region()).isEqualTo("us-east-1");
+            case QEMU_LOCAL -> assertThat(((QemuConfig) bound).qemuBinary()).isEqualTo(Path.of("/usr/bin/qemu-system-x86_64"));
+            case CONTAINER -> assertThat(((ContainerConfig) bound).workspaceRoot()).isEqualTo(Path.of("/var/lib/orchard/plots"));
+            case GCP_COMPUTE -> assertThat(((GoogleComputeConfig) bound).project()).isEqualTo("orchard-project");
+            case AZURE_VM -> assertThat(((AzureConfig) bound).subscriptionId()).isEqualTo("00000000-0000-0000-0000-000000000000");
+        }
+    }
+
+    @Test
+    void bind_ec2_nestedMapBindsToIntegerKeys() {
+        Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2,
+            TestProviderConfigs.full(ProviderType.AWS_EC2));
+
+        assertThat(config.instanceTypeMapping().get(2)).isEqualTo("t3.small");
+    }
+
+    @Test
+    void bind_ec2_ipModeBindsEnum() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("ipMode", "PRIVATE");
+
+        Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2, map);
+
+        assertThat(config.ipMode()).isEqualTo(Ec2Config.IpMode.PRIVATE);
+    }
+
+    @Test
+    void bind_ec2_pathFromString() {
+        Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2,
+            TestProviderConfigs.full(ProviderType.AWS_EC2));
+
+        assertThat(config.sshKeyPath()).isEqualTo(Path.of("/home/orchard/.ssh/orchard"));
+    }
+
+    @Test
+    void bind_qemu_stringIntAndBoolean() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        map.put("enableKvm", "true");
+
+        QemuConfig config = (QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, map);
+
+        assertThat(config.sshPortRangeStart()).isEqualTo(49152);
+        assertThat(config.enableKvm()).isTrue();
+    }
+
+    @Test
+    void bind_container_nullEngineUrl_allowed() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.CONTAINER);
+        map.put("engineUrl", null);
+
+        ContainerConfig config = (ContainerConfig) ProviderConfigurations.bind(ProviderType.CONTAINER, map);
+
+        assertThat(config.engineUrl()).isNull();
+    }
+
+    @Test
+    void bind_unknownKey_rejectedNamingKey() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("regoin", "x");
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageStartingWith("aws-ec2 config: ")
+            .hasMessageContaining("regoin");
+    }
+
+    @Test
+    void bind_missingComponent_rejectedNamingIt() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.remove("region");
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("region");
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void bind_eachComponentRemoved_rejectedNamingIt(ProviderType type) {
+        for (var component : ProviderConfigurations.configClass(type).getRecordComponents()) {
+            Map<String, Object> map = TestProviderConfigs.full(type);
+            map.remove(component.getName());
+
+            assertThatThrownBy(() -> ProviderConfigurations.bind(type, map))
+                .as("%s missing %s", type, component.getName())
+                .isInstanceOf(ProviderConfigurationException.class)
+                .hasMessageContaining(component.getName());
+        }
+    }
+
+    @Test
+    void bind_numberLeaf_rejected() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        map.put("sshPortRangeStart", 49152);
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("sshPortRangeStart")
+            .hasMessageContaining("number");
+    }
+
+    @Test
+    void bind_booleanLeaf_rejected() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        map.put("enableKvm", true);
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("enableKvm")
+            .hasMessageContaining("boolean");
+    }
+
+    @Test
+    void bind_arrayLeaf_rejected() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("region", List.of("us-east-1"));
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("region")
+            .hasMessageContaining("array");
+    }
+
+    @Test
+    void bind_nestedNumberLeaf_namesDottedPath() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("instanceTypeMapping", Map.of("2", 5));
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("instanceTypeMapping.2");
+    }
+
+    @Test
+    void bind_nullPrimitive_rejected() {
+        Map<String, Object> kvm = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        kvm.put("enableKvm", null);
+        Map<String, Object> port = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        port.put("sshPortRangeStart", null);
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, kvm))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("enableKvm");
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, port))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("sshPortRangeStart");
+    }
+
+    @Test
+    void bind_nestedMapForStringComponent_rejected() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("region", Map.of("a", "b"));
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("region");
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void configClass_everyType_isAProviderConfiguration(ProviderType type) {
+        assertThat(ProviderConfiguration.class.isAssignableFrom(ProviderConfigurations.configClass(type))).isTrue();
+    }
+}

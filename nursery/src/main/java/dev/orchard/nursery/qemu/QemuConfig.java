@@ -1,5 +1,6 @@
 package dev.orchard.nursery.qemu;
 
+import dev.orchard.nursery.ProviderConfiguration;
 import java.nio.file.Path;
 
 /**
@@ -19,7 +20,7 @@ public record QemuConfig(
     String serialOutput,
     boolean autoProvision,
     Path sshKeyPath
-) {
+) implements ProviderConfiguration<QemuGroveProvider> {
     public static QemuConfig defaults() {
         return new QemuConfig(
             Path.of("/usr/bin/qemu-system-x86_64"),

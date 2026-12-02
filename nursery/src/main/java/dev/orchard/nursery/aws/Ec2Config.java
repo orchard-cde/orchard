@@ -1,5 +1,6 @@
 package dev.orchard.nursery.aws;
 
+import dev.orchard.nursery.ProviderConfiguration;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -27,7 +28,7 @@ public record Ec2Config(
     Map<Integer, String> instanceTypeMapping,
     IpMode ipMode,
     Path sshKeyPath
-) {
+) implements ProviderConfiguration<Ec2GroveProvider> {
     /**
      * Resolves the EC2 instance type for a given CPU core count.
      * Falls back to t3.small if no mapping exists.
