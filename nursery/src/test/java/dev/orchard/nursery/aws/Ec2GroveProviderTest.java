@@ -99,6 +99,18 @@ class Ec2GroveProviderTest {
     }
 
     @Test
+    void close_continuesWhenOperationsCloseFails() throws Exception {
+        Ec2Operations closeable = mock(Ec2Operations.class, withSettings().extraInterfaces(AutoCloseable.class));
+        doThrow(new RuntimeException("boom")).when((AutoCloseable) closeable).close();
+        Ec2GroveProvider provider =
+            new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
+
+        provider.close();
+
+        verify((AutoCloseable) closeable).close();
+    }
+
+    @Test
     void type_isAwsEc2() {
         assertThat(providerWith(configWith(Ec2Config.IpMode.AUTO)).type()).isEqualTo(ProviderType.AWS_EC2);
     }
