@@ -92,9 +92,13 @@ abstract class ProviderOptions {
         }
 
         void machineTypes(List<String> entries, MachineTypes syntax) {
+            boolean clear = cleared.contains("machineTypeMapping");
+            if (!entries.isEmpty() && clear) {
+                throw new IllegalArgumentException("--machine-type and --clear-machine-types are mutually exclusive");
+            }
             if (!entries.isEmpty()) {
                 values.put("machineTypeMapping", syntax.parse(entries));
-            } else if (complete) {
+            } else if (complete || clear) {
                 values.put("machineTypeMapping", null);
             }
         }
@@ -122,19 +126,23 @@ abstract class ProviderOptions {
 
         Map<String, Object> parse(List<String> entries) {
             Map<String, Object> mapping = new LinkedHashMap<>();
-            for (String entry : entries) {
+            for (String raw : entries) {
+                String entry = raw.strip();
+                if (entry.isEmpty()) {
+                    throw new IllegalArgumentException("empty --machine-type entry");
+                }
                 Map<String, String> given = new LinkedHashMap<>();
                 for (String part : entry.split(",", -1)) {
                     int eq = part.indexOf('=');
-                    String key = eq < 0 ? part : part.substring(0, eq);
+                    String key = (eq < 0 ? part : part.substring(0, eq)).strip();
                     if (eq < 0 || !(key.equals(CPU_COUNT) || parts.contains(key))) {
                         throw invalid("unknown part '" + key + "'", entry);
                     }
-                    if (given.put(key, part.substring(eq + 1)) != null) {
+                    if (given.put(key, part.substring(eq + 1).strip()) != null) {
                         throw invalid("duplicate part '" + key + "'", entry);
                     }
                 }
-                String cpuCount = Integer.toString(integer(given, CPU_COUNT, entry));
+                String cpuCount = Integer.toString(positive(given, CPU_COUNT, entry));
                 if (mapping.containsKey(cpuCount)) {
                     throw invalid("cpu-count " + cpuCount + " given twice", entry);
                 }
@@ -146,7 +154,7 @@ abstract class ProviderOptions {
         private Map<String, Object> shapeOf(Map<String, String> given, String entry) {
             Map<String, Object> shapeMap = new LinkedHashMap<>();
             for (String part : parts) {
-                shapeMap.put(camel(part), Integer.toString(integer(given, part, entry)));
+                shapeMap.put(camel(part), Integer.toString(positive(given, part, entry)));
             }
             return shapeMap;
         }
@@ -165,13 +173,17 @@ abstract class ProviderOptions {
             return value;
         }
 
-        private static int integer(Map<String, String> given, String part, String entry) {
+        private static int positive(Map<String, String> given, String part, String entry) {
             String value = string(given, part, entry);
             try {
-                return Integer.parseInt(value);
-            } catch (NumberFormatException e) {
-                throw invalid(part + " must be an integer, got '" + value + "'", entry);
+                int parsed = Integer.parseInt(value);
+                if (parsed > 0) {
+                    return parsed;
+                }
+            } catch (NumberFormatException notAnInteger) {
+                // reported below
             }
+            throw invalid(part + " must be a positive integer, got '" + value + "'", entry);
         }
 
         private static IllegalArgumentException invalid(String problem, String entry) {
@@ -340,7 +352,7 @@ abstract class ProviderOptions {
 
     static final class Container extends ProviderOptions {
 
-        @CommandLine.Option(names = "--workspace-root", description = "Host directory holding plot workspaces")
+        @CommandLine.Option(names = "--workspace-root", description = "Host directory holding plot workspaces; omitted on add uses ~/.orchard/plots on the server")
         Path workspaceRoot;
 
         @CommandLine.Option(names = "--engine-url",
@@ -353,7 +365,7 @@ abstract class ProviderOptions {
 
         @Override
         void collect(Fields f) {
-            f.required("workspaceRoot", workspaceRoot);
+            f.nullable("workspaceRoot", workspaceRoot);
             f.nullable("engineUrl", engineUrl);
             f.machineTypes(machineTypes, MachineTypes.CONTAINER_SHAPE);
         }

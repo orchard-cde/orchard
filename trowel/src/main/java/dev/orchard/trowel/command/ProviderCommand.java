@@ -8,6 +8,7 @@ import picocli.CommandLine;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -114,13 +115,13 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Spec
         CommandLine.Model.CommandSpec spec;
 
-        @CommandLine.Parameters(index = "0", paramLabel = "<id-or-name>", description = "Provider instance id or name")
-        String idOrName;
+        @CommandLine.Mixin
+        InstanceRef target;
 
         @Override
         public Integer call() {
             try {
-                Optional<ProviderInstanceResponse> found = resolve(parent.client(), spec, idOrName);
+                Optional<ProviderInstanceResponse> found = resolve(parent.client(), spec, target.idOrName);
                 if (found.isEmpty()) {
                     return 2;
                 }
@@ -138,6 +139,41 @@ public class ProviderCommand implements Callable<Integer> {
         }
     }
 
+    static class InstanceRef {
+
+        @CommandLine.Parameters(index = "0", paramLabel = "<id-or-name>", description = "Provider instance id or name")
+        String idOrName;
+    }
+
+    static class AddArgs {
+
+        @CommandLine.Option(names = "--name", required = true, description = "Unique instance name")
+        String name;
+    }
+
+    static class EditArgs {
+
+        @CommandLine.Mixin
+        InstanceRef target;
+
+        @CommandLine.Option(names = "--name", description = "New instance name")
+        String name;
+
+        @CommandLine.Option(names = "--clear-machine-types", description = "Set machineTypeMapping to null (the defaults)")
+        boolean clearMachineTypes;
+
+        Set<String> cleared(boolean clearNullable, String nullableField) {
+            Set<String> cleared = new HashSet<>();
+            if (clearMachineTypes) {
+                cleared.add("machineTypeMapping");
+            }
+            if (clearNullable) {
+                cleared.add(nullableField);
+            }
+            return cleared;
+        }
+    }
+
     @CommandLine.Command(name = "add", description = "Create a provider instance of the given type")
     public static class Add {
 
@@ -146,32 +182,32 @@ public class ProviderCommand implements Callable<Integer> {
 
         @CommandLine.Command(name = "qemu-local", description = "Create a qemu-local instance")
         int qemuLocal(@CommandLine.Mixin(name = "options") ProviderOptions.QemuLocal options,
-                      @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
-            return create(options, name);
+                      @CommandLine.Mixin AddArgs args) {
+            return create(options, args.name);
         }
 
         @CommandLine.Command(name = "aws-ec2", description = "Create an aws-ec2 instance")
         int awsEc2(@CommandLine.Mixin(name = "options") ProviderOptions.AwsEc2 options,
-                   @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
-            return create(options, name);
+                   @CommandLine.Mixin AddArgs args) {
+            return create(options, args.name);
         }
 
         @CommandLine.Command(name = "azure-vm", description = "Create an azure-vm instance")
         int azureVm(@CommandLine.Mixin(name = "options") ProviderOptions.AzureVm options,
-                    @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
-            return create(options, name);
+                    @CommandLine.Mixin AddArgs args) {
+            return create(options, args.name);
         }
 
         @CommandLine.Command(name = "gcp-compute", description = "Create a gcp-compute instance")
         int gcpCompute(@CommandLine.Mixin(name = "options") ProviderOptions.GcpCompute options,
-                       @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
-            return create(options, name);
+                       @CommandLine.Mixin AddArgs args) {
+            return create(options, args.name);
         }
 
         @CommandLine.Command(name = "container", description = "Create a container instance")
         int container(@CommandLine.Mixin(name = "options") ProviderOptions.Container options,
-                      @CommandLine.Option(names = "--name", required = true, description = "Unique instance name") String name) {
-            return create(options, name);
+                      @CommandLine.Mixin AddArgs args) {
+            return create(options, args.name);
         }
 
         private int create(ProviderOptions options, String name) {
@@ -200,43 +236,38 @@ public class ProviderCommand implements Callable<Integer> {
 
         @CommandLine.Command(name = "qemu-local", description = "Edit a qemu-local instance")
         int qemuLocal(@CommandLine.Mixin(name = "options") ProviderOptions.QemuLocal options,
-                      @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
-                      @CommandLine.Option(names = "--name", description = "New instance name") String name,
+                      @CommandLine.Mixin EditArgs args,
                       @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath) {
-            return update(options, idOrName, name, clearSshKeyPath ? Set.of("sshKeyPath") : Set.of());
+            return update(options, args, args.cleared(clearSshKeyPath, "sshKeyPath"));
         }
 
         @CommandLine.Command(name = "aws-ec2", description = "Edit an aws-ec2 instance")
         int awsEc2(@CommandLine.Mixin(name = "options") ProviderOptions.AwsEc2 options,
-                   @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
-                   @CommandLine.Option(names = "--name", description = "New instance name") String name,
+                   @CommandLine.Mixin EditArgs args,
                    @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath) {
-            return update(options, idOrName, name, clearSshKeyPath ? Set.of("sshKeyPath") : Set.of());
+            return update(options, args, args.cleared(clearSshKeyPath, "sshKeyPath"));
         }
 
         @CommandLine.Command(name = "azure-vm", description = "Edit an azure-vm instance")
         int azureVm(@CommandLine.Mixin(name = "options") ProviderOptions.AzureVm options,
-                    @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
-                    @CommandLine.Option(names = "--name", description = "New instance name") String name) {
-            return update(options, idOrName, name, Set.of());
+                    @CommandLine.Mixin EditArgs args) {
+            return update(options, args, args.cleared(false, null));
         }
 
         @CommandLine.Command(name = "gcp-compute", description = "Edit a gcp-compute instance")
         int gcpCompute(@CommandLine.Mixin(name = "options") ProviderOptions.GcpCompute options,
-                       @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
-                       @CommandLine.Option(names = "--name", description = "New instance name") String name) {
-            return update(options, idOrName, name, Set.of());
+                       @CommandLine.Mixin EditArgs args) {
+            return update(options, args, args.cleared(false, null));
         }
 
         @CommandLine.Command(name = "container", description = "Edit a container instance")
         int container(@CommandLine.Mixin(name = "options") ProviderOptions.Container options,
-                      @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
-                      @CommandLine.Option(names = "--name", description = "New instance name") String name,
+                      @CommandLine.Mixin EditArgs args,
                       @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null") boolean clearEngineUrl) {
-            return update(options, idOrName, name, clearEngineUrl ? Set.of("engineUrl") : Set.of());
+            return update(options, args, args.cleared(clearEngineUrl, "engineUrl"));
         }
 
-        private int update(ProviderOptions options, String idOrName, String name, Set<String> cleared) {
+        private int update(ProviderOptions options, EditArgs args, Set<String> cleared) {
             Map<String, Object> changes;
             try {
                 changes = options.changes(cleared);
@@ -245,7 +276,7 @@ public class ProviderCommand implements Callable<Integer> {
             }
             try {
                 OrchardClient client = parent.client();
-                Optional<ProviderInstanceResponse> found = resolve(client, options.spec, idOrName);
+                Optional<ProviderInstanceResponse> found = resolve(client, options.spec, args.target.idOrName);
                 if (found.isEmpty()) {
                     return 2;
                 }
@@ -254,7 +285,7 @@ public class ProviderCommand implements Callable<Integer> {
                     return badArgument(options.spec, current.name() + " is a " + current.type()
                         + " instance; use 'provider edit " + current.type() + "'");
                 }
-                String newName = name == null ? current.name() : name;
+                String newName = args.name == null ? current.name() : args.name;
                 client.updateProvider(current.id(), new ProviderInstanceRequest(
                     newName, current.type(), ProviderOptions.overlay(current.config(), changes)));
                 System.out.println("Updated " + newName);
@@ -274,19 +305,19 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Spec
         CommandLine.Model.CommandSpec spec;
 
-        @CommandLine.Parameters(index = "0", paramLabel = "<id-or-name>", description = "Provider instance id or name")
-        String idOrName;
+        @CommandLine.Mixin
+        InstanceRef target;
 
         @Override
         public Integer call() {
             try {
                 OrchardClient client = parent.client();
-                Optional<ProviderInstanceResponse> found = resolve(client, spec, idOrName);
+                Optional<ProviderInstanceResponse> found = resolve(client, spec, target.idOrName);
                 if (found.isEmpty()) {
                     return 2;
                 }
                 client.deleteProvider(found.get().id());
-                System.out.println("Removed " + idOrName);
+                System.out.println("Removed " + target.idOrName);
                 return 0;
             } catch (IOException | InterruptedException e) {
                 return failed("remove", e);

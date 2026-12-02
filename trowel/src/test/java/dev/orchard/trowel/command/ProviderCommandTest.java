@@ -299,7 +299,111 @@ class ProviderCommandTest {
         assertThat(exit).isEqualTo(2);
         assertThat(requests).isEmpty();
         assertThat(stderr()).startsWith(
-            "--machine-type: cpu-count must be an integer, got 'two' in 'cpu-count=two,type=Standard_B2s'");
+            "--machine-type: cpu-count must be a positive integer, got 'two' in 'cpu-count=two,type=Standard_B2s'");
+    }
+
+    @Test
+    void add_machineTypeZeroCpuCount_exit2() {
+        int exit = run("add", "container", "--name", "local", "--machine-type", "cpu-count=0,memory-mb=4096");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith(
+            "--machine-type: cpu-count must be a positive integer, got '0' in 'cpu-count=0,memory-mb=4096'");
+    }
+
+    @Test
+    void add_machineTypeNegativeMemory_exit2() {
+        int exit = run("add", "container", "--name", "local", "--machine-type", "cpu-count=2,memory-mb=-1");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith(
+            "--machine-type: memory-mb must be a positive integer, got '-1' in 'cpu-count=2,memory-mb=-1'");
+    }
+
+    @Test
+    void add_machineTypeEmptyEntry_exit2() {
+        int exit = run("add", "container", "--name", "local", "--machine-type", "  ");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith("empty --machine-type entry");
+    }
+
+    @Test
+    void add_machineTypeRepeatedCpuCount_exit2() {
+        int exit = run("add", "container", "--name", "local",
+            "--machine-type", "cpu-count=2,memory-mb=4096", "--machine-type", "cpu-count=02,memory-mb=8192");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith("--machine-type: cpu-count 2 given twice in 'cpu-count=02,memory-mb=8192'");
+    }
+
+    @Test
+    void add_machineTypeSpacesTrimmed() {
+        int exit = run("add", "aws-ec2", "--name", "sandbox", "--region", "us-east-1", "--ami-id", "ami-0abc",
+            "--key-pair-name", "orchard", "--security-group-id", "sg-0abc", "--subnet-id", "subnet-0abc",
+            "--ip-mode", "AUTO", "--machine-type", " cpu-count=2 , type=x ");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains("\"machineTypeMapping\":{\"2\":\"x\"}");
+    }
+
+    @Test
+    void add_container_withoutWorkspaceRoot_sendsNull() {
+        int exit = run("add", "container", "--name", "local");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"local\",\"type\":\"container\",\"config\":{"
+            + "\"workspaceRoot\":null,\"engineUrl\":null,\"machineTypeMapping\":null}}");
+    }
+
+    @Test
+    void edit_keepsStoredNullableWhenNotGiven() {
+        String ec2Config = EC2_CONFIG.replace("\"sshKeyPath\":null", "\"sshKeyPath\":\"/home/me/.ssh/k\"");
+        listBody = "[{\"id\":\"" + AWS_PROD_ID + "\",\"type\":\"aws-ec2\",\"name\":\"aws-prod\",\"config\":"
+            + ec2Config + "," + STAMPS + "}]";
+
+        int exit = run("edit", "aws-ec2", "aws-prod", "--region", "eu-west-1");
+
+        assertThat(exit).isZero();
+        assertThat(requests).containsExactly("GET " + BASE, "PUT " + BASE + "/" + AWS_PROD_ID);
+        assertThat(body.get()).isEqualTo("{\"name\":\"aws-prod\",\"type\":\"aws-ec2\",\"config\":"
+            + ec2Config.replace("us-east-1", "eu-west-1") + "}");
+    }
+
+    @Test
+    void edit_keepsStoredEngineUrlWhenNotGiven() {
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"local\",\"config\":"
+            + "{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":\"unix:///run/podman.sock\",\"machineTypeMapping\":null},"
+            + STAMPS + "}]";
+
+        int exit = run("edit", "container", "local", "--workspace-root", "/srv/plots");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"local\",\"type\":\"container\",\"config\":"
+            + "{\"workspaceRoot\":\"/srv/plots\",\"engineUrl\":\"unix:///run/podman.sock\",\"machineTypeMapping\":null}}");
+    }
+
+    @Test
+    void edit_clearMachineTypes_sendsNull() {
+        int exit = run("edit", "aws-ec2", "aws-prod", "--clear-machine-types");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"aws-prod\",\"type\":\"aws-ec2\",\"config\":"
+            + EC2_CONFIG.replace("{\"2\":\"t3.small\"}", "null") + "}");
+    }
+
+    @Test
+    void edit_clearMachineTypesWithMachineType_exit2_noRequest() {
+        int exit = run("edit", "aws-ec2", "aws-prod", "--clear-machine-types",
+            "--machine-type", "cpu-count=2,type=t3.small");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith("--machine-type and --clear-machine-types are mutually exclusive");
     }
 
     @Test

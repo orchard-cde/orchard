@@ -1,5 +1,6 @@
 package dev.orchard.trowel.command;
 
+import dev.orchard.core.model.ProviderType;
 import dev.orchard.trowel.Trowel;
 import org.junit.jupiter.api.Test;
 import picocli.CommandLine;
@@ -8,6 +9,7 @@ import picocli.CommandLine.Model.OptionSpec;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,7 +36,7 @@ class ProviderOptionsDocsTest {
         for (String verb : new String[] {"add", "edit"}) {
             Map<String, CommandLine> types = provider.getSubcommands().get(verb).getSubcommands();
             assertThat(types.keySet()).as("%s subcommands", verb)
-                .containsExactlyInAnyOrder("qemu-local", "aws-ec2", "azure-vm", "gcp-compute", "container");
+                .isEqualTo(Arrays.stream(ProviderType.values()).map(ProviderType::id).collect(Collectors.toSet()));
             for (Map.Entry<String, CommandLine> type : types.entrySet()) {
                 assertThat(optionFields(type.getValue()))
                     .as("%s %s options", verb, type.getKey())
