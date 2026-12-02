@@ -22,6 +22,19 @@ class ContainerConfigTest {
 
         assertThat(config.workspaceRoot()).isEqualTo(Path.of(System.getProperty("user.home"), ".orchard", "plots"));
         assertThat(config.engineUrl()).isNull();
+        assertThat(config.machineTypeMapping()).isEqualTo(Map.of(
+            2, new ContainerConfig.MachineShape(4096),
+            4, new ContainerConfig.MachineShape(8192),
+            8, new ContainerConfig.MachineShape(16384)));
+        assertThat(config.machineType(3)).isEqualTo(new ContainerConfig.MachineShape(4096));
+    }
+
+    @Test
+    void set_bindsMachineTypeMapping() {
+        ContainerConfig config = bind(Map.of(
+            "orchard.nursery.container.machine-type-mapping.2.memory-mb", "2048"));
+
+        assertThat(config.machineTypeMapping()).isEqualTo(Map.of(2, new ContainerConfig.MachineShape(2048)));
     }
 
     @Test

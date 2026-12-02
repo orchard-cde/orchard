@@ -72,6 +72,35 @@ class ProviderConfigurationsTest {
     }
 
     @Test
+    void bind_qemu_machineTypeMappingBindsNestedShapes() {
+        QemuConfig config = (QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL,
+            TestProviderConfigs.full(ProviderType.QEMU_LOCAL));
+
+        assertThat(config.machineTypeMapping().get(4)).isEqualTo(new QemuConfig.MachineShape(8192, 100));
+    }
+
+    @Test
+    void bind_container_machineTypeMappingBindsNestedShapes() {
+        ContainerConfig config = (ContainerConfig) ProviderConfigurations.bind(ProviderType.CONTAINER,
+            TestProviderConfigs.full(ProviderType.CONTAINER));
+
+        assertThat(config.machineTypeMapping())
+            .containsExactlyInAnyOrderEntriesOf(Map.of(
+                2, new ContainerConfig.MachineShape(4096), 4, new ContainerConfig.MachineShape(8192)));
+    }
+
+    @Test
+    void bind_nestedShapeMissingField_rejectedNamingItsPath() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        map.put("machineTypeMapping", Map.of("2", Map.of("memoryMb", "4096")));
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("machineTypeMapping.2")
+            .hasMessageContaining("diskGb");
+    }
+
+    @Test
     void bind_container_nullEngineUrl_allowed() {
         Map<String, Object> map = TestProviderConfigs.full(ProviderType.CONTAINER);
         map.put("engineUrl", null);

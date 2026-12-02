@@ -22,6 +22,8 @@ final class TestProviderConfigs {
                 config.put("sshPortRangeStart", "49152");
                 config.put("sshPortRangeEnd", "49999");
                 config.put("vncPortRangeStart", "5900");
+                config.put("machineTypeMapping", new LinkedHashMap<>(Map.of(
+                    "2", shape("4096", "50"), "4", shape("8192", "100"), "8", shape("16384", "200"))));
                 config.put("enableKvm", "true");
                 config.put("sshPublicKey", "ssh-ed25519 AAAA test");
                 config.put("serialOutput", "stdio");
@@ -54,8 +56,15 @@ final class TestProviderConfigs {
             case CONTAINER -> {
                 config.put("workspaceRoot", "/var/lib/orchard/plots");
                 config.put("engineUrl", "unix:///run/podman/podman.sock");
+                config.put("machineTypeMapping", new LinkedHashMap<>(Map.of(
+                    "2", new LinkedHashMap<>(Map.of("memoryMb", "4096")),
+                    "4", new LinkedHashMap<>(Map.of("memoryMb", "8192")))));
             }
         }
         return config;
+    }
+
+    private static Map<String, Object> shape(String memoryMb, String diskGb) {
+        return new LinkedHashMap<>(Map.of("memoryMb", memoryMb, "diskGb", diskGb));
     }
 }

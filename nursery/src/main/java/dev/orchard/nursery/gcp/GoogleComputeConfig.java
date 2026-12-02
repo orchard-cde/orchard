@@ -19,7 +19,7 @@ public record GoogleComputeConfig(
     Map<Integer, String> machineTypeMapping,
     String imageFamily,
     String imageProject
-) implements ProviderConfiguration<GoogleComputeGroveProvider>, MachineTypes {
+) implements ProviderConfiguration<GoogleComputeGroveProvider>, MachineTypes<String> {
     @Override
     public String defaultMachineType() {
         return "e2-standard-2";

@@ -116,7 +116,8 @@ Limitations:
 A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), stored in the Trellis database. You create, change, and remove instances with `trowel provider` while the server runs. Planting does not use them yet: it still goes through the provider configured by `orchard.nursery.provider`.
 
 ```bash
-trowel provider add --type container --name local --config workspaceRoot=/srv/plots --config engineUrl=
+trowel provider add --type container --name local --config workspaceRoot=/srv/plots --config engineUrl= \
+  --config machineTypeMapping.2.memoryMb=4096 --config machineTypeMapping.4.memoryMb=8192 --config machineTypeMapping.8.memoryMb=16384
 trowel provider add --type aws-ec2 --name ec2-east --config-file aws.json --config machineTypeMapping.2=t3.small
 trowel provider show local
 trowel provider edit local --config workspaceRoot=/srv/plots2
@@ -124,7 +125,7 @@ trowel provider list
 trowel provider rm local
 ```
 
-`aws.json` holds the whole config; the `--config` pairs are applied on top of it:
+Every field is explicit, so a config with a mapping is less typing as a `--config-file`. `aws.json` holds the whole config; the `--config` pairs are applied on top of it:
 
 ```json
 {
@@ -164,6 +165,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 | `sshPortRangeStart` | int | |
 | `sshPortRangeEnd` | int | |
 | `vncPortRangeStart` | int | |
+| `machineTypeMapping` | map (int → {memoryMb, diskGb}) | Keys are CPU counts; consumed at cutover. |
 | `enableKvm` | boolean | |
 | `sshPublicKey` | string | |
 | `serialOutput` | string | |
@@ -208,6 +210,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 |-------|------|-------|
 | `workspaceRoot` | path | Host directory under which each plot's workspace lives. |
 | `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
+| `machineTypeMapping` | map (int → {memoryMb}) | Keys are CPU counts; consumed at cutover. |
 
 ## Connecting to a Grove
 

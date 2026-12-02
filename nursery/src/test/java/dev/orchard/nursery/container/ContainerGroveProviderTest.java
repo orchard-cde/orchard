@@ -47,7 +47,7 @@ class ContainerGroveProviderTest {
     @BeforeEach
     void setUp() {
         local = new ScriptedRunner();
-        provider = new ContainerGroveProvider(new ContainerConfig(root, null), mock(FruitGrower.class), local);
+        provider = new ContainerGroveProvider(new ContainerConfig(root, null, null), mock(FruitGrower.class), local);
     }
 
     @AfterEach
@@ -118,7 +118,7 @@ class ContainerGroveProviderTest {
     void launch_workspaceRootWithSpace_quotesMkdir() throws Exception {
         Path spaced = root.resolve("with space");
         provider.close();
-        provider = new ContainerGroveProvider(new ContainerConfig(spaced, null), mock(FruitGrower.class), local);
+        provider = new ContainerGroveProvider(new ContainerConfig(spaced, null, null), mock(FruitGrower.class), local);
         ContainerPlot plot = draft();
 
         provider.plantSubstrate(plot).get();
@@ -426,7 +426,7 @@ class ContainerGroveProviderTest {
     @Test
     void hostChannel_carriesConfiguredEngineEnv() throws Exception {
         provider.close();
-        provider = new ContainerGroveProvider(new ContainerConfig(root, "unix:///tmp/x.sock"),
+        provider = new ContainerGroveProvider(new ContainerConfig(root, "unix:///tmp/x.sock", null),
             mock(FruitGrower.class), new ContainerCommandRunner("unix:///tmp/x.sock"));
 
         assertThat(provider.host(planted(PlotState.ROOTED)).execute("printenv DOCKER_HOST").trim())

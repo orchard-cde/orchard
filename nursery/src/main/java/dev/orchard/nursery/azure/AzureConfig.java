@@ -17,7 +17,7 @@ public record AzureConfig(
     String resourceGroup,
     String location,
     Map<Integer, String> machineTypeMapping
-) implements ProviderConfiguration<AzureVmGroveProvider>, MachineTypes {
+) implements ProviderConfiguration<AzureVmGroveProvider>, MachineTypes<String> {
     @Override
     public String defaultMachineType() {
         return "Standard_B2s";

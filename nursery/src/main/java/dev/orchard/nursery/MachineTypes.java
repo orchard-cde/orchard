@@ -2,14 +2,17 @@ package dev.orchard.nursery;
 
 import java.util.Map;
 
-/** Maps a seedling's CPU count to the provider's native machine type, falling back to the provider's default. */
-public interface MachineTypes {
+/**
+ * Maps a seedling's CPU count to the substrate's shape; the cloud providers consume it today, QEMU and
+ * container entries are consumed once {@code GroveProvider.sizes()} reads the instance (cutover).
+ */
+public interface MachineTypes<T> {
 
-    Map<Integer, String> machineTypeMapping();
+    Map<Integer, T> machineTypeMapping();
 
-    String defaultMachineType();
+    T defaultMachineType();
 
-    default String machineType(int cpuCores) {
+    default T machineType(int cpuCores) {
         return machineTypeMapping().getOrDefault(cpuCores, defaultMachineType());
     }
 }

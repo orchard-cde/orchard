@@ -30,7 +30,7 @@ public record Ec2Config(
     Map<Integer, String> machineTypeMapping,
     IpMode ipMode,
     Path sshKeyPath
-) implements ProviderConfiguration<Ec2GroveProvider>, MachineTypes, SshKeyed {
+) implements ProviderConfiguration<Ec2GroveProvider>, MachineTypes<String>, SshKeyed {
     @Override
     public String defaultMachineType() {
         return "t3.small";

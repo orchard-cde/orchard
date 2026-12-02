@@ -24,7 +24,8 @@ class ProviderReflectionConfigTest {
         new ReflectiveRuntimeHintsRegistrar().registerRuntimeHints(hints, ProviderReflectionConfig.class);
 
         for (Class<?> type : new Class<?>[] {
-                Ec2Config.class, Ec2Config.IpMode.class, QemuConfig.class, ContainerConfig.class,
+                Ec2Config.class, Ec2Config.IpMode.class, QemuConfig.class, QemuConfig.MachineShape.class,
+                ContainerConfig.class, ContainerConfig.MachineShape.class,
                 GoogleComputeConfig.class, AzureConfig.class, ProviderInstance.class,
                 ProviderInstanceRequest.class, ProviderInstanceResponse.class}) {
             assertThat(RuntimeHintsPredicates.reflection().onType(type)).as(type.getName()).accepts(hints);

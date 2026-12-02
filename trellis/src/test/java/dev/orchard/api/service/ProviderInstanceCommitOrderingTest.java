@@ -87,6 +87,7 @@ class ProviderInstanceCommitOrderingTest {
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("workspaceRoot", "/tmp/plots");
         config.put("engineUrl", null);
+        config.put("machineTypeMapping", Map.of("2", Map.of("memoryMb", "4096")));
         return config;
     }
 }
