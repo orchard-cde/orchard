@@ -6,6 +6,8 @@ import dev.orchard.trowel.auth.NoAuthProvider;
 import dev.orchard.trowel.client.OrchardClient.BeeResponse;
 import dev.orchard.trowel.client.OrchardClient.GroveResponse;
 import dev.orchard.trowel.client.OrchardClient.HealthResponse;
+import dev.orchard.trowel.client.OrchardClient.ProviderInstanceRequest;
+import dev.orchard.trowel.client.OrchardClient.ProviderInstanceResponse;
 import dev.orchard.trowel.client.OrchardClient.SshPublicKeyResponse;
 import dev.orchard.trowel.client.OrchardClient.SwarmStatusResponse;
 import org.junit.jupiter.api.AfterAll;
@@ -18,6 +20,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -52,6 +55,107 @@ class OrchardClientTest {
         try { server.removeContext("/api/health"); } catch (IllegalArgumentException ignored) {}
         try { server.removeContext("/api/me"); } catch (IllegalArgumentException ignored) {}
         try { server.removeContext("/api/ssh-keys"); } catch (IllegalArgumentException ignored) {}
+        try { server.removeContext("/api/nursery/providers"); } catch (IllegalArgumentException ignored) {}
+    }
+
+    // -- provider instance tests --
+
+    private static final String PROVIDER_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+    private static final String PROVIDER_JSON = "{\"id\":\"" + PROVIDER_ID + "\",\"type\":\"container\","
+        + "\"name\":\"local\",\"config\":{\"socket\":\"/run/podman.sock\",\"opt\":null,\"nested\":{\"a\":\"b\"}},"
+        + "\"createdAt\":\"2026-12-01T10:00:00Z\",\"updatedAt\":\"2026-12-01T11:00:00Z\"}";
+
+    @Test
+    void listProviders_sendsGetAndParsesList() throws Exception {
+        server.createContext("/api/nursery/providers", exchange -> {
+            assertThat(exchange.getRequestMethod()).isEqualTo("GET");
+            assertThat(exchange.getRequestURI().getPath()).isEqualTo("/api/nursery/providers");
+            respond(exchange, 200, "[" + PROVIDER_JSON + "]");
+        });
+
+        List<ProviderInstanceResponse> providers = client.listProviders();
+
+        assertThat(providers).hasSize(1);
+        assertThat(providers.get(0).id()).isEqualTo(UUID.fromString(PROVIDER_ID));
+        assertThat(providers.get(0).type()).isEqualTo("container");
+        assertThat(providers.get(0).name()).isEqualTo("local");
+        assertThat(providers.get(0).config()).containsEntry("socket", "/run/podman.sock").containsEntry("opt", null);
+        assertThat(providers.get(0).createdAt()).isNotNull();
+        assertThat(providers.get(0).updatedAt()).isNotNull();
+    }
+
+    @Test
+    void getProvider_sendsGetToIdPath() throws Exception {
+        server.createContext("/api/nursery/providers", exchange -> {
+            assertThat(exchange.getRequestMethod()).isEqualTo("GET");
+            assertThat(exchange.getRequestURI().getPath()).isEqualTo("/api/nursery/providers/" + PROVIDER_ID);
+            respond(exchange, 200, PROVIDER_JSON);
+        });
+
+        ProviderInstanceResponse provider = client.getProvider(UUID.fromString(PROVIDER_ID));
+
+        assertThat(provider.name()).isEqualTo("local");
+        assertThat(provider.config()).containsKey("nested");
+    }
+
+    @Test
+    void createProvider_sendsPostWithBody() throws Exception {
+        server.createContext("/api/nursery/providers", exchange -> {
+            assertThat(exchange.getRequestMethod()).isEqualTo("POST");
+            assertThat(exchange.getRequestURI().getPath()).isEqualTo("/api/nursery/providers");
+            assertThat(exchange.getRequestHeaders().getFirst("Content-Type")).isEqualTo("application/json");
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(body).contains("\"name\":\"local\"");
+            assertThat(body).contains("\"type\":\"container\"");
+            assertThat(body).contains("\"socket\":\"/run/podman.sock\"");
+            respond(exchange, 201, PROVIDER_JSON);
+        });
+
+        ProviderInstanceResponse created = client.createProvider(
+            new ProviderInstanceRequest("local", "container", Map.of("socket", "/run/podman.sock")));
+
+        assertThat(created.id()).isEqualTo(UUID.fromString(PROVIDER_ID));
+    }
+
+    @Test
+    void createProvider_serverError_throwsIOExceptionWithBody() {
+        server.createContext("/api/nursery/providers", exchange ->
+            respond(exchange, 409, "{\"message\":\"provider name already exists\"}"));
+
+        assertThatThrownBy(() -> client.createProvider(new ProviderInstanceRequest("local", "container", Map.of())))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("409")
+            .hasMessageContaining("provider name already exists");
+    }
+
+    @Test
+    void updateProvider_sendsPutWithBodyToIdPath() throws Exception {
+        server.createContext("/api/nursery/providers", exchange -> {
+            assertThat(exchange.getRequestMethod()).isEqualTo("PUT");
+            assertThat(exchange.getRequestURI().getPath()).isEqualTo("/api/nursery/providers/" + PROVIDER_ID);
+            assertThat(exchange.getRequestHeaders().getFirst("Content-Type")).isEqualTo("application/json");
+            String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            assertThat(body).contains("\"name\":\"renamed\"");
+            assertThat(body).contains("\"type\":\"container\"");
+            respond(exchange, 200, PROVIDER_JSON);
+        });
+
+        ProviderInstanceResponse updated = client.updateProvider(UUID.fromString(PROVIDER_ID),
+            new ProviderInstanceRequest("renamed", "container", Map.of()));
+
+        assertThat(updated.type()).isEqualTo("container");
+    }
+
+    @Test
+    void deleteProvider_sendsDeleteToIdPath() throws Exception {
+        server.createContext("/api/nursery/providers", exchange -> {
+            assertThat(exchange.getRequestMethod()).isEqualTo("DELETE");
+            assertThat(exchange.getRequestURI().getPath()).isEqualTo("/api/nursery/providers/" + PROVIDER_ID);
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+
+        client.deleteProvider(UUID.fromString(PROVIDER_ID));
     }
 
     // -- plantGrove tests --

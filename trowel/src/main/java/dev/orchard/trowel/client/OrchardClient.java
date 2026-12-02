@@ -303,6 +303,73 @@ public class OrchardClient {
         checkResponse(response);
     }
 
+    public List<ProviderInstanceResponse> listProviders() throws IOException, InterruptedException {
+        HttpRequest request = authenticated(
+            HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/nursery/providers"))
+                .GET()
+        ).build();
+
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkResponse(response);
+        return objectMapper.readValue(response.body(), new TypeReference<List<ProviderInstanceResponse>>() {});
+    }
+
+    public ProviderInstanceResponse getProvider(UUID id) throws IOException, InterruptedException {
+        HttpRequest request = authenticated(
+            HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/nursery/providers/" + id))
+                .GET()
+        ).build();
+
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkResponse(response);
+        return objectMapper.readValue(response.body(), ProviderInstanceResponse.class);
+    }
+
+    public ProviderInstanceResponse createProvider(ProviderInstanceRequest providerRequest)
+            throws IOException, InterruptedException {
+        String body = objectMapper.writeValueAsString(providerRequest);
+
+        HttpRequest request = authenticated(
+            HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/nursery/providers"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+        ).build();
+
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkResponse(response);
+        return objectMapper.readValue(response.body(), ProviderInstanceResponse.class);
+    }
+
+    public ProviderInstanceResponse updateProvider(UUID id, ProviderInstanceRequest providerRequest)
+            throws IOException, InterruptedException {
+        String body = objectMapper.writeValueAsString(providerRequest);
+
+        HttpRequest request = authenticated(
+            HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/nursery/providers/" + id))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(body))
+        ).build();
+
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkResponse(response);
+        return objectMapper.readValue(response.body(), ProviderInstanceResponse.class);
+    }
+
+    public void deleteProvider(UUID id) throws IOException, InterruptedException {
+        HttpRequest request = authenticated(
+            HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/nursery/providers/" + id))
+                .DELETE()
+        ).build();
+
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkResponse(response);
+    }
+
     public HealthResponse checkHealth() throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create(baseUrl + "/api/health"))
@@ -391,4 +458,15 @@ public class OrchardClient {
     public record PutSecretRequest(String value) {}
 
     public record SecretResponse(String name, Instant createdAt, Instant updatedAt, Instant rotatedAt) {}
+
+    public record ProviderInstanceResponse(
+        UUID id,
+        String type,
+        String name,
+        Map<String, Object> config,
+        Instant createdAt,
+        Instant updatedAt
+    ) {}
+
+    public record ProviderInstanceRequest(String name, String type, Map<String, Object> config) {}
 }
