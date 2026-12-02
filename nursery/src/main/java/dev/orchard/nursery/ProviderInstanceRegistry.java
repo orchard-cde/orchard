@@ -12,7 +12,9 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Registry of runtime-managed provider instances, keyed by instance id. Each instance's
- * {@link GroveProvider} is built on first use and closed when the instance is replaced or removed.
+ * {@link GroveProvider} is built on first use and, when it is {@link AutoCloseable}, closed when
+ * the instance is replaced or removed; the QEMU, GCP and Azure providers are not yet closeable
+ * and keep their executor (see the cutover follow-up).
  */
 public class ProviderInstanceRegistry implements AutoCloseable {
 
