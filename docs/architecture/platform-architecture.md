@@ -83,6 +83,11 @@ Trowel communicates with the Trellis backend over **HTTP/1.1 REST with JSON** pa
 | `grove show` | GET | `/api/groves/{id}` | Get grove details |
 | `grove clear` | DELETE | `/api/groves/{id}` | Destroy a grove |
 | `status` | GET | `/api/health` | Check server health |
+| `provider list` | GET | `/api/nursery/providers` | List provider instances |
+| `provider show` | GET | `/api/nursery/providers/{id}` | Get one provider instance |
+| `provider add` | POST | `/api/nursery/providers` | Create a provider instance |
+| `provider edit` | PUT | `/api/nursery/providers/{id}` | Rename or change config |
+| `provider remove` | DELETE | `/api/nursery/providers/{id}` | Delete a provider instance |
 
 Bees and fruits are grove-scoped. Bees live under `/api/groves/{id}/bees` (see [Bee Architecture §7](bee-architecture.md#7-rest-api)); fruits have no endpoint of their own and are returned as the `fruits` array of `GET /api/groves/{id}`. There is no `/api/bees` collection and no `/api/groves/{id}/fruits`.
 
@@ -223,6 +228,7 @@ path is `/workspace`.
 - Configurable default provider via `orchard.nursery.provider` property
 - `require(id)` returns the provider or throws `IllegalStateException("Provider '<id>' is not registered")`; `get(id)` returns an `Optional`; `getDefault()` returns the configured default
 - Short name mapping (e.g., `"qemu"` → `"qemu-local"`, `"aws"` → `"aws-ec2"`) handled in `NurseryConfig.resolveProviderId()`
+- Runtime-managed instances are a separate mechanism; see [§2.5](#25-provider-instances).
 
 ### 2.2.1 Plot persistence and provenance
 
@@ -271,6 +277,35 @@ sequenceDiagram
 - Packages: `docker.io`, `git`
 - `/workspace` directory owned by `cultivator`
 - Docker service started, `cultivator` added to `docker` group
+
+### 2.5 Provider instances
+
+A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.../model/ProviderInstance.java`) with a UUID id, a unique name, a `ProviderType` (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), a nested string config map, and timestamps. It is the runtime counterpart of the property-bound beans in §2.3.
+
+| Module | Piece |
+|--------|-------|
+| `core` | `ProviderInstance`, `ProviderType` |
+| `nursery` | `ProviderConfigurations` (binds the map to the type's config record via `bind(type, map)`; `configClass(type)` names the record), `ProviderFactory` (builds a `GroveProvider` from an instance), `ProviderInstanceRegistry` (instances by UUID; builds providers lazily; closes a displaced provider on update or remove) |
+| `harvest` | `ProviderConfigSerializer` (config map to and from the JSON column) |
+| `roots` | table `provider_instances` (V1), `ProviderInstanceEntity` (config stored as JSON), `ProviderInstanceRepository` |
+| `trellis` | `ProviderInstanceService` (the only writer of repository and registry), `ProviderInstanceController`, `ProviderReflectionConfig` (native-image hints) |
+| `trowel` | `OrchardClient` provider methods, `ProviderOptions` (typed per-type options), `trowel provider` |
+
+**Endpoints** (`/api/nursery/providers`; authenticated like every `/api/**` route, enforced by the security chain, not by the handlers):
+
+| Method | Path | Success | Errors |
+|--------|------|---------|--------|
+| GET | `/api/nursery/providers` | 200, list | |
+| GET | `/api/nursery/providers/{id}` | 200 | 404 unknown id |
+| POST | `/api/nursery/providers` | 201, `Location` header | 400 invalid config, 409 duplicate name |
+| PUT | `/api/nursery/providers/{id}` | 200 | 400 invalid config or changed type, 404, 409 duplicate name |
+| DELETE | `/api/nursery/providers/{id}` | 204 | 404 |
+
+**Config contract.** `ProviderConfigurations.bind` is strict. Leaves are strings or JSON null; nested objects are maps (used for the `int → string` size mappings); numbers, booleans, and arrays are rejected. Every record component must be present as a key, so a partial config is a 400 naming the missing key, and null on a primitive component is rejected. The type is immutable after create (`PUT` with a different type is a 400), and names are unique (the database constraint is the arbiter; a clash is a 409). The per-type field list is in the [usage guide](../usage/using-orchard.md#config-fields); a test pins it to the records.
+
+**Registry sync.** `ProviderInstanceService` writes the row in a transaction and updates `ProviderInstanceRegistry` after commit, so a rolled-back write never reaches the registry. It loads every row into the registry on `ApplicationReadyEvent`.
+
+**Not live.** Planting still uses `ProviderRegistry.getDefault()`; instances are not consulted until the cutover PR. Credentials for cloud instances are also a later PR, and there is no admin gating yet (any authenticated cultivator can edit instances; issue #276).
 
 ---
 

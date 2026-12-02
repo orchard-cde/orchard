@@ -32,8 +32,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.stream.Stream;
 
@@ -719,6 +721,21 @@ class AbstractGroveProviderTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("no-hook")
             .hasMessageContaining(container.id().toString());
+    }
+
+    @Test
+    void close_shutsDownExecutorWithoutWaiting() throws Exception {
+        ExecutorService virtual = Executors.newVirtualThreadPerTaskExecutor();
+        CountDownLatch release = new CountDownLatch(1);
+        virtual.submit(() -> release.await(10, TimeUnit.SECONDS));
+        NoHookProvider provider = new NoHookProvider(virtual);
+
+        provider.close();
+
+        assertThat(virtual.isShutdown()).isTrue();
+        assertThat(virtual.isTerminated()).isFalse();
+        release.countDown();
+        assertThat(virtual.awaitTermination(1, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test

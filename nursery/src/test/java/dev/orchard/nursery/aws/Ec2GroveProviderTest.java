@@ -30,18 +30,29 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.after;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -85,6 +96,81 @@ class Ec2GroveProviderTest {
     void getProviderId_returnsAwsEc2() {
         assertThat(providerWith(configWith(Ec2Config.IpMode.AUTO)).getProviderId())
             .isEqualTo("aws-ec2");
+    }
+
+    @Test
+    void close_releasesOperationsOnlyAfterInFlightWorkFinishes() throws Exception {
+        Ec2Operations closeable = mock(Ec2Operations.class, withSettings().extraInterfaces(AutoCloseable.class));
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        blockTerminate(closeable, started, release);
+        Ec2GroveProvider provider =
+            new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
+        CompletableFuture<Void> uprooting = provider.uproot(planted());
+        assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+
+        provider.close();
+
+        verify((AutoCloseable) closeable, after(300).never()).close();
+        release.countDown();
+        verify((AutoCloseable) closeable, timeout(2000)).close();
+        assertThat(uprooting).succeedsWithin(Duration.ofSeconds(2));
+    }
+
+    @Test
+    void close_releasesOperationsWhenDrainLimitPasses() throws Exception {
+        Ec2Operations closeable = mock(Ec2Operations.class, withSettings().extraInterfaces(AutoCloseable.class));
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        blockTerminate(closeable, started, release);
+        Ec2GroveProvider provider =
+            new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower()) {
+                @Override
+                public void close() {
+                    closeAfterDrain((AutoCloseable) closeable, Duration.ofMillis(100));
+                }
+            };
+        CompletableFuture<Void> uprooting = provider.uproot(planted());
+        assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+
+        provider.close();
+
+        verify((AutoCloseable) closeable, timeout(2000)).close();
+        assertThat(uprooting).isNotDone();
+        release.countDown();
+        assertThat(uprooting).succeedsWithin(Duration.ofSeconds(2));
+    }
+
+    private static void blockTerminate(Ec2Operations ops, CountDownLatch started, CountDownLatch release) {
+        doAnswer(invocation -> {
+            started.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            return null;
+        }).when(ops).terminateInstance("i-abc");
+    }
+
+    private VmPlot planted() {
+        return germinated.withEndpoint(new VmEndpoint(new ProviderHandle("i-abc"), new Host("1.2.3.4"), germinated.sshPort()))
+            .withState(PlotState.ROOTED);
+    }
+
+    @Test
+    void close_releasesOperationsEvenWhenTheyThrow() throws Exception {
+        Ec2Operations closeable = mock(Ec2Operations.class, withSettings().extraInterfaces(AutoCloseable.class));
+        doThrow(new RuntimeException("boom")).when((AutoCloseable) closeable).close();
+        Ec2GroveProvider provider =
+            new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
+        BlockingQueue<Throwable> uncaught = new LinkedBlockingQueue<>();
+        Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, e) -> uncaught.add(e));
+        try {
+            provider.close();
+
+            verify((AutoCloseable) closeable, timeout(2000)).close();
+            assertThat(uncaught.poll(2000, TimeUnit.MILLISECONDS)).isNull();
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous);
+        }
     }
 
     @Test

@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
 class GatewayGroveServiceTest {
 
     private static final ContainerConfig CONTAINER_CONFIG =
-        new ContainerConfig(Path.of("/tmp/plots"), "unix:///run/podman/podman.sock");
+        new ContainerConfig(Path.of("/tmp/plots"), "unix:///run/podman/podman.sock", null);
 
     private static final String KEY =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINu3uCEBEcYqqjErEWRewbGZw8qrfWt/0inp+HfZR7MR test@orchard.dev";

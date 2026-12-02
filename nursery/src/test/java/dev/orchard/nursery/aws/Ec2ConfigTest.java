@@ -24,18 +24,21 @@ class Ec2ConfigTest {
     }
 
     @Test
-    void resolveInstanceType_returnsMappedValue() {
-        Ec2Config config = newConfig(Map.of(2, "t3.small", 4, "t3.medium"), Ec2Config.IpMode.AUTO);
+    void publicKeyPath_appendsPubSuffix() {
+        Ec2Config config = newConfig(Map.of(), Ec2Config.IpMode.AUTO);
 
-        assertThat(config.resolveInstanceType(2)).isEqualTo("t3.small");
-        assertThat(config.resolveInstanceType(4)).isEqualTo("t3.medium");
+        assertThat(config.publicKeyPath()).isEqualTo(Path.of("/tmp/orchard-key.pub"));
     }
 
     @Test
-    void resolveInstanceType_unknownCoreCount_fallsBackToT3Small() {
-        Ec2Config config = newConfig(Map.of(2, "t3.small"), Ec2Config.IpMode.AUTO);
+    void nullMachineTypeMapping_usesDefaults() {
+        Ec2Config config = newConfig(null, Ec2Config.IpMode.AUTO);
 
-        assertThat(config.resolveInstanceType(99)).isEqualTo("t3.small");
+        assertThat(config.machineTypeMapping())
+            .isEqualTo(Ec2Config.DEFAULT_MACHINE_TYPES)
+            .isEqualTo(Map.of(2, "t3.small", 4, "t3.medium", 8, "t3.xlarge"));
+        assertThat(config.machineType(2)).isEqualTo("t3.small");
+        assertThat(config.machineType(3)).isEqualTo("t3.small");
     }
 
     @Test

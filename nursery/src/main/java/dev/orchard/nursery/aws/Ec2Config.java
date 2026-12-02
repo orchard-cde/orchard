@@ -1,5 +1,8 @@
 package dev.orchard.nursery.aws;
 
+import dev.orchard.nursery.MachineTypes;
+import dev.orchard.nursery.ProviderConfiguration;
+import dev.orchard.nursery.SshKeyed;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -11,7 +14,7 @@ import java.util.Map;
  * @param keyPairName         EC2 key pair name for SSH access (must match {@code sshKeyPath})
  * @param securityGroupId     Security group allowing SSH (port 22) and application ports
  * @param subnetId            VPC subnet to launch instances into
- * @param instanceTypeMapping Maps CPU core count to EC2 instance type (e.g., 2 -> "t3.small")
+ * @param machineTypeMapping  Maps CPU core count to EC2 instance type (e.g., 2 -> "t3.small")
  * @param ipMode              How to select the instance's IP address for SSH
  * @param sshKeyPath          Path to the orchard private SSH key. The matching public key
  *                            ({@code <sshKeyPath>.pub}) is injected into cloud-init.
@@ -24,16 +27,26 @@ public record Ec2Config(
     String keyPairName,
     String securityGroupId,
     String subnetId,
-    Map<Integer, String> instanceTypeMapping,
+    Map<Integer, String> machineTypeMapping,
     IpMode ipMode,
     Path sshKeyPath
-) {
-    /**
-     * Resolves the EC2 instance type for a given CPU core count.
-     * Falls back to t3.small if no mapping exists.
-     */
-    public String resolveInstanceType(int cpuCores) {
-        return instanceTypeMapping.getOrDefault(cpuCores, "t3.small");
+) implements ProviderConfiguration<Ec2GroveProvider>, MachineTypes<String>, SshKeyed {
+
+    static final Map<Integer, String> DEFAULT_MACHINE_TYPES = Map.of(
+        2, "t3.small",
+        4, "t3.medium",
+        8, "t3.xlarge"
+    );
+
+    public Ec2Config {
+        if (machineTypeMapping == null) {
+            machineTypeMapping = DEFAULT_MACHINE_TYPES;
+        }
+    }
+
+    @Override
+    public String defaultMachineType() {
+        return DEFAULT_MACHINE_TYPES.get(2);
     }
 
     /**

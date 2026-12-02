@@ -111,6 +111,97 @@ Limitations:
 - Lifecycle commands (`postCreateCommand`, `postStartCommand`, and the rest) run inside `devcontainer up`, before delivery, and do not see secrets. Neither does a non-login, non-interactive shell such as `sh -c`; use `sh -lc`.
 - A grove blights instead of flourishing without a stored secret it cannot deliver safely: a container plot whose fruit runs with `--ipc=host` (its `/dev/shm` is the host's), and the legacy provisioning path (`orchard.nursery.use-devcontainer-cli=false`), which cannot resolve the remote user.
 
+## Providers
+
+A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), stored in the Trellis database. You create, change, and remove instances with `trowel provider` while the server runs. Planting does not use them yet: it still goes through the provider configured by `orchard.nursery.provider`.
+
+`add` and `edit` take the provider type as a subcommand, then one option per config field, kebab-cased (`sshPortRangeStart` is `--ssh-port-range-start`):
+
+```bash
+trowel provider add container --name local --workspace-root /srv/plots
+trowel provider add aws-ec2 --name ec2-east --region us-east-1 --ami-id ami-0123456789abcdef0 \
+    --key-pair-name orchard --security-group-id sg-0123456789abcdef0 --subnet-id subnet-0123456789abcdef0 \
+    --ip-mode AUTO --ssh-key-path ~/.orchard/keys/orchard \
+    --machine-type cpu-count=2,type=t3.small --machine-type cpu-count=4,type=t3.medium
+trowel provider add qemu-local --name lab --qemu-binary /usr/bin/qemu-system-x86_64 ... \
+    --machine-type cpu-count=2,memory-mb=4096,disk-gb=50
+trowel provider show local
+trowel provider edit aws-ec2 ec2-east --region eu-west-1
+trowel provider edit container local --clear-engine-url
+trowel provider list
+trowel provider rm local
+```
+
+An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is also `delete` and `rm`.
+
+- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `workspaceRoot`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
+- Booleans are `--enable-kvm`/`--no-enable-kvm` and `--auto-provision`/`--no-auto-provision`; `add qemu-local` needs one form of each. `--ip-mode` takes `AUTO`, `PUBLIC`, or `PRIVATE`.
+- `--machine-type` is repeatable, one CPU count per occurrence, as comma-separated `key=value` parts: `cpu-count=<int>,type=<name>` for `aws-ec2`, `azure-vm`, and `gcp-compute`; `cpu-count=<int>,memory-mb=<int>,disk-gb=<int>` for `qemu-local`; `cpu-count=<int>,memory-mb=<int>` for `container`. Integers must be positive; spaces around parts are ignored. A missing, unknown, duplicate, or non-positive part, an empty entry, or a CPU count given twice exits 2 and changes nothing.
+- `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path` and `--clear-engine-url` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
+- The type cannot be changed after creation: `edit` with a different type subcommand is refused. Names are unique (a clash is a 409).
+- There is no admin gating yet: any authenticated cultivator can edit instances (issue #276).
+
+### Config fields
+
+#### qemu-local
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `qemuBinary` | path | |
+| `qemuImgBinary` | path | |
+| `baseImagePath` | path | |
+| `vmStoragePath` | path | |
+| `cloudInitTemplatePath` | path | |
+| `sshPortRangeStart` | int | |
+| `sshPortRangeEnd` | int | |
+| `vncPortRangeStart` | int | |
+| `machineTypeMapping` | map (int → {memoryMb, diskGb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N,disk-gb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
+| `enableKvm` | boolean | |
+| `sshPublicKey` | string | |
+| `serialOutput` | string | |
+| `autoProvision` | boolean | |
+| `sshKeyPath` | path | |
+
+#### aws-ec2
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `region` | string | For example `us-east-1`. |
+| `amiId` | string | Base VM image; vanilla Ubuntu LTS recommended, cloud-init does the rest. |
+| `keyPairName` | string | EC2 key pair for SSH; must match `sshKeyPath`. |
+| `securityGroupId` | string | Must allow SSH (port 22) and application ports. |
+| `subnetId` | string | VPC subnet to launch instances into. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the EC2 instance type. An unmapped count falls back to `t3.small`; null uses the defaults. |
+| `ipMode` | enum (AUTO, PUBLIC, PRIVATE) | `AUTO` prefers the public IP, `PUBLIC` requires one, `PRIVATE` always uses the private IP. |
+| `sshKeyPath` | path | Private key; the `.pub` beside it goes into cloud-init. Nullable: the provider then reports itself unavailable. |
+
+#### azure-vm
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `subscriptionId` | string | |
+| `resourceGroup` | string | Resource group for VM management. |
+| `location` | string | Azure region, for example `eastus`. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the VM size. An unmapped count falls back to `Standard_B2s`; null uses the defaults. |
+
+#### gcp-compute
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `project` | string | GCP project ID. |
+| `zone` | string | For example `us-central1-a`. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the machine type. An unmapped count falls back to `e2-standard-2`; null uses the defaults. |
+| `imageFamily` | string | For example `ubuntu-2204-lts`. |
+| `imageProject` | string | Project hosting the image family, for example `ubuntu-os-cloud`. |
+
+#### container
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `workspaceRoot` | path | Host directory under which each plot's workspace lives. Nullable: null uses `~/.orchard/plots` on the server. |
+| `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
+| `machineTypeMapping` | map (int → {memoryMb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
+
 ## Connecting to a Grove
 
 Once a grove reaches FLOURISHING, connect via SSH:

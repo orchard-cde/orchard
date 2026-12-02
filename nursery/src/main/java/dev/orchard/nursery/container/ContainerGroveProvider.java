@@ -194,11 +194,6 @@ public class ContainerGroveProvider extends AbstractGroveProvider<ContainerPlot,
         }, executor);
     }
 
-    @Override
-    public void close() {
-        executor.shutdown();
-    }
-
     /**
      * The workspace is named after the plot, not a fixed {@code workspace}, because the devcontainer
      * CLI names a Compose project after the workspace folder's basename.
@@ -284,5 +279,11 @@ public class ContainerGroveProvider extends AbstractGroveProvider<ContainerPlot,
 
     private Path plotRoot(UUID id) {
         return config.workspaceRoot().resolve(id.toString());
+    }
+
+    /** The engine runner holds no resources; closing stops the executor accepting work. */
+    @Override
+    public void close() {
+        super.close();
     }
 }

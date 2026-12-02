@@ -38,4 +38,14 @@ class ReflectConfigCompletenessTest {
         assertThat(records).isNotEmpty();
         assertThat(listed).contains(records);
     }
+
+    @Test
+    void everyListedNameResolves() throws Exception {
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream(RESOURCE)) {
+            assertThat(in).as(RESOURCE).isNotNull();
+            for (ReflectEntry entry : JsonMapper.builder().build().readValue(in, ReflectEntry[].class)) {
+                assertThat(Class.forName(entry.name())).as(entry.name()).isNotNull();
+            }
+        }
+    }
 }

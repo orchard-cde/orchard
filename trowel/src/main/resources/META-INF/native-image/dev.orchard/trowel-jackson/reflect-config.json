@@ -134,5 +134,21 @@
     "allDeclaredMethods" : true,
     "allPublicMethods" : true,
     "allRecordComponents" : true
+  },
+  {
+    "name" : "dev.orchard.trowel.client.OrchardClient$ProviderInstanceResponse",
+    "allDeclaredConstructors" : true,
+    "allPublicConstructors" : true,
+    "allDeclaredMethods" : true,
+    "allPublicMethods" : true,
+    "allRecordComponents" : true
+  },
+  {
+    "name" : "dev.orchard.trowel.client.OrchardClient$ProviderInstanceRequest",
+    "allDeclaredConstructors" : true,
+    "allPublicConstructors" : true,
+    "allDeclaredMethods" : true,
+    "allPublicMethods" : true,
+    "allRecordComponents" : true
   }
 ]
