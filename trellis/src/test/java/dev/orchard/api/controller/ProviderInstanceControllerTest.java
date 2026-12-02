@@ -17,12 +17,14 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.UUID;
 import java.util.stream.Stream;
 
+import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -70,6 +72,21 @@ class ProviderInstanceControllerTest {
             .andExpect(jsonPath("$[0].name").value("a"))
             .andExpect(jsonPath("$[0].type").value("container"))
             .andExpect(jsonPath("$[0].config.k").value("v"));
+    }
+
+    @Test
+    void get_200_keepsNullLeafInConfig() throws Exception {
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("workspaceRoot", "/tmp/plots");
+        config.put("engineUrl", null);
+        Instant now = Instant.parse("2026-12-01T00:00:00Z");
+        when(service.get(id))
+            .thenReturn(new ProviderInstance(id, "a", ProviderType.CONTAINER, config, now, now));
+
+        mockMvc.perform(get(BASE + "/" + id).requestAttr("cultivatorId", cultivatorId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.config", hasKey("engineUrl")))
+            .andExpect(jsonPath("$.config.workspaceRoot").value("/tmp/plots"));
     }
 
     @Test

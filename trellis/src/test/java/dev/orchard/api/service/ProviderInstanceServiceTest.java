@@ -45,12 +45,16 @@ class ProviderInstanceServiceTest {
 
     @Test
     void create_bindsBeforeSaving_badConfigSavesNothing() {
-        Map<String, Object> bad = Map.of("workspaceRoot", "/tmp/plots", "bogus", "x");
+        Map<String, Object> bad = new LinkedHashMap<>();
+        bad.put("workspaceRoot", "/tmp/plots");
+        bad.put("engineUrl", null);
+        bad.put("bogus", "x");
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
             assertThatThrownBy(() -> service.create("local", "container", bad))
-                .isInstanceOf(ProviderConfigurationException.class);
+                .isInstanceOf(ProviderConfigurationException.class)
+                .hasMessageContaining("bogus");
             tsm.verifyNoInteractions();
         }
 

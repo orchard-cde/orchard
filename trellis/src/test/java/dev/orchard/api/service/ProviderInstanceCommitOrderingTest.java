@@ -51,20 +51,15 @@ class ProviderInstanceCommitOrderingTest {
 
     @Test
     void rolledBackCreateNeverReachesRegistry() {
-        UUID[] id = new UUID[1];
-        try {
-            transactionTemplate.execute(status -> {
-                id[0] = service.create(uniqueName(), "container", containerConfig()).id();
-                status.setRollbackOnly();
-                return null;
-            });
-        } catch (RuntimeException ignored) {
-            // rollback-only can surface as an exception depending on the manager
-        }
+        UUID id = transactionTemplate.execute(status -> {
+            UUID created = service.create(uniqueName(), "container", containerConfig()).id();
+            status.setRollbackOnly();
+            return created;
+        });
 
-        assertThat(id[0]).isNotNull();
-        assertThat(registry.get(id[0])).isEmpty();
-        assertThat(repository.findById(id[0])).isEmpty();
+        assertThat(id).isNotNull();
+        assertThat(registry.get(id)).isEmpty();
+        assertThat(repository.findById(id)).isEmpty();
     }
 
     @Test
