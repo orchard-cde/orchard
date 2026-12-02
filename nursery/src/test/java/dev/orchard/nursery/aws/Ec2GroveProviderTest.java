@@ -41,6 +41,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.withSettings;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -85,6 +87,15 @@ class Ec2GroveProviderTest {
     void getProviderId_returnsAwsEc2() {
         assertThat(providerWith(configWith(Ec2Config.IpMode.AUTO)).getProviderId())
             .isEqualTo("aws-ec2");
+    }
+
+    @Test
+    void close_closesOperationsWhenCloseable() throws Exception {
+        Ec2Operations closeable = mock(Ec2Operations.class, withSettings().extraInterfaces(AutoCloseable.class));
+
+        new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower()).close();
+
+        verify((AutoCloseable) closeable).close();
     }
 
     @Test

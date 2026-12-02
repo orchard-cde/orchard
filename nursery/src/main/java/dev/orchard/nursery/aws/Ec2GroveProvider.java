@@ -202,6 +202,13 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> implements
     public void close() {
         log.info("Shutting down EC2 seedling provider executor");
         executor.shutdown();
+        if (operations instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception e) {
+                log.warn("Failed to close EC2 operations", e);
+            }
+        }
     }
 
     private String readPublicKey() {

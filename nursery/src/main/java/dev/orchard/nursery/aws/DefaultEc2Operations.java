@@ -24,7 +24,7 @@ import java.util.List;
  * Production {@link Ec2Operations} implementation backed by an AWS SDK v2
  * {@link Ec2Client}.
  */
-public class DefaultEc2Operations implements Ec2Operations {
+public class DefaultEc2Operations implements Ec2Operations, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultEc2Operations.class);
     private static final String NOT_FOUND_CODE = "InvalidInstanceID.NotFound";
@@ -34,6 +34,11 @@ public class DefaultEc2Operations implements Ec2Operations {
 
     public DefaultEc2Operations(Ec2Client client) {
         this.client = client;
+    }
+
+    @Override
+    public void close() {
+        client.close();
     }
 
     @Override
