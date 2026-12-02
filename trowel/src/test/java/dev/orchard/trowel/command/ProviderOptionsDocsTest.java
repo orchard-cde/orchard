@@ -46,7 +46,6 @@ class ProviderOptionsDocsTest {
     private static Set<String> optionFields(CommandLine typeCommand) {
         return typeCommand.getCommandSpec().mixins().get("options").options().stream()
             .map(OptionSpec::longestName)
-            .filter(name -> !name.startsWith("--clear-"))
             .map(name -> name.equals("--machine-type") ? "machineTypeMapping" : camel(name.substring(2)))
             .collect(Collectors.toSet());
     }

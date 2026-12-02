@@ -10,6 +10,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 
@@ -200,39 +201,48 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Command(name = "qemu-local", description = "Edit a qemu-local instance")
         int qemuLocal(@CommandLine.Mixin(name = "options") ProviderOptions.QemuLocal options,
                       @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
-                      @CommandLine.Option(names = "--name", description = "New instance name") String name) {
-            return update(options, idOrName, name);
+                      @CommandLine.Option(names = "--name", description = "New instance name") String name,
+                      @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath) {
+            return update(options, idOrName, name, clearSshKeyPath ? Set.of("sshKeyPath") : Set.of());
         }
 
         @CommandLine.Command(name = "aws-ec2", description = "Edit an aws-ec2 instance")
         int awsEc2(@CommandLine.Mixin(name = "options") ProviderOptions.AwsEc2 options,
                    @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
-                   @CommandLine.Option(names = "--name", description = "New instance name") String name) {
-            return update(options, idOrName, name);
+                   @CommandLine.Option(names = "--name", description = "New instance name") String name,
+                   @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath) {
+            return update(options, idOrName, name, clearSshKeyPath ? Set.of("sshKeyPath") : Set.of());
         }
 
         @CommandLine.Command(name = "azure-vm", description = "Edit an azure-vm instance")
         int azureVm(@CommandLine.Mixin(name = "options") ProviderOptions.AzureVm options,
                     @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
                     @CommandLine.Option(names = "--name", description = "New instance name") String name) {
-            return update(options, idOrName, name);
+            return update(options, idOrName, name, Set.of());
         }
 
         @CommandLine.Command(name = "gcp-compute", description = "Edit a gcp-compute instance")
         int gcpCompute(@CommandLine.Mixin(name = "options") ProviderOptions.GcpCompute options,
                        @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
                        @CommandLine.Option(names = "--name", description = "New instance name") String name) {
-            return update(options, idOrName, name);
+            return update(options, idOrName, name, Set.of());
         }
 
         @CommandLine.Command(name = "container", description = "Edit a container instance")
         int container(@CommandLine.Mixin(name = "options") ProviderOptions.Container options,
                       @CommandLine.Parameters(paramLabel = "<id-or-name>", description = "Provider instance id or name") String idOrName,
-                      @CommandLine.Option(names = "--name", description = "New instance name") String name) {
-            return update(options, idOrName, name);
+                      @CommandLine.Option(names = "--name", description = "New instance name") String name,
+                      @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null") boolean clearEngineUrl) {
+            return update(options, idOrName, name, clearEngineUrl ? Set.of("engineUrl") : Set.of());
         }
 
-        private int update(ProviderOptions options, String idOrName, String name) {
+        private int update(ProviderOptions options, String idOrName, String name, Set<String> cleared) {
+            Map<String, Object> changes;
+            try {
+                changes = options.changes(cleared);
+            } catch (IllegalArgumentException e) {
+                return badArgument(options.spec, e.getMessage());
+            }
             try {
                 OrchardClient client = parent.client();
                 Optional<ProviderInstanceResponse> found = resolve(client, options.spec, idOrName);
@@ -244,14 +254,9 @@ public class ProviderCommand implements Callable<Integer> {
                     return badArgument(options.spec, current.name() + " is a " + current.type()
                         + " instance; use 'provider edit " + current.type() + "'");
                 }
-                Map<String, Object> config;
-                try {
-                    config = options.toConfig(current.config());
-                } catch (IllegalArgumentException e) {
-                    return badArgument(options.spec, e.getMessage());
-                }
                 String newName = name == null ? current.name() : name;
-                client.updateProvider(current.id(), new ProviderInstanceRequest(newName, current.type(), config));
+                client.updateProvider(current.id(), new ProviderInstanceRequest(
+                    newName, current.type(), ProviderOptions.overlay(current.config(), changes)));
                 System.out.println("Updated " + newName);
                 return 0;
             } catch (IOException | InterruptedException e) {

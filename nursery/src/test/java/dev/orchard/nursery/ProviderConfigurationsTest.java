@@ -103,6 +103,23 @@ class ProviderConfigurationsTest {
     }
 
     @Test
+    void bind_nullMachineTypeMapping_cloudTypesUseTheirDefaults() {
+        Map<String, Object> ec2 = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        ec2.put("machineTypeMapping", null);
+        Map<String, Object> gcp = TestProviderConfigs.full(ProviderType.GCP_COMPUTE);
+        gcp.put("machineTypeMapping", null);
+        Map<String, Object> azure = TestProviderConfigs.full(ProviderType.AZURE_VM);
+        azure.put("machineTypeMapping", null);
+
+        assertThat(((Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2, ec2)).machineTypeMapping())
+            .isEqualTo(Map.of(2, "t3.small", 4, "t3.medium", 8, "t3.xlarge"));
+        assertThat(((GoogleComputeConfig) ProviderConfigurations.bind(ProviderType.GCP_COMPUTE, gcp)).machineTypeMapping())
+            .isEqualTo(Map.of(2, "e2-standard-2", 4, "e2-standard-4", 8, "e2-standard-8"));
+        assertThat(((AzureConfig) ProviderConfigurations.bind(ProviderType.AZURE_VM, azure)).machineTypeMapping())
+            .isEqualTo(Map.of(2, "Standard_B2s", 4, "Standard_B4ms", 8, "Standard_D8s_v3"));
+    }
+
+    @Test
     void bind_nestedShapeMissingField_rejectedNamingItsPath() {
         Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
         map.put("machineTypeMapping", Map.of("2", Map.of("memoryMb", "4096")));

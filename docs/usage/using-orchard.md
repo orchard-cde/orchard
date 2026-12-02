@@ -134,7 +134,7 @@ trowel provider rm local
 
 An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is also `delete` and `rm`.
 
-- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`); omitting one of those sends null. A null `machineTypeMapping` gives `qemu-local` and `container` their default shapes. A missing option is named on stderr and nothing is sent.
+- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
 - Booleans are `--enable-kvm`/`--no-enable-kvm` and `--auto-provision`/`--no-auto-provision`; `add qemu-local` needs one form of each. `--ip-mode` takes `AUTO`, `PUBLIC`, or `PRIVATE`.
 - `--machine-type` is repeatable, one CPU count per occurrence, as comma-separated `key=value` parts: `cpu-count=<int>,type=<name>` for `aws-ec2`, `azure-vm`, and `gcp-compute`; `cpu-count=<int>,memory-mb=<int>,disk-gb=<int>` for `qemu-local`; `cpu-count=<int>,memory-mb=<int>` for `container`. A missing, unknown, duplicate, or non-integer part exits 2 and changes nothing.
 - `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path` and `--clear-engine-url` set those fields to null.
@@ -171,7 +171,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 | `keyPairName` | string | EC2 key pair for SSH; must match `sshKeyPath`. |
 | `securityGroupId` | string | Must allow SSH (port 22) and application ports. |
 | `subnetId` | string | VPC subnet to launch instances into. |
-| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the EC2 instance type. An unmapped count falls back to `t3.small`. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the EC2 instance type. An unmapped count falls back to `t3.small`; null uses the defaults. |
 | `ipMode` | enum (AUTO, PUBLIC, PRIVATE) | `AUTO` prefers the public IP, `PUBLIC` requires one, `PRIVATE` always uses the private IP. |
 | `sshKeyPath` | path | Private key; the `.pub` beside it goes into cloud-init. Nullable: the provider then reports itself unavailable. |
 
@@ -182,7 +182,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 | `subscriptionId` | string | |
 | `resourceGroup` | string | Resource group for VM management. |
 | `location` | string | Azure region, for example `eastus`. |
-| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the VM size. An unmapped count falls back to `Standard_B2s`. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the VM size. An unmapped count falls back to `Standard_B2s`; null uses the defaults. |
 
 #### gcp-compute
 
@@ -190,7 +190,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`; `remove` is
 |-------|------|-------|
 | `project` | string | GCP project ID. |
 | `zone` | string | For example `us-central1-a`. |
-| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the machine type. An unmapped count falls back to `e2-standard-2`. |
+| `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the machine type. An unmapped count falls back to `e2-standard-2`; null uses the defaults. |
 | `imageFamily` | string | For example `ubuntu-2204-lts`. |
 | `imageProject` | string | Project hosting the image family, for example `ubuntu-os-cloud`. |
 

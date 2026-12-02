@@ -31,9 +31,22 @@ public record Ec2Config(
     IpMode ipMode,
     Path sshKeyPath
 ) implements ProviderConfiguration<Ec2GroveProvider>, MachineTypes<String>, SshKeyed {
+
+    static final Map<Integer, String> DEFAULT_MACHINE_TYPES = Map.of(
+        2, "t3.small",
+        4, "t3.medium",
+        8, "t3.xlarge"
+    );
+
+    public Ec2Config {
+        if (machineTypeMapping == null) {
+            machineTypeMapping = DEFAULT_MACHINE_TYPES;
+        }
+    }
+
     @Override
     public String defaultMachineType() {
-        return "t3.small";
+        return DEFAULT_MACHINE_TYPES.get(2);
     }
 
     /**

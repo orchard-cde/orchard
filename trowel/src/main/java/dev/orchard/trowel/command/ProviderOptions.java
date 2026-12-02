@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @CommandLine.Command
 abstract class ProviderOptions {
@@ -21,7 +22,7 @@ abstract class ProviderOptions {
     }
 
     Map<String, Object> toConfig() {
-        Fields fields = new Fields(true);
+        Fields fields = new Fields(true, Set.of());
         collect(fields);
         if (!fields.missing.isEmpty()) {
             throw new IllegalArgumentException("missing required option"
@@ -30,22 +31,35 @@ abstract class ProviderOptions {
         return fields.values;
     }
 
-    Map<String, Object> toConfig(Map<String, Object> stored) {
-        Fields fields = new Fields(false);
+    Map<String, Object> changes(Set<String> cleared) {
+        Fields fields = new Fields(false, cleared);
         collect(fields);
-        Map<String, Object> config = new LinkedHashMap<>(stored);
-        config.putAll(fields.values);
+        return fields.values;
+    }
+
+    static Map<String, Object> overlay(Map<String, Object> stored, Map<String, Object> changes) {
+        Map<String, Object> config = deepCopy(stored);
+        config.putAll(changes);
         return config;
+    }
+
+    private static Map<String, Object> deepCopy(Map<?, ?> source) {
+        Map<String, Object> copy = new LinkedHashMap<>();
+        source.forEach((key, value) ->
+            copy.put((String) key, value instanceof Map<?, ?> nested ? deepCopy(nested) : value));
+        return copy;
     }
 
     static final class Fields {
 
         private final boolean complete;
+        private final Set<String> cleared;
         private final Map<String, Object> values = new LinkedHashMap<>();
         private final List<String> missing = new ArrayList<>();
 
-        private Fields(boolean complete) {
+        private Fields(boolean complete, Set<String> cleared) {
             this.complete = complete;
+            this.cleared = cleared;
         }
 
         void required(String field, Object value) {
@@ -64,7 +78,8 @@ abstract class ProviderOptions {
             }
         }
 
-        void nullable(String field, Object value, boolean clear) {
+        void nullable(String field, Object value) {
+            boolean clear = cleared.contains(field);
             if (value != null && clear) {
                 throw new IllegalArgumentException(
                     "--" + kebab(field) + " and --clear-" + kebab(field) + " are mutually exclusive");
@@ -210,9 +225,6 @@ abstract class ProviderOptions {
         @CommandLine.Option(names = "--ssh-key-path", description = "Orchard private SSH key")
         Path sshKeyPath;
 
-        @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null")
-        boolean clearSshKeyPath;
-
         @Override
         void collect(Fields f) {
             f.required("qemuBinary", qemuBinary);
@@ -228,7 +240,7 @@ abstract class ProviderOptions {
             f.required("sshPublicKey", sshPublicKey);
             f.required("serialOutput", serialOutput);
             f.flag("autoProvision", autoProvision);
-            f.nullable("sshKeyPath", sshKeyPath, clearSshKeyPath);
+            f.nullable("sshKeyPath", sshKeyPath);
         }
     }
 
@@ -261,9 +273,6 @@ abstract class ProviderOptions {
         @CommandLine.Option(names = "--ssh-key-path", description = "Orchard private SSH key")
         Path sshKeyPath;
 
-        @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null")
-        boolean clearSshKeyPath;
-
         @Override
         void collect(Fields f) {
             f.required("region", region);
@@ -273,7 +282,7 @@ abstract class ProviderOptions {
             f.required("subnetId", subnetId);
             f.machineTypes(machineTypes, MachineTypes.INSTANCE_TYPE);
             f.required("ipMode", ipMode);
-            f.nullable("sshKeyPath", sshKeyPath, clearSshKeyPath);
+            f.nullable("sshKeyPath", sshKeyPath);
         }
     }
 
@@ -338,9 +347,6 @@ abstract class ProviderOptions {
             description = "unix:// or tcp:// engine endpoint; omitted on add uses the environment's engine")
         String engineUrl;
 
-        @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null")
-        boolean clearEngineUrl;
-
         @CommandLine.Option(names = "--machine-type", paramLabel = "cpu-count=N,memory-mb=N",
             description = "Memory for a CPU count (repeatable); omitted on add uses the defaults")
         List<String> machineTypes = new ArrayList<>();
@@ -348,7 +354,7 @@ abstract class ProviderOptions {
         @Override
         void collect(Fields f) {
             f.required("workspaceRoot", workspaceRoot);
-            f.nullable("engineUrl", engineUrl, clearEngineUrl);
+            f.nullable("engineUrl", engineUrl);
             f.machineTypes(machineTypes, MachineTypes.CONTAINER_SHAPE);
         }
     }

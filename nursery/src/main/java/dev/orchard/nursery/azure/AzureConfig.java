@@ -18,8 +18,21 @@ public record AzureConfig(
     String location,
     Map<Integer, String> machineTypeMapping
 ) implements ProviderConfiguration<AzureVmGroveProvider>, MachineTypes<String> {
+
+    static final Map<Integer, String> DEFAULT_MACHINE_TYPES = Map.of(
+        2, "Standard_B2s",
+        4, "Standard_B4ms",
+        8, "Standard_D8s_v3"
+    );
+
+    public AzureConfig {
+        if (machineTypeMapping == null) {
+            machineTypeMapping = DEFAULT_MACHINE_TYPES;
+        }
+    }
+
     @Override
     public String defaultMachineType() {
-        return "Standard_B2s";
+        return DEFAULT_MACHINE_TYPES.get(2);
     }
 }

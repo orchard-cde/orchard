@@ -31,6 +31,17 @@ class Ec2ConfigTest {
     }
 
     @Test
+    void nullMachineTypeMapping_usesDefaults() {
+        Ec2Config config = newConfig(null, Ec2Config.IpMode.AUTO);
+
+        assertThat(config.machineTypeMapping())
+            .isEqualTo(Ec2Config.DEFAULT_MACHINE_TYPES)
+            .isEqualTo(Map.of(2, "t3.small", 4, "t3.medium", 8, "t3.xlarge"));
+        assertThat(config.machineType(2)).isEqualTo("t3.small");
+        assertThat(config.machineType(3)).isEqualTo("t3.small");
+    }
+
+    @Test
     void ipMode_valueOf_caseInsensitiveHelperParses() {
         assertThat(Ec2Config.IpMode.parse("auto")).isEqualTo(Ec2Config.IpMode.AUTO);
         assertThat(Ec2Config.IpMode.parse("Public")).isEqualTo(Ec2Config.IpMode.PUBLIC);

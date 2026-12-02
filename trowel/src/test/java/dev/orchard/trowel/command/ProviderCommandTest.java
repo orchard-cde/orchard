@@ -356,12 +356,31 @@ class ProviderCommandTest {
     }
 
     @Test
-    void edit_valueAndClear_exit2_noPut() {
+    void edit_valueAndClear_exit2_noRequest() {
         int exit = run("edit", "container", "aws", "--engine-url", "tcp://h:2375", "--clear-engine-url");
 
         assertThat(exit).isEqualTo(2);
-        assertThat(requests).containsExactly("GET " + BASE);
+        assertThat(requests).isEmpty();
         assertThat(stderr()).startsWith("--engine-url and --clear-engine-url are mutually exclusive");
+    }
+
+    @Test
+    void edit_badMachineType_exit2_noRequest() {
+        int exit = run("edit", "aws-ec2", "aws-prod", "--machine-type", "cpu-count=4");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith("--machine-type: missing part 'type' in 'cpu-count=4'");
+    }
+
+    @Test
+    void add_clearFlag_rejected() {
+        int exit = run("add", "container", "--name", "local", "--workspace-root", "/srv/plots",
+            "--clear-engine-url");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).contains("Unknown option: '--clear-engine-url'");
     }
 
     @Test

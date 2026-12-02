@@ -20,9 +20,22 @@ public record GoogleComputeConfig(
     String imageFamily,
     String imageProject
 ) implements ProviderConfiguration<GoogleComputeGroveProvider>, MachineTypes<String> {
+
+    static final Map<Integer, String> DEFAULT_MACHINE_TYPES = Map.of(
+        2, "e2-standard-2",
+        4, "e2-standard-4",
+        8, "e2-standard-8"
+    );
+
+    public GoogleComputeConfig {
+        if (machineTypeMapping == null) {
+            machineTypeMapping = DEFAULT_MACHINE_TYPES;
+        }
+    }
+
     @Override
     public String defaultMachineType() {
-        return "e2-standard-2";
+        return DEFAULT_MACHINE_TYPES.get(2);
     }
 
     /**
