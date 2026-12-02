@@ -195,8 +195,9 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> implements
     }
 
     /**
-     * Shuts down the virtual-thread executor. Called by Spring on context shutdown
-     * when the provider bean is destroyed.
+     * Shuts down the virtual-thread executor and closes the operations client when it is
+     * {@link AutoCloseable}. Called by Spring on context shutdown when the provider bean is
+     * destroyed.
      */
     @Override
     public void close() {

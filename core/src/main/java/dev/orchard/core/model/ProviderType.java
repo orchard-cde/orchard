@@ -5,7 +5,7 @@ import java.util.stream.Collectors;
 
 /**
  * The provider implementations built into Orchard. A type is code, so this set only changes with a
- * new provider; configured instances of a type (#170) are separate and dynamic.
+ * new provider; configured instances of a type are separate and dynamic.
  */
 public enum ProviderType {
     QEMU_LOCAL("qemu-local"),

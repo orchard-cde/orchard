@@ -21,7 +21,7 @@ import java.util.NoSuchElementException;
 import java.util.UUID;
 
 /**
- * Manages runtime provider instances (#170). The repository is the source of truth; the registry
+ * Manages runtime provider instances. The repository is the source of truth; the registry
  * mirrors it, updated only after the owning transaction commits.
  */
 @Service

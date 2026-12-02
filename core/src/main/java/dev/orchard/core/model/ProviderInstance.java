@@ -8,7 +8,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * A configured instance of a {@link ProviderType}, managed at runtime (#170). The config is a deep,
+ * A configured instance of a {@link ProviderType}, managed at runtime. The config is a deep,
  * unmodifiable, null-preserving copy of the map it was built from.
  */
 public record ProviderInstance(

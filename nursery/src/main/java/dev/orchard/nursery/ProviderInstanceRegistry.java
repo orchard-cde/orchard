@@ -12,7 +12,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Registry of runtime-managed provider instances (#170), keyed by instance id. Each instance's
+ * Registry of runtime-managed provider instances, keyed by instance id. Each instance's
  * {@link GroveProvider} is built on first use and closed when the instance is replaced or removed.
  */
 public class ProviderInstanceRegistry implements AutoCloseable {
