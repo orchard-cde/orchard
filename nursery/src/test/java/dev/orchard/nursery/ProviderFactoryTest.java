@@ -20,8 +20,7 @@ class ProviderFactoryTest {
         GroveProvider built = factory.build(instance);
 
         assertThat(built.type()).isEqualTo(type);
-        if (built instanceof AutoCloseable closeable) {
-            closeable.close();
-        }
+        assertThat(built).isInstanceOf(AutoCloseable.class);
+        ((AutoCloseable) built).close();
     }
 }

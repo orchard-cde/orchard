@@ -11,9 +11,11 @@ import dev.orchard.vine.Vine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Shared {@link #plantSubstrate} orchestration for {@link GroveProvider}s: async dispatch, the
@@ -31,7 +33,7 @@ import java.util.concurrent.ExecutorService;
  *            {@link #launch} needs to hand to the later steps. It is a type parameter rather than
  *            a shared field because concurrent {@code plantSubstrate()} calls would race on a field.
  */
-public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveProvider {
+public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveProvider, AutoCloseable {
 
     /**
      * Resolved from {@code getClass()} rather than a static field so failure logs are attributed to
@@ -50,6 +52,38 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
         this.plotType = plotType;
         this.executor = executor;
         this.fruitGrower = fruitGrower;
+    }
+
+    /** Stops accepting work and lets in-flight work finish. */
+    @Override
+    public void close() {
+        executor.shutdown();
+    }
+
+    /**
+     * Stops accepting work, as {@link #close()} does, and releases {@code resource} once in-flight
+     * work has drained or {@code limit} has passed.
+     */
+    protected final void closeAfterDrain(AutoCloseable resource, Duration limit) {
+        executor.shutdown();
+        if (resource == null) {
+            return;
+        }
+        Thread.ofVirtual().name(getProviderId() + "-close").start(() -> {
+            try {
+                if (!executor.awaitTermination(limit.toMillis(), TimeUnit.MILLISECONDS)) {
+                    log.warn("{}: in-flight work did not finish within {}; releasing resources anyway",
+                        getProviderId(), limit);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            try {
+                resource.close();
+            } catch (Exception e) {
+                log.warn("{}: failed to release resources", getProviderId(), e);
+            }
+        });
     }
 
     @Override

@@ -19,6 +19,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -35,10 +36,11 @@ import java.util.concurrent.Executors;
  * <i>not</i> terminated (matches QEMU's leak-and-return-BLIGHTED behavior;
  * operators are expected to clean up via the AWS console).
  */
-public class Ec2GroveProvider extends AbstractVmGroveProvider<String> implements AutoCloseable {
+public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
 
     private static final Logger log = LoggerFactory.getLogger(Ec2GroveProvider.class);
     private static final int SSH_PORT = 22;
+    private static final Duration DRAIN_LIMIT = Duration.ofMinutes(10);
 
     private final Ec2Config config;
     private final Ec2Operations operations;
@@ -195,22 +197,14 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> implements
     }
 
     /**
-     * Shuts down the virtual-thread executor and closes the operations client when it is
-     * {@link AutoCloseable}. Called by Spring on context shutdown for the configured bean, and by
-     * {@link dev.orchard.nursery.ProviderInstanceRegistry} when a factory-built instance is
-     * replaced or removed; it does not wait for in-flight tasks.
+     * Stops the executor accepting work and closes the operations client once in-flight work
+     * finishes or ten minutes pass. Called by Spring at shutdown and by
+     * {@link dev.orchard.nursery.ProviderInstanceRegistry} when an instance is replaced or removed.
      */
     @Override
     public void close() {
         log.info("Shutting down EC2 seedling provider executor");
-        executor.shutdown();
-        if (operations instanceof AutoCloseable closeable) {
-            try {
-                closeable.close();
-            } catch (Exception e) {
-                log.warn("Failed to close EC2 operations", e);
-            }
-        }
+        closeAfterDrain(operations instanceof AutoCloseable closeable ? closeable : null, DRAIN_LIMIT);
     }
 
     private String readPublicKey() {
