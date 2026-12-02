@@ -167,6 +167,18 @@ class ProviderCommandTest {
     }
 
     @Test
+    void show_nonCanonicalUuidLikeName_resolvesByName() {
+        String id = "44444444-4444-4444-4444-444444444444";
+        listBody = "[{\"id\":\"" + id + "\",\"type\":\"container\",\"name\":\"1-2-3-4-5\","
+            + "\"config\":{}," + STAMPS + "}]";
+
+        int exit = run("show", "1-2-3-4-5");
+
+        assertThat(exit).isZero();
+        assertThat(requests).containsExactly("GET " + BASE, "GET " + BASE + "/" + id);
+    }
+
+    @Test
     void show_unknownName_exit2_noGet() {
         int exit = run("show", "aw");
 

@@ -39,14 +39,23 @@ public class ProviderCommand implements Callable<Integer> {
     }
 
     private static UUID resolve(OrchardClient client, String idOrName) throws IOException, InterruptedException {
+        UUID parsed = canonicalUuid(idOrName);
+        if (parsed != null) {
+            return parsed;
+        }
+        return client.listProviders().stream()
+            .filter(p -> p.name().equals(idOrName))
+            .map(ProviderInstanceResponse::id)
+            .findFirst()
+            .orElse(null);
+    }
+
+    private static UUID canonicalUuid(String input) {
         try {
-            return UUID.fromString(idOrName);
+            UUID parsed = UUID.fromString(input);
+            return parsed.toString().equalsIgnoreCase(input) ? parsed : null;
         } catch (IllegalArgumentException notUuid) {
-            return client.listProviders().stream()
-                .filter(p -> p.name().equals(idOrName))
-                .map(ProviderInstanceResponse::id)
-                .findFirst()
-                .orElse(null);
+            return null;
         }
     }
 
