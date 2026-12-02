@@ -58,7 +58,7 @@ public final class ProviderConfigurations {
             String key = path + entry.getKey();
             switch (entry.getValue()) {
                 case null -> { }
-                case String s -> { }
+                case String _ -> { }
                 case Map<?, ?> nested -> requireStringLeaves(type, key + ".", nested);
                 default -> throw new ProviderConfigurationException(type.id(),
                     "'" + key + "' must be a string, but was " + jsonType(entry.getValue()));
@@ -68,10 +68,10 @@ public final class ProviderConfigurations {
 
     private static String jsonType(Object value) {
         return switch (value) {
-            case Number n -> "number";
-            case Boolean b -> "boolean";
-            case Iterable<?> i -> "array";
-            case Object o when o.getClass().isArray() -> "array";
+            case Number _ -> "number";
+            case Boolean _ -> "boolean";
+            case Iterable<?> _ -> "array";
+            case Object[] _ -> "array";
             default -> value.getClass().getSimpleName();
         };
     }

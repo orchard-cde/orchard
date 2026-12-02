@@ -64,14 +64,13 @@ class ProviderInstanceTest {
 
         ProviderInstance instance = ProviderInstance.create("local", ProviderType.QEMU_LOCAL, config);
 
-        assertThat(instance.config()).containsKey("sshKeyPath");
-        assertThat(instance.config().get("sshKeyPath")).isNull();
+        assertThat(instance.config()).containsEntry("sshKeyPath", null);
     }
 
     @Test
-    void withNameAndConfig_bumpsUpdatedAtKeepsIdAndCreatedAt() throws InterruptedException {
-        ProviderInstance original = ProviderInstance.create("prod", ProviderType.AWS_EC2, Map.of("region", "us-east-1"));
-        Thread.sleep(2);
+    void withNameAndConfig_bumpsUpdatedAtKeepsIdAndCreatedAt() {
+        ProviderInstance original = new ProviderInstance(UUID.randomUUID(), "prod", ProviderType.AWS_EC2,
+            Map.of("region", "us-east-1"), Instant.EPOCH, Instant.EPOCH);
 
         ProviderInstance updated = original.withNameAndConfig("prod-2", Map.of("region", "eu-west-1"));
 

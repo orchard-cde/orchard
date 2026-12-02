@@ -112,4 +112,3 @@ CREATE TABLE provider_instances (
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL
 );
-CREATE INDEX idx_provider_instances_type ON provider_instances(type);

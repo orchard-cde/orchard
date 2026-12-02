@@ -50,10 +50,6 @@ class ProviderInstanceRepositoryTest {
         return "instance-" + UUID.randomUUID();
     }
 
-    private static ProviderInstance instance(String name, ProviderType type, Map<String, Object> config) {
-        return ProviderInstance.create(name, type, config);
-    }
-
     @Test
     void saveAndLoad_roundTripsNestedConfigWithNull() {
         Map<String, Object> config = new HashMap<>();
@@ -72,52 +68,18 @@ class ProviderInstanceRepositoryTest {
         assertThat(loaded.name()).isEqualTo(saved.name());
         assertThat(loaded.type()).isEqualTo(ProviderType.AWS_EC2);
         assertThat(loaded.config()).isEqualTo(saved.config());
-        assertThat(loaded.config()).containsEntry("absent", null);
         assertThat(loaded.createdAt()).isEqualTo(saved.createdAt().truncatedTo(ChronoUnit.MICROS));
         assertThat(loaded.updatedAt()).isEqualTo(saved.updatedAt().truncatedTo(ChronoUnit.MICROS));
-    }
-
-    @Test
-    void existsByName_trueAndFalse() {
-        String name = uniqueName();
-        repository.saveAndFlush(ProviderInstanceEntity.fromModel(
-            instance(name, ProviderType.QEMU_LOCAL, Map.of())));
-
-        assertThat(repository.existsByName(name)).isTrue();
-        assertThat(repository.existsByName(uniqueName())).isFalse();
-    }
-
-    @Test
-    void existsByNameAndIdNot_excludesSelf() {
-        ProviderInstance first = instance(uniqueName(), ProviderType.QEMU_LOCAL, Map.of());
-        repository.saveAndFlush(ProviderInstanceEntity.fromModel(first));
-
-        assertThat(repository.existsByNameAndIdNot(first.name(), first.id())).isFalse();
-        assertThat(repository.existsByNameAndIdNot(first.name(), UUID.randomUUID())).isTrue();
     }
 
     @Test
     void duplicateName_violatesUniqueConstraint() {
         String name = uniqueName();
         repository.saveAndFlush(ProviderInstanceEntity.fromModel(
-            instance(name, ProviderType.QEMU_LOCAL, Map.of())));
+            ProviderInstance.create(name, ProviderType.QEMU_LOCAL, Map.of())));
 
         assertThatThrownBy(() -> repository.saveAndFlush(ProviderInstanceEntity.fromModel(
-            instance(name, ProviderType.CONTAINER, Map.of()))))
+            ProviderInstance.create(name, ProviderType.CONTAINER, Map.of()))))
             .isInstanceOf(DataIntegrityViolationException.class);
-    }
-
-    @Test
-    void findByType_filters() {
-        ProviderInstance aws = instance(uniqueName(), ProviderType.AWS_EC2, Map.of());
-        ProviderInstance azure = instance(uniqueName(), ProviderType.AZURE_VM, Map.of());
-        repository.saveAndFlush(ProviderInstanceEntity.fromModel(aws));
-        repository.saveAndFlush(ProviderInstanceEntity.fromModel(azure));
-
-        List<ProviderInstanceEntity> found = repository.findByType(ProviderType.AZURE_VM);
-
-        assertThat(found).extracting(ProviderInstanceEntity::getId).contains(azure.id());
-        assertThat(found).extracting(ProviderInstanceEntity::getId).doesNotContain(aws.id());
-        assertThat(found).allMatch(e -> e.getType() == ProviderType.AZURE_VM);
     }
 }

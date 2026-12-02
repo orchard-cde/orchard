@@ -163,7 +163,8 @@ class ProviderCommandTest {
         int exit = run("show", "aws");
 
         assertThat(exit).isZero();
-        assertThat(requests).containsExactly("GET " + BASE, "GET " + BASE + "/" + AWS_ID);
+        assertThat(requests).containsExactly("GET " + BASE);
+        assertThat(stdout()).contains("id: " + AWS_ID).contains("name: aws");
     }
 
     @Test
@@ -175,7 +176,8 @@ class ProviderCommandTest {
         int exit = run("show", "1-2-3-4-5");
 
         assertThat(exit).isZero();
-        assertThat(requests).containsExactly("GET " + BASE, "GET " + BASE + "/" + id);
+        assertThat(requests).containsExactly("GET " + BASE);
+        assertThat(stdout()).contains("id: " + id);
     }
 
     @Test
@@ -219,7 +221,7 @@ class ProviderCommandTest {
 
         assertThat(exit).isZero();
         assertThat(requests).containsExactly(
-            "GET " + BASE, "GET " + BASE + "/" + AWS_ID, "PUT " + BASE + "/" + AWS_ID);
+            "GET " + BASE, "PUT " + BASE + "/" + AWS_ID);
         assertThat(body.get())
             .contains("\"engineUrl\":null")
             .isEqualTo("{\"name\":\"aws\",\"type\":\"container\","

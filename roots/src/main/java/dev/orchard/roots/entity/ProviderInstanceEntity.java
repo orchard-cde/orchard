@@ -58,7 +58,6 @@ public class ProviderInstanceEntity {
     public UUID getId() { return id; }
     public String getName() { return name; }
     public ProviderType getType() { return type; }
-    public String getConfigJson() { return configJson; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
 }

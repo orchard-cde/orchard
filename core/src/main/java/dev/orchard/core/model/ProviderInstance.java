@@ -37,7 +37,7 @@ public record ProviderInstance(
         return new ProviderInstance(id, name, type, config, createdAt, Instant.now());
     }
 
-    static Map<String, Object> deepCopy(Map<String, Object> source) {
+    private static Map<String, Object> deepCopy(Map<String, Object> source) {
         Map<String, Object> copy = new LinkedHashMap<>();
         source.forEach((key, value) -> copy.put(key, copyValue(value)));
         return Collections.unmodifiableMap(copy);

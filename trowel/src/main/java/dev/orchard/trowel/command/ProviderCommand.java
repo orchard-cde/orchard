@@ -9,6 +9,7 @@ import picocli.CommandLine;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 
@@ -38,16 +39,20 @@ public class ProviderCommand implements Callable<Integer> {
         return new OrchardClient(parent.getServerUrl(), parent.getAuthProvider());
     }
 
-    private static UUID resolve(OrchardClient client, String idOrName) throws IOException, InterruptedException {
-        UUID parsed = canonicalUuid(idOrName);
-        if (parsed != null) {
-            return parsed;
+    private static Optional<ProviderInstanceResponse> resolve(
+            OrchardClient client, CommandLine.Model.CommandSpec spec, String idOrName)
+            throws IOException, InterruptedException {
+        UUID id = canonicalUuid(idOrName);
+        if (id != null) {
+            return Optional.of(client.getProvider(id));
         }
-        return client.listProviders().stream()
+        Optional<ProviderInstanceResponse> named = client.listProviders().stream()
             .filter(p -> p.name().equals(idOrName))
-            .map(ProviderInstanceResponse::id)
-            .findFirst()
-            .orElse(null);
+            .findFirst();
+        if (named.isEmpty()) {
+            badArgument(spec, "no provider instance named '" + idOrName + "'");
+        }
+        return named;
     }
 
     private static UUID canonicalUuid(String input) {
@@ -57,10 +62,6 @@ public class ProviderCommand implements Callable<Integer> {
         } catch (IllegalArgumentException notUuid) {
             return null;
         }
-    }
-
-    private static int unknown(CommandLine.Model.CommandSpec spec, String idOrName) {
-        return badArgument(spec, "no provider instance named '" + idOrName + "'");
     }
 
     private static int failed(String verb, Exception e) {
@@ -116,12 +117,11 @@ public class ProviderCommand implements Callable<Integer> {
         @Override
         public Integer call() {
             try {
-                OrchardClient client = parent.client();
-                UUID id = resolve(client, idOrName);
-                if (id == null) {
-                    return unknown(spec, idOrName);
+                Optional<ProviderInstanceResponse> found = resolve(parent.client(), spec, idOrName);
+                if (found.isEmpty()) {
+                    return 2;
                 }
-                ProviderInstanceResponse p = client.getProvider(id);
+                ProviderInstanceResponse p = found.get();
                 System.out.println("id: " + p.id());
                 System.out.println("name: " + p.name());
                 System.out.println("type: " + p.type());
@@ -161,7 +161,7 @@ public class ProviderCommand implements Callable<Integer> {
         public Integer call() {
             Map<String, Object> config;
             try {
-                config = ConfigArgs.parse(pairs, configFile == null ? null : ConfigArgs.readFile(configFile));
+                config = ConfigArgs.parse(pairs, configFile == null ? Map.of() : ConfigArgs.readFile(configFile));
             } catch (IllegalArgumentException e) {
                 return badArgument(spec, e.getMessage());
             }
@@ -200,28 +200,22 @@ public class ProviderCommand implements Callable<Integer> {
 
         @Override
         public Integer call() {
-            Map<String, Object> fileConfig;
-            try {
-                fileConfig = configFile == null ? null : ConfigArgs.readFile(configFile);
-                ConfigArgs.parse(pairs, fileConfig);
-            } catch (IllegalArgumentException e) {
-                return badArgument(spec, e.getMessage());
-            }
             try {
                 OrchardClient client = parent.client();
-                UUID id = resolve(client, idOrName);
-                if (id == null) {
-                    return unknown(spec, idOrName);
+                Optional<ProviderInstanceResponse> found = resolve(client, spec, idOrName);
+                if (found.isEmpty()) {
+                    return 2;
                 }
-                ProviderInstanceResponse current = client.getProvider(id);
+                ProviderInstanceResponse current = found.get();
                 Map<String, Object> config;
                 try {
-                    config = ConfigArgs.parse(pairs, fileConfig == null ? current.config() : fileConfig);
+                    Map<String, Object> base = configFile == null ? current.config() : ConfigArgs.readFile(configFile);
+                    config = ConfigArgs.parse(pairs, base);
                 } catch (IllegalArgumentException e) {
                     return badArgument(spec, e.getMessage());
                 }
                 String newName = name == null ? current.name() : name;
-                client.updateProvider(id, new ProviderInstanceRequest(newName, current.type(), config));
+                client.updateProvider(current.id(), new ProviderInstanceRequest(newName, current.type(), config));
                 System.out.println("Updated " + newName);
                 return 0;
             } catch (IOException | InterruptedException e) {
@@ -246,11 +240,11 @@ public class ProviderCommand implements Callable<Integer> {
         public Integer call() {
             try {
                 OrchardClient client = parent.client();
-                UUID id = resolve(client, idOrName);
-                if (id == null) {
-                    return unknown(spec, idOrName);
+                Optional<ProviderInstanceResponse> found = resolve(client, spec, idOrName);
+                if (found.isEmpty()) {
+                    return 2;
                 }
-                client.deleteProvider(id);
+                client.deleteProvider(found.get().id());
                 System.out.println("Removed " + idOrName);
                 return 0;
             } catch (IOException | InterruptedException e) {

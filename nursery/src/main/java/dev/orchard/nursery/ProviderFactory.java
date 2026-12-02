@@ -47,7 +47,7 @@ public class ProviderFactory {
     private Ec2GroveProvider buildEc2(Ec2Config cfg) {
         Ec2Client client = Ec2Client.builder()
             .region(Region.of(cfg.region()))
-            .httpClient(UrlConnectionHttpClient.create())
+            .httpClientBuilder(UrlConnectionHttpClient.builder())
             .build();
         DefaultEc2Operations operations = new DefaultEc2Operations(client);
         Ec2InstanceWaiter waiter = new Ec2InstanceWaiter(

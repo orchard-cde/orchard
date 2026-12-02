@@ -9,7 +9,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Registry of runtime-managed provider instances, keyed by instance id. Each instance's
@@ -28,30 +27,21 @@ public class ProviderInstanceRegistry implements AutoCloseable {
 
     /** Registers or replaces an instance; a provider built for the previous version is closed. */
     public void put(ProviderInstance instance) {
-        AtomicReference<GroveProvider> displaced = new AtomicReference<>();
-        entries.compute(instance.id(), (id, existing) -> {
-            if (existing != null) {
-                displaced.set(existing.provider);
-            }
-            return new Entry(instance);
-        });
+        Entry displaced = entries.put(instance.id(), new Entry(instance));
         log.info("Registered provider instance {} ({})", instance.name(), instance.type().id());
-        closeQuietly(displaced.get(), instance.name());
+        if (displaced != null) {
+            closeQuietly(displaced.provider, instance.name());
+        }
     }
 
     /** Removes an instance and closes its provider, if one was built. */
     public boolean remove(UUID id) {
-        AtomicReference<Entry> removed = new AtomicReference<>();
-        entries.compute(id, (key, existing) -> {
-            removed.set(existing);
-            return null;
-        });
-        Entry entry = removed.get();
-        if (entry == null) {
+        Entry removed = entries.remove(id);
+        if (removed == null) {
             return false;
         }
-        log.info("Removed provider instance {}", entry.instance.name());
-        closeQuietly(entry.provider, entry.instance.name());
+        log.info("Removed provider instance {}", removed.instance.name());
+        closeQuietly(removed.provider, removed.instance.name());
         return true;
     }
 

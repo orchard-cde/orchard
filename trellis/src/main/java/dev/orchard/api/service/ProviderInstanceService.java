@@ -52,9 +52,6 @@ public class ProviderInstanceService {
     public ProviderInstance create(String name, String typeId, Map<String, Object> config) {
         ProviderType type = ProviderType.fromId(typeId);
         ProviderConfigurations.bind(type, config);
-        if (repository.existsByName(name)) {
-            throw duplicateName(name);
-        }
         return saveAndRegister(ProviderInstance.create(name, type, config));
     }
 
@@ -65,21 +62,13 @@ public class ProviderInstanceService {
             throw new IllegalArgumentException("type is immutable; create a new instance");
         }
         ProviderConfigurations.bind(existing.type(), config);
-        if (repository.existsByNameAndIdNot(name, id)) {
-            throw duplicateName(name);
-        }
         return saveAndRegister(existing.withNameAndConfig(name, config));
     }
 
     @Transactional
     public void delete(UUID id) {
         repository.delete(find(id));
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                registry.remove(id);
-            }
-        });
+        afterCommit(() -> registry.remove(id));
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -95,13 +84,17 @@ public class ProviderInstanceService {
         } catch (DataIntegrityViolationException e) {
             throw duplicateName(instance.name());
         }
+        afterCommit(() -> registry.put(instance));
+        return instance;
+    }
+
+    private void afterCommit(Runnable action) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                registry.put(instance);
+                action.run();
             }
         });
-        return instance;
     }
 
     private ProviderInstanceEntity find(UUID id) {

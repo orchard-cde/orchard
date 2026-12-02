@@ -3,9 +3,11 @@ package dev.orchard.trowel.command;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
@@ -19,7 +21,7 @@ final class ConfigArgs {
   private ConfigArgs() {}
 
   static Map<String, Object> parse(List<String> pairs, Map<String, Object> base) {
-    Map<String, Object> result = deepCopy(base);
+    Map<String, Object> result = deepCopy(Objects.requireNonNull(base, "base"));
     for (String pair : pairs) {
       int eq = pair.indexOf('=');
       if (eq < 0) {
@@ -40,7 +42,7 @@ final class ConfigArgs {
           current = nested;
         } else {
           throw new IllegalArgumentException(
-              "'" + String.join(".", List.of(path).subList(0, i + 1)) + "' is a value, not a map");
+              "'" + String.join(".", Arrays.copyOfRange(path, 0, i + 1)) + "' is a value, not a map");
         }
       }
       current.put(path[path.length - 1], value.isEmpty() ? null : value);
@@ -54,7 +56,7 @@ final class ConfigArgs {
       if (!node.isObject()) {
         throw new IllegalArgumentException(jsonFile + " must contain a JSON object");
       }
-      return deepCopy(MAPPER.convertValue(node, MAP_TYPE));
+      return MAPPER.convertValue(node, MAP_TYPE);
     } catch (IOException | JacksonException e) {
       throw new IllegalArgumentException(e.getMessage(), e);
     }
@@ -66,9 +68,6 @@ final class ConfigArgs {
 
   private static Map<String, Object> deepCopy(Map<String, Object> source) {
     Map<String, Object> copy = new LinkedHashMap<>();
-    if (source == null) {
-      return copy;
-    }
     for (Map.Entry<String, Object> e : source.entrySet()) {
       Object v = e.getValue();
       if (v instanceof Map<?, ?>) {

@@ -75,19 +75,6 @@ class ProviderInstanceServiceTest {
 
     @Test
     void create_duplicateName_conflictAndNothingSaved() {
-        when(repository.existsByName("local")).thenReturn(true);
-
-        assertThatThrownBy(() -> service.create("local", "container", containerConfig()))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessage("provider instance name 'local' already exists");
-
-        verify(repository, never()).saveAndFlush(any());
-        verifyNoInteractions(registry);
-    }
-
-    @Test
-    void create_dataIntegrityOnSave_becomesIllegalState() {
-        when(repository.existsByName("local")).thenReturn(false);
         when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("unique"));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
@@ -103,8 +90,6 @@ class ProviderInstanceServiceTest {
 
     @Test
     void create_registersAfterCommitOnly() {
-        when(repository.existsByName("local")).thenReturn(false);
-
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
             AtomicReference<TransactionSynchronization> captured = captureSynchronization(tsm);
@@ -129,7 +114,6 @@ class ProviderInstanceServiceTest {
     void update_sameName_succeeds() {
         ProviderInstance existing = stored("local");
         when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
-        when(repository.existsByNameAndIdNot("local", existing.id())).thenReturn(false);
         Map<String, Object> newConfig = new LinkedHashMap<>(containerConfig());
         newConfig.put("workspaceRoot", "/srv/plots");
 
@@ -157,13 +141,16 @@ class ProviderInstanceServiceTest {
     void update_duplicateName_conflict() {
         ProviderInstance existing = stored("local");
         when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
-        when(repository.existsByNameAndIdNot("taken", existing.id())).thenReturn(true);
+        when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("unique"));
 
-        assertThatThrownBy(() -> service.update(existing.id(), "taken", "container", containerConfig()))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessage("provider instance name 'taken' already exists");
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> service.update(existing.id(), "taken", "container", containerConfig()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("provider instance name 'taken' already exists");
+            tsm.verifyNoInteractions();
+        }
 
-        verify(repository, never()).saveAndFlush(any());
         verifyNoInteractions(registry);
     }
 
