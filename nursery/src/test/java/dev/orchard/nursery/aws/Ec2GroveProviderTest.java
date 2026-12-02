@@ -34,13 +34,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -154,15 +155,22 @@ class Ec2GroveProviderTest {
     }
 
     @Test
-    void close_continuesWhenOperationsCloseFails() throws Exception {
+    void close_releasesOperationsEvenWhenTheyThrow() throws Exception {
         Ec2Operations closeable = mock(Ec2Operations.class, withSettings().extraInterfaces(AutoCloseable.class));
         doThrow(new RuntimeException("boom")).when((AutoCloseable) closeable).close();
         Ec2GroveProvider provider =
             new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
+        BlockingQueue<Throwable> uncaught = new LinkedBlockingQueue<>();
+        Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, e) -> uncaught.add(e));
+        try {
+            provider.close();
 
-        assertThatCode(provider::close).doesNotThrowAnyException();
-
-        verify((AutoCloseable) closeable, timeout(2000)).close();
+            verify((AutoCloseable) closeable, timeout(2000)).close();
+            assertThat(uncaught.poll(2000, TimeUnit.MILLISECONDS)).isNull();
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(previous);
+        }
     }
 
     @Test

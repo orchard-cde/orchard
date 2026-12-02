@@ -197,8 +197,8 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     }
 
     /**
-     * Stops the executor accepting work and closes the operations client once in-flight work
-     * finishes or ten minutes pass. Called by Spring at shutdown and by
+     * Stops the executor accepting work and closes the operations client when it is closeable,
+     * once in-flight work finishes or ten minutes pass. Called by Spring at shutdown and by
      * {@link dev.orchard.nursery.ProviderInstanceRegistry} when an instance is replaced or removed.
      */
     @Override

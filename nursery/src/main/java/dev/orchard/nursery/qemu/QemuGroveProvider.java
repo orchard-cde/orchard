@@ -387,9 +387,9 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         return info.command().map(cmd -> cmd.contains("qemu-system")).orElse(false);
     }
 
-    public void shutdown() {
-        log.info("QEMU provider shutting down — leaving {} VM(s) running for reattachment on next startup", runningVms.size());
-        runningVms.clear();
-        executor.shutdown();
+    @Override
+    public void close() {
+        log.info("QEMU provider closing; leaving {} VM(s) running for reattachment on next startup", runningVms.size());
+        super.close();
     }
 }

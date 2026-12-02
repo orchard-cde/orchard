@@ -76,6 +76,7 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
                         getProviderId(), limit);
                 }
             } catch (InterruptedException e) {
+                log.warn("{}: interrupted while draining; releasing resources now", getProviderId());
                 Thread.currentThread().interrupt();
             }
             try {
