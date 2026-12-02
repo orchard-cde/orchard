@@ -291,7 +291,7 @@ A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.
 | `trellis` | `ProviderInstanceService` (the only writer of repository and registry), `ProviderInstanceController`, `ProviderReflectionConfig` (native-image hints) |
 | `trowel` | `OrchardClient` provider methods, `ConfigArgs`, `trowel provider` |
 
-**Endpoints** (`/api/nursery/providers`, cultivator required, otherwise 401):
+**Endpoints** (`/api/nursery/providers`; authenticated like every `/api/**` route, enforced by the security chain, not by the handlers):
 
 | Method | Path | Success | Errors |
 |--------|------|---------|--------|
