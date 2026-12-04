@@ -349,22 +349,19 @@ class QemuGroveProviderTest {
     }
 
     private Process startFakeQemu(UUID plotId, boolean carryPlotId) throws IOException, InterruptedException {
-        Path fake = tempDir.resolve("qemu-system-fake");
+        Path vmDir = tempDir.resolve(plotId.toString());
+        Files.createDirectories(vmDir);
+        Path fake = (carryPlotId ? vmDir : tempDir).resolve("qemu-system-fake");
         if (!Files.exists(fake)) {
             Files.copy(Path.of("/bin/sleep"), fake);
             assertThat(fake.toFile().setExecutable(true)).isTrue();
             if (System.getProperty("os.name").toLowerCase().contains("mac")) {
-                new ProcessBuilder("codesign", "--force", "-s", "-", fake.toString()).start().waitFor();
+                Process sign = new ProcessBuilder("codesign", "--force", "-s", "-", fake.toString()).start();
+                assertThat(sign.waitFor()).isZero();
             }
         }
-        List<String> argv = new ArrayList<>(List.of(fake.toString(), "30"));
-        if (carryPlotId) {
-            argv.add(plotId.toString());
-        }
-        Process p = new ProcessBuilder(argv).start();
+        Process p = new ProcessBuilder(fake.toString(), "30").start();
         spawnedProcesses.add(p);
-        Path vmDir = tempDir.resolve(plotId.toString());
-        Files.createDirectories(vmDir);
         Files.writeString(vmDir.resolve("qemu.pid"), String.valueOf(p.pid()));
         Files.createFile(vmDir.resolve("disk.qcow2"));
         return p;
@@ -428,7 +425,7 @@ class QemuGroveProviderTest {
         VmPlot plot = newPlot();
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
-        startFakeQemu(plot.id(), true);
+        assertThat(startFakeQemu(plot.id(), true).isAlive()).isTrue();
 
         assertThat(p.inspect(plot).join().state()).isEqualTo(PlotState.ROOTED);
     }
@@ -436,7 +433,7 @@ class QemuGroveProviderTest {
     @Test
     void constructor_reattachesAProvenVmAlreadyOnDisk() throws Exception {
         VmPlot plot = newPlot();
-        startFakeQemu(plot.id(), true);
+        assertThat(startFakeQemu(plot.id(), true).isAlive()).isTrue();
 
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
@@ -450,6 +447,7 @@ class QemuGroveProviderTest {
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
         Process fake = startFakeQemu(plot.id(), false);
+        assertThat(fake.isAlive()).isTrue();
 
         assertThat(p.inspect(plot).join().state()).isEqualTo(PlotState.DORMANT);
         assertThat(fake.isAlive()).isTrue();
@@ -461,6 +459,7 @@ class QemuGroveProviderTest {
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
         Process fake = startFakeQemu(plot.id(), false);
+        assertThat(fake.isAlive()).isTrue();
 
         p.uproot(plot).join();
 
@@ -474,6 +473,7 @@ class QemuGroveProviderTest {
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
         Process fake = startFakeQemu(plot.id(), true);
+        assertThat(fake.isAlive()).isTrue();
 
         p.uproot(plot).join();
 
@@ -488,6 +488,7 @@ class QemuGroveProviderTest {
             stub, new CountingInitializer());
         Process fake = startFakeQemu(plot.id(), true);
         stub.poweroffTarget = fake;
+        assertThat(fake.isAlive()).isTrue();
 
         Plot result = p.dormant(plot).get(10, TimeUnit.SECONDS);
 
