@@ -225,15 +225,41 @@ class ProviderInstanceRegistryTest {
     }
 
     @Test
-    void put_demotedPreviousDefaultThenArrivesLate_leavesNewDefault() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(1);
-        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(2);
+    void promotionThenDemotion_convergesOnNewDefault() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(5);
+        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(0);
         registry.put(a);
-        registry.put(b);
 
-        registry.put(a.withDefault(false).withVersion(3));
+        registry.put(b);
+        registry.put(a.withDefault(false).withVersion(6));
 
         assertThat(registry.defaultInstance()).contains(b);
+        assertThat(registry.get(a.id()).orElseThrow().isDefault()).isFalse();
+    }
+
+    @Test
+    void demotionThenPromotion_convergesOnNewDefault() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(5);
+        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(0);
+        registry.put(a);
+
+        registry.put(a.withDefault(false).withVersion(6));
+        assertThat(registry.defaultInstance()).isEmpty();
+        registry.put(b);
+
+        assertThat(registry.defaultInstance()).contains(b);
+        assertThat(registry.get(a.id()).orElseThrow().isDefault()).isFalse();
+    }
+
+    @Test
+    void put_staleInstance_isIgnoredIncludingItsDefaultFlag() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(3);
+        registry.put(a);
+
+        registry.put(a.withDefault(true).withVersion(2));
+
+        assertThat(registry.defaultInstance()).isEmpty();
+        assertThat(registry.get(a.id()).orElseThrow().isDefault()).isFalse();
     }
 
     @Test
@@ -338,18 +364,15 @@ class ProviderInstanceRegistryTest {
     }
 
     @Test
-    void load_withTwoDefaults_highestVersionWins() {
+    void put_secondFlaggedInstance_demotesTheFirst() {
         ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(1);
         ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(3);
 
         registry.put(a);
         registry.put(b);
-        assertThat(registry.defaultInstance()).contains(b);
 
-        ProviderInstanceRegistry reversed = new ProviderInstanceRegistry(factory, Duration.ofMinutes(10), closer);
-        reversed.put(b);
-        reversed.put(a);
-        assertThat(reversed.defaultInstance()).contains(b);
+        assertThat(registry.defaultInstance()).contains(b);
+        assertThat(registry.get(a.id()).orElseThrow().isDefault()).isFalse();
     }
 
     private void runScheduledCloses() {

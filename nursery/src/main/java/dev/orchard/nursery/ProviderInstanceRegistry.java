@@ -7,7 +7,6 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -52,7 +51,8 @@ public class ProviderInstanceRegistry implements AutoCloseable {
     /**
      * Registers or replaces an instance. An instance whose version is not higher than the registered
      * one's is ignored; the displaced provider is closed after the grace period. An instance put as
-     * the default demotes any default with a version no higher than its own.
+     * the default becomes the default at once and demotes the previous default's entry in the same
+     * call, keeping that entry's built provider; an unflagged put of the current default clears it.
      */
     public void put(ProviderInstance instance) {
         synchronized (writeLock) {
@@ -72,9 +72,13 @@ public class ProviderInstanceRegistry implements AutoCloseable {
             }
             log.info("Registered provider instance {} ({})", instance.name(), instance.type().id());
             if (instance.isDefault()) {
-                demoteDefaultsAtOrBelow(instance);
+                UUID previousDefault = defaultId.getAndSet(instance.id());
+                if (previousDefault != null && !previousDefault.equals(instance.id())) {
+                    demote(previousDefault);
+                }
+            } else {
+                defaultId.compareAndSet(instance.id(), null);
             }
-            refreshDefault();
             if (previous[0] != null) {
                 scheduleClose(previous[0]);
             }
@@ -89,7 +93,7 @@ public class ProviderInstanceRegistry implements AutoCloseable {
                 return false;
             }
             log.info("Removed provider instance {}", removed.instance.name());
-            refreshDefault();
+            defaultId.compareAndSet(id, null);
             scheduleClose(removed);
             return true;
         }
@@ -140,30 +144,10 @@ public class ProviderInstanceRegistry implements AutoCloseable {
         }
     }
 
-    private void demoteDefaultsAtOrBelow(ProviderInstance incoming) {
-        for (Entry entry : List.copyOf(entries.values())) {
-            ProviderInstance other = entry.instance;
-            if (!other.id().equals(incoming.id()) && other.isDefault() && other.version() <= incoming.version()) {
-                entries.computeIfPresent(other.id(), (id, current) -> current.instance.isDefault()
-                    ? new Entry(current.instance.withDefault(false), current.provider)
-                    : current);
-            }
-        }
-    }
-
-    private void refreshDefault() {
-        List<ProviderInstance> flagged = entries.values().stream()
-            .map(entry -> entry.instance)
-            .filter(ProviderInstance::isDefault)
-            .toList();
-        UUID winner = flagged.stream()
-            .max((a, b) -> Long.compare(a.version(), b.version()))
-            .map(ProviderInstance::id)
-            .orElse(null);
-        UUID before = defaultId.getAndSet(winner);
-        if (flagged.size() > 1 && !Objects.equals(before, winner)) {
-            log.warn("More than one provider instance is flagged default; the highest version, {}, wins", winner);
-        }
+    private void demote(UUID id) {
+        entries.computeIfPresent(id, (key, current) -> current.instance.isDefault()
+            ? new Entry(current.instance.withDefault(false), current.provider)
+            : current);
     }
 
     private void scheduleClose(Entry entry) {
