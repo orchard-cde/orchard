@@ -72,7 +72,7 @@ public class ProviderInstanceService {
 
     @Transactional
     public ProviderInstance update(UUID id, String name, String typeId, Map<String, Object> config) {
-        ProviderInstanceEntity entity = find(id);
+        ProviderInstanceEntity entity = findForUpdate(id);
         ProviderInstance existing = entity.toModel();
         if (ProviderType.fromId(typeId) != existing.type()) {
             throw new IllegalArgumentException("type is immutable; create a new instance");
@@ -118,8 +118,8 @@ public class ProviderInstanceService {
             .map(ProviderInstanceEntity::toModel)
             .toList();
         afterCommit(() -> {
-            demoted.forEach(registry::put);
             registry.put(promoted);
+            demoted.forEach(registry::put);
         });
         return promoted;
     }

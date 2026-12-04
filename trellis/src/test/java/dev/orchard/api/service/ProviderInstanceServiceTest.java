@@ -130,7 +130,7 @@ class ProviderInstanceServiceTest {
     @Test
     void update_sameName_succeeds() {
         ProviderInstance existing = stored("local");
-        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
         Map<String, Object> newConfig = new LinkedHashMap<>(containerConfig());
         newConfig.put("workspaceRoot", "/srv/plots");
 
@@ -157,7 +157,7 @@ class ProviderInstanceServiceTest {
     @Test
     void update_duplicateName_conflict() {
         ProviderInstance existing = stored("local");
-        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
         when(repository.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("unique"));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
@@ -174,7 +174,7 @@ class ProviderInstanceServiceTest {
     @Test
     void update_changedType_rejected() {
         ProviderInstance existing = stored("local");
-        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
 
         assertThatThrownBy(() -> service.update(existing.id(), "local", "qemu-local", Map.of()))
             .isInstanceOf(IllegalArgumentException.class)
@@ -187,7 +187,7 @@ class ProviderInstanceServiceTest {
     @Test
     void update_absent_noSuchElement() {
         UUID id = UUID.randomUUID();
-        when(repository.findById(id)).thenReturn(Optional.empty());
+        when(repository.findForUpdate(id)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.update(id, "local", "container", containerConfig()))
             .isInstanceOf(NoSuchElementException.class)
@@ -281,8 +281,9 @@ class ProviderInstanceServiceTest {
 
             captured.get().afterCommit();
 
-            verify(registry).put(demoted);
-            verify(registry).put(result);
+            InOrder puts = inOrder(registry);
+            puts.verify(registry).put(result);
+            puts.verify(registry).put(demoted);
             verifyNoInteractions(eventPublisher);
         }
     }
@@ -373,7 +374,7 @@ class ProviderInstanceServiceTest {
     @Test
     void update_publishesProviderInstanceChangedAfterCommit_notOnRollback() {
         ProviderInstance existing = stored("local");
-        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
@@ -398,7 +399,7 @@ class ProviderInstanceServiceTest {
     void update_qemuVmStoragePathChange_withLiveGroves_throwsIllegalState() {
         ProviderInstance existing = ProviderInstance.create("vm", ProviderType.QEMU_LOCAL,
             qemuConfig("/srv/old"));
-        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
         when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.DORMANT)));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
@@ -418,7 +419,7 @@ class ProviderInstanceServiceTest {
     void update_qemuVmStoragePathChange_withNoGroves_succeeds() {
         ProviderInstance existing = ProviderInstance.create("vm", ProviderType.QEMU_LOCAL,
             qemuConfig("/srv/old"));
-        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
         when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.CLEARED)));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
@@ -437,7 +438,7 @@ class ProviderInstanceServiceTest {
     @Test
     void update_racingDelete_surfacesOptimisticLockingFailure() {
         ProviderInstance existing = stored("local");
-        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
         when(repository.saveAndFlush(any()))
             .thenThrow(new ObjectOptimisticLockingFailureException(ProviderInstanceEntity.class, existing.id()));
 

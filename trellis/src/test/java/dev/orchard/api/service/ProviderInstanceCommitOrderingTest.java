@@ -6,7 +6,9 @@ import dev.orchard.core.model.PlotSizes;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.VmPlot;
+import dev.orchard.nursery.ProviderConfigurations;
 import dev.orchard.nursery.ProviderInstanceRegistry;
+import dev.orchard.nursery.qemu.QemuConfig;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.repository.GroveRepository;
 import dev.orchard.roots.repository.ProviderInstanceRepository;
@@ -176,35 +178,62 @@ class ProviderInstanceCommitOrderingTest {
     }
 
     @Test
-    void update_racingADelete_failsWithOptimisticLocking() throws Exception {
+    void update_blockedByADelete_thenFindsTheRowGone() throws Exception {
         UUID target = service.create(uniqueName(), "container", containerConfig()).id();
 
         List<Throwable> failures = race(() -> service.delete(target),
             () -> service.update(target, uniqueName(), "container", containerConfig()));
 
-        assertThat(failures).singleElement().isInstanceOf(OptimisticLockingFailureException.class);
+        assertThat(failures).singleElement(InstanceOfAssertFactories.THROWABLE)
+            .isInstanceOf(NoSuchElementException.class)
+            .hasMessage("provider instance " + target + " not found");
         assertThat(repository.findById(target)).isEmpty();
         assertThat(registry.get(target)).isEmpty();
     }
 
     @Test
+    void vmStoragePathUpdate_blocksUntilAPausedPlantCommits_thenSeesItsGrove() throws Exception {
+        UUID target = service.create(uniqueName(), "qemu-local", qemuConfig("/tmp/orchard-vms-a")).id();
+
+        List<Throwable> failures = race(plantPausedOn(target),
+            () -> service.update(target, uniqueName(), "qemu-local", qemuConfig("/tmp/orchard-vms-b")));
+
+        assertThat(failures).singleElement(InstanceOfAssertFactories.THROWABLE)
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("vmStoragePath cannot change while the instance owns groves");
+        assertThat(repository.findById(target).orElseThrow().toModel().config())
+            .containsEntry("vmStoragePath", "/tmp/orchard-vms-a");
+    }
+
+    @Test
     void delete_blocksUntilAPausedPlantCommits_thenSeesItsGrove() throws Exception {
         UUID target = service.create(uniqueName(), "container", containerConfig()).id();
-        Runnable plant = () -> {
-            repository.findForUpdate(target).orElseThrow();
-            Grove grove = Grove.plant(UUID.randomUUID(), "paused", "https://example.com/r.git", "main");
-            groveRepository.save(GroveEntity.fromModel(grove
-                .withPlot(VmPlot.germinate(grove.id(), target, SeedlingSpec.of("small", PlotSizes.DEFAULT.small(), null)))
-                .withState(GroveState.PLANTING)));
-        };
 
-        List<Throwable> failures = race(plant, () -> service.delete(target));
+        List<Throwable> failures = race(plantPausedOn(target), () -> service.delete(target));
 
         assertThat(failures).singleElement(InstanceOfAssertFactories.THROWABLE)
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("provider instance owns 1 grove(s) that are not CLEARED");
         assertThat(repository.findById(target)).isPresent();
         assertThat(registry.get(target)).isPresent();
+    }
+
+    /** What {@code plantGrove} does inside its transaction: lock the instance row, then save a grove on it. */
+    private Runnable plantPausedOn(UUID instanceId) {
+        return () -> {
+            repository.findForUpdate(instanceId).orElseThrow();
+            Grove grove = Grove.plant(UUID.randomUUID(), "paused", "https://example.com/r.git", "main");
+            groveRepository.save(GroveEntity.fromModel(grove
+                .withPlot(VmPlot.germinate(grove.id(), instanceId, SeedlingSpec.of("small", PlotSizes.DEFAULT.small(), null)))
+                .withState(GroveState.PLANTING)));
+        };
+    }
+
+    private static Map<String, Object> qemuConfig(String vmStoragePath) {
+        Map<String, Object> config = new LinkedHashMap<>(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()));
+        config.put("vmStoragePath", vmStoragePath);
+        config.put("autoProvision", "false");
+        return config;
     }
 
     /**
