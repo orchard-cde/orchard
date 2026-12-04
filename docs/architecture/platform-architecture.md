@@ -236,7 +236,7 @@ path is `/workspace`.
 The grove stores its whole `Plot` as JSON; that is the only record of the plot. `GroveEntity.plot()` and `setPlot` convert through `PlotSerializer`, with an `@type` tag of `vm` or `container`. `authorizedKeys` is a launch-time input and is never persisted, so a reloaded `VmPlot` has none.
 
 - **Dispatch by provenance.** Every operation on an existing grove (teardown, stop/start, bee command runner, reconciler liveness) resolves its provider with `ProviderInstanceRegistry.provider(plot.providerId())`. A grove therefore keeps using the instance that created its plot even when the default changes. The default is used only where no plot exists yet and no `provider` was requested: `plantGrove` (to size and `reserve` the first plot) and `HealthController`.
-- **Unregistered provider.** Reachable only if the instance row was removed out from under a grove. `provider` throws `IllegalStateException`; async teardown catches it and ends the grove `ORPHANED`, the reconciler marks the grove `BLIGHTED`, and request paths surface the existing 409. No dedicated exception type exists and `GlobalExceptionHandler` is unchanged; a bare `Optional.orElseThrow()` would map to 404 and is not used.
+- **Unregistered provider.** Reachable only if the instance row was removed out from under a grove. `provider` throws `IllegalStateException`; async teardown catches it and ends the grove `ORPHANED`, the reconciler marks the grove `BLIGHTED`, and request paths surface the existing 409. No dedicated exception type exists; `GlobalExceptionHandler` maps `OptimisticLockingFailureException` to 409 and nothing else changed for this case; a bare `Optional.orElseThrow()` would map to 404 and is not used.
 - **Stale-route guards.** QEMU reuses ports from a fixed range, so a stopped or cleared grove's `host:sshPort` can belong to another cultivator's VM. Two independent guards: (1) a cleared grove's plot is persisted `WITHERED` and a stopped grove's plot `DORMANT`; watering a `DORMANT` plot returns it `ROOTED` with a refreshed endpoint (QEMU allocates a fresh port); (2) `GatewayGroveService.isRoutable` requires grove `FLOURISHING`, a `VmPlot` with non-null `host`, and plot state `ROOTED`. Container plots are never routable. The gateway route carries `host` and `sshPort`.
 
 ### 2.3 Available Providers
@@ -275,7 +275,7 @@ sequenceDiagram
 
 **Cloud-init provisions the VM with**:
 - User `cultivator` with sudo (NOPASSWD)
-- SSH public key from `ORCHARD_SSH_PUBLIC_KEY` env or `~/.ssh/orchard_ed25519.pub`
+- SSH public key from the instance's `sshPublicKey`, or the `.pub` beside its `sshKeyPath`
 - Packages: `docker.io`, `git`
 - `/workspace` directory owned by `cultivator`
 - Docker service started, `cultivator` added to `docker` group
@@ -300,7 +300,7 @@ A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.
 | GET | `/api/nursery/providers` | 200, list | |
 | GET | `/api/nursery/providers/{id}` | 200 | 404 unknown id |
 | POST | `/api/nursery/providers` | 201, `Location` header | 400 invalid config, 409 duplicate name |
-| PUT | `/api/nursery/providers/{id}` | 200 | 400 invalid config or changed type, 404, 409 duplicate name, concurrent modification, or a changed QEMU `vmStoragePath` while the instance owns groves |
+| PUT | `/api/nursery/providers/{id}` | 200 | 400 invalid config or changed type, 404, 409 duplicate name, concurrent modification, or a changed relocating field (QEMU `vmStoragePath`, container `engineUrl`, EC2 `region`) while the instance owns groves |
 | PUT | `/api/nursery/providers/{id}/default` | 200, the promoted instance | 404 |
 | DELETE | `/api/nursery/providers/{id}` | 204 | 404, 409 the instance is the default or owns a grove that is not `CLEARED` |
 
@@ -314,9 +314,9 @@ Responses carry `isDefault` and `version`. `version` increments on every update;
 
 **Default.** Exactly one instance is the default. `PUT .../{id}/default` (no request body; the response is the promoted instance with `isDefault` and `version`) promotes the target and demotes the previous default in one transaction. `plantGrove` without `provider` uses it (409 when there is none); a `provider` that is an instance name or canonical UUID selects that instance (404 when unknown). `/api/health/ready` reports the default in a `seedlingProvider` object (`id`, `name`, `available`). It answers 503 with `status: not_ready` both when there is no default (no `seedlingProvider`) and when the default's provider reports unavailable.
 
-**Edits and groves.** Editing an instance rebuilds its provider; groves keep running. The service publishes `ProviderInstanceChanged` after commit and `GroveReconciler` re-inspects that instance's `FLOURISHING` and `DORMANT` groves. Edits apply to the next operation on each grove. A QEMU instance's `vmStoragePath` cannot change while it owns groves, since existing VM directories live under it. Concurrent edits of one instance are detected by `version` and answered 409.
+**Edits and groves.** Editing an instance rebuilds its provider; groves keep running. The service publishes `ProviderInstanceChanged` after commit and `GroveReconciler` re-inspects that instance's `FLOURISHING` and `DORMANT` groves. Edits apply to the next operation on each grove. A QEMU instance's `vmStoragePath`, a container instance's `engineUrl` and an EC2 instance's `region` cannot change while the instance owns groves that are not `CLEARED`, since existing plots live under or behind them. `update` locks the instance row, so concurrent edits serialize: the second waits and then applies. A write that still loses a version race is answered 409 (`OptimisticLockingFailureException`).
 
-Credentials for cloud instances are a later change, and there is no admin gating yet (any authenticated cultivator can edit instances; issue #276).
+Credentials for cloud instances are a later change, and there is no admin gating yet (any authenticated cultivator can edit instances; issue #276). Choosing an instance with `plant --provider` or writing one through the API amounts to running commands on the trellis host as the trellis user: QEMU `qemuBinary` and `qemuImgBinary` are executed, `baseImagePath` and `sshKeyPath` are written, and `engineUrl` points the container CLI at any engine. Every fresh database seeds the local `qemu-local` and `container` instances, so a multi-user deployment needs #276 first.
 
 ---
 

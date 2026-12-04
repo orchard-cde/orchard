@@ -11,7 +11,7 @@ The fastest way to run the full stack locally is the `trowel dev-server` command
 ```bash
 trowel dev-server start        # core API on :17778, Canopy UI on :17777
 trowel dev-server start --no-ui  # core API only on :17778
-trowel dev-server start --provider container  # make the seeded container instance the default (default: qemu)
+trowel dev-server start --provider container  # make the seeded container instance the default (applied only when given)
 ```
 
 Open <http://localhost:17777> for the UI. The CLI's default `server` (written by `trowel config init`) is `http://localhost:17778`, so it talks to this core automatically. See the [README](../../README.md#start-the-platform) for details.
@@ -76,7 +76,9 @@ trowel provider edit qemu-local qemu-local --base-image-path /var/lib/orchard/im
 - `--vm-storage-path`: directory for VM disk images; it cannot change while the instance owns groves
 - `--enable-kvm` / `--no-enable-kvm`: KVM hardware acceleration (Linux only)
 
-`trowel dev-server start --provider qemu|container` only chooses which seeded instance is the default; it sets that through the API once core is healthy.
+`trowel dev-server start --provider qemu|container` only chooses which seeded instance is the default; it sets that through the API once core is healthy, with or without the gateway or auth. Without the flag the start leaves the default as it is.
+
+On a fresh machine `/api/health/ready` reports the default provider unavailable (503) until the first QEMU plant has provisioned the base image, because environment initialisation runs at the first plant rather than at startup.
 
 ## Container Provider
 
@@ -136,7 +138,7 @@ Orchard uses an ED25519 SSH key pair for VM access. If you don't already have on
 ssh-keygen -t ed25519 -f ~/.ssh/orchard_ed25519 -N ""
 ```
 
-The key path can also be set via the `ORCHARD_SSH_PUBLIC_KEY` environment variable.
+The key path is the `sshKeyPath` field of the `qemu-local` instance; to inject a specific public key instead, run `trowel provider edit qemu-local qemu-local --ssh-public-key "<key>"`.
 
 ## Troubleshooting
 
