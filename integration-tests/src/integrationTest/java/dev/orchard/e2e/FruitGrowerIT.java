@@ -14,6 +14,7 @@ import dev.orchard.core.model.VmSpec;
 import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.GroveProvider;
+import dev.orchard.api.service.ProviderInstanceService;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ExecTarget;
@@ -68,6 +69,9 @@ class FruitGrowerIT {
     private ProviderInstanceRegistry providerRegistry;
 
     @Autowired
+    private ProviderInstanceService providerInstances;
+
+    @Autowired
     private FruitGrower fruitGrower;
 
     @Autowired
@@ -78,6 +82,11 @@ class FruitGrowerIT {
 
     @BeforeAll
     void plantSeedling() {
+        var current = providerInstances.list().stream()
+            .filter(instance -> "qemu-local".equals(instance.name()))
+            .findFirst().orElseThrow();
+        providerInstances.update(current.id(), current.name(), "qemu-local",
+            QemuInstanceConfig.e2e(current.config()));
         provider = providerRegistry.provider(providerRegistry.defaultInstance().orElseThrow().id());
         assertThat(provider.name())
             .as("Default provider must be qemu-local for this IT")

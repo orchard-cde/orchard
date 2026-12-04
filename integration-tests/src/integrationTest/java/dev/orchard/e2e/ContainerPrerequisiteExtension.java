@@ -1,6 +1,5 @@
 package dev.orchard.e2e;
 
-import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.LocalCommandRunner;
@@ -35,7 +34,7 @@ public class ContainerPrerequisiteExtension implements ExecutionCondition {
         try {
             ProviderInstanceRegistry registry = applicationContext.getBean(ProviderInstanceRegistry.class);
             boolean engineAvailable = registry.all().stream()
-                .filter(instance -> instance.type() == ProviderType.CONTAINER)
+                .filter(instance -> "container".equals(instance.name()))
                 .findFirst()
                 .map(instance -> registry.provider(instance.id()).isAvailable())
                 .orElse(false);

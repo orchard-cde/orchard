@@ -84,19 +84,11 @@ class FenceLoginE2ETest {
                                 "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration," +
                                 "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration");
 
-        // This test only exercises the auth flow, not grove/VM lifecycle. The
-        // e2etest profile's configured base image doesn't exist, and the directory
-        // it lives in is owned by the host's real orchard service account (not
-        // writable by this test process), so point at the already-provisioned
-        // image instead of letting auto-provisioning try to download one.
         trellisContext = new SpringApplicationBuilder(OrchardApplication.class)
                 .profiles("devserver", "e2etest")
                 .run("--server.port=0",
                         "--orchard.security.oauth2.enabled=true",
-                        "--spring.security.oauth2.resourceserver.jwt.issuer-uri=" + fenceUrl,
-                        "--orchard.qemu.auto-provision=false",
-                        "--orchard.qemu.base-image-path=" + System.getProperty(
-                                "orchard.qemu.base-image-path", "/tmp/orchard/images/ubuntu-22.04-base.qcow2"));
+                        "--spring.security.oauth2.resourceserver.jwt.issuer-uri=" + fenceUrl);
         trellisPort = Integer.parseInt(trellisContext.getEnvironment().getProperty("local.server.port"));
     }
 
