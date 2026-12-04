@@ -159,8 +159,8 @@ public class DevServerCommand implements Callable<Integer> {
         @Option(names = {"--gateway-ssh-port"}, description = "SSH gateway port (default: 12222)", defaultValue = "12222")
         int gatewaySshPort = 12222;
 
-        @Option(names = {"--provider"}, description = "Provider instance to make the default: qemu (qemu-local) or container (container) (default: qemu)", defaultValue = "qemu")
-        String provider = "qemu";
+        @Option(names = {"--provider"}, description = "Provider instance to make the default: qemu (qemu-local) or container (container); applied only when given")
+        String provider;
 
         @Option(names = {"--no-gateway"}, description = "Start without the SSH gateway")
         boolean noGateway;
@@ -302,19 +302,30 @@ public class DevServerCommand implements Callable<Integer> {
             return command;
         }
 
-        /** Foreground counterpart of the background path's provisioning: needs core and the gateway up. */
+        /**
+         * Foreground counterpart of the background path's post-start steps: selects the requested
+         * default provider once core is healthy, and provisions the connect key when the gateway is up.
+         */
         void provisionKeyOnceHealthy(Process core, Process gateway) {
-            if (gateway == null) {
+            if (gateway == null && provider == null) {
                 return;
             }
             System.out.print("  Waiting for server to start");
             if (!waitForHealth(core, corePort, "/api/health", 30)) {
-                System.out.println(" not ready; connect key not provisioned.");
+                System.out.println(" not ready; default provider and connect key not configured.");
                 return;
             }
             System.out.println(" ready!");
-            selectDefaultProvider(coreClient());
-            provisionKey(coreClient());
+            selectRequestedProvider(coreClient());
+            if (gateway != null) {
+                provisionKey(coreClient());
+            }
+        }
+
+        void selectRequestedProvider(OrchardClient client) {
+            if (provider != null) {
+                selectDefaultProvider(client);
+            }
         }
 
         private OrchardClient coreClient() {
@@ -486,6 +497,7 @@ public class DevServerCommand implements Callable<Integer> {
             }
 
             System.out.println(" ready!");
+            selectRequestedProvider(coreClient());
 
             // Gateway needs trellis (core) + fence up, so it only starts once core is healthy.
             Process gatewayProcess = null;
@@ -500,7 +512,6 @@ public class DevServerCommand implements Callable<Integer> {
                     }
                     return 1;
                 }
-                selectDefaultProvider(coreClient());
                 provisionKey(coreClient());
             }
 

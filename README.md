@@ -48,7 +48,7 @@ docker compose up -d postgres
 # Start the dev server — runs orchard core (:17778) + the Canopy UI BFF (:17777)
 trowel dev-server start        # open http://localhost:17777
 trowel dev-server start --no-ui  # core only on :17778 (API only, no UI)
-trowel dev-server start --provider container  # make the seeded container instance the default (default: qemu)
+trowel dev-server start --provider container  # make the seeded container instance the default (applied only when given)
 ```
 
 `trowel dev-server start` launches **two processes**:
