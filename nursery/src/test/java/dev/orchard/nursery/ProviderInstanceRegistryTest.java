@@ -112,7 +112,7 @@ class ProviderInstanceRegistryTest {
             return null;
         }).when((AutoCloseable) original).close();
 
-        ProviderInstance renamed = instance.withNameAndConfig("renamed", instance.config()).withVersion(1);
+        ProviderInstance renamed = instance.withNameAndConfig("renamed", withMarker(instance.config())).withVersion(1);
         registry.put(renamed);
         runScheduledCloses();
 
@@ -252,6 +252,54 @@ class ProviderInstanceRegistryTest {
     }
 
     @Test
+    void putAll_isAtomicAgainstAnInterleavedStalePromotion() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(1);
+        ProviderInstance b = instance("b", ProviderType.CONTAINER).withVersion(1);
+        List<ProviderInstance> pair = List.of(b.withDefault(true).withVersion(2), a.withDefault(false).withVersion(3));
+        ProviderInstance staleUpdate = a.withDefault(true).withVersion(2);
+
+        registry.put(a);
+        registry.put(b);
+        registry.putAll(pair);
+        registry.put(staleUpdate);
+        assertThat(registry.defaultInstance()).map(ProviderInstance::id).contains(b.id());
+
+        ProviderInstanceRegistry reversed = new ProviderInstanceRegistry(factory, Duration.ofMinutes(10), closer);
+        reversed.put(a);
+        reversed.put(b);
+        reversed.put(staleUpdate);
+        reversed.putAll(pair);
+        assertThat(reversed.defaultInstance()).map(ProviderInstance::id).contains(b.id());
+        assertThat(reversed.get(a.id()).orElseThrow().isDefault()).isFalse();
+    }
+
+    @Test
+    void put_withOnlyDefaultAndVersionChanged_keepsTheProviderAndSchedulesNoClose() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(1);
+        registry.put(a);
+        GroveProvider original = registry.provider(a.id());
+
+        registry.put(a.withDefault(true).withVersion(2));
+
+        assertThat(registry.provider(a.id())).isSameAs(original);
+        assertThat(scheduledCloses).isEmpty();
+        assertThat(registry.defaultInstance()).map(ProviderInstance::id).contains(a.id());
+        assertThat(built).hasSize(1);
+    }
+
+    @Test
+    void put_withChangedConfig_stillDisplacesTheProvider() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(1);
+        registry.put(a);
+        GroveProvider original = registry.provider(a.id());
+
+        registry.put(a.withNameAndConfig("a", withMarker(a.config())).withVersion(2));
+
+        assertThat(registry.provider(a.id())).isNotSameAs(original);
+        assertThat(scheduledCloses).hasSize(1);
+    }
+
+    @Test
     void put_staleInstance_isIgnoredIncludingItsDefaultFlag() {
         ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(3);
         registry.put(a);
@@ -292,7 +340,7 @@ class ProviderInstanceRegistryTest {
         registry.put(v1);
         GroveProvider displaced = registry.provider(v1.id());
 
-        registry.put(v1.withNameAndConfig("a", v1.config()).withVersion(2));
+        registry.put(v1.withNameAndConfig("a", withMarker(v1.config())).withVersion(2));
 
         verify(closer).schedule(any(Runnable.class), eq(Duration.ofMinutes(10).toMillis()), eq(TimeUnit.MILLISECONDS));
         verify((AutoCloseable) displaced, never()).close();
@@ -341,7 +389,7 @@ class ProviderInstanceRegistryTest {
         registry.put(other);
         GroveProvider displaced = registry.provider(v1.id());
         GroveProvider live = registry.provider(other.id());
-        registry.put(v1.withVersion(1));
+        registry.put(v1.withNameAndConfig("a", withMarker(v1.config())).withVersion(1));
 
         registry.close();
 
@@ -355,7 +403,7 @@ class ProviderInstanceRegistryTest {
         ProviderInstance v1 = instance("a", ProviderType.QEMU_LOCAL);
         registry.put(v1);
         GroveProvider displaced = registry.provider(v1.id());
-        registry.put(v1.withVersion(1));
+        registry.put(v1.withNameAndConfig("a", withMarker(v1.config())).withVersion(1));
 
         registry.close();
         runScheduledCloses();
@@ -383,6 +431,12 @@ class ProviderInstanceRegistryTest {
         GroveProvider provider = mock(GroveProvider.class, withSettings().extraInterfaces(AutoCloseable.class));
         built.add(provider);
         return provider;
+    }
+
+    private static java.util.Map<String, Object> withMarker(java.util.Map<String, Object> config) {
+        java.util.Map<String, Object> changed = new java.util.HashMap<>(config);
+        changed.put("marker", "changed");
+        return changed;
     }
 
     private static ProviderInstance instance(String name, ProviderType type) {

@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -54,38 +55,54 @@ public class ProviderInstanceRegistry implements AutoCloseable {
 
     /**
      * Registers or replaces an instance. An instance whose version is not higher than the registered
-     * one's is ignored; the displaced provider is closed after the grace period. An instance put as
+     * one's is ignored. An update that leaves the type and configuration unchanged keeps the built
+     * provider; any other displaces it and it is closed after the grace period. An instance put as
      * the default becomes the default at once and demotes the previous default's entry in the same
      * call, keeping that entry's built provider; an unflagged put of the current default clears it.
      */
     public void put(ProviderInstance instance) {
         synchronized (writeLock) {
-            Entry[] previous = new Entry[1];
-            boolean[] stale = new boolean[1];
-            entries.compute(instance.id(), (id, existing) -> {
-                if (existing != null && instance.version() <= existing.instance.version()) {
-                    stale[0] = true;
-                    return existing;
-                }
-                previous[0] = existing;
-                return new Entry(instance, null);
-            });
-            if (stale[0]) {
-                log.debug("Ignored stale provider instance {} at version {}", instance.name(), instance.version());
-                return;
+            putLocked(instance);
+        }
+    }
+
+    /** Applies every put as one unit, so no other put can interleave between them. */
+    public void putAll(List<ProviderInstance> instances) {
+        synchronized (writeLock) {
+            instances.forEach(this::putLocked);
+        }
+    }
+
+    private void putLocked(ProviderInstance instance) {
+        Entry[] previous = new Entry[1];
+        boolean[] stale = new boolean[1];
+        entries.compute(instance.id(), (id, existing) -> {
+            if (existing != null && instance.version() <= existing.instance.version()) {
+                stale[0] = true;
+                return existing;
             }
-            log.info("Registered provider instance {} ({})", instance.name(), instance.type().id());
-            if (instance.isDefault()) {
-                UUID previousDefault = defaultId.getAndSet(instance.id());
-                if (previousDefault != null && !previousDefault.equals(instance.id())) {
-                    demote(previousDefault);
-                }
-            } else {
-                defaultId.compareAndSet(instance.id(), null);
+            if (existing != null && existing.instance.type() == instance.type()
+                    && Objects.equals(existing.instance.config(), instance.config())) {
+                return new Entry(instance, existing.provider);
             }
-            if (previous[0] != null) {
-                scheduleClose(previous[0]);
+            previous[0] = existing;
+            return new Entry(instance, null);
+        });
+        if (stale[0]) {
+            log.debug("Ignored stale provider instance {} at version {}", instance.name(), instance.version());
+            return;
+        }
+        log.info("Registered provider instance {} ({})", instance.name(), instance.type().id());
+        if (instance.isDefault()) {
+            UUID previousDefault = defaultId.getAndSet(instance.id());
+            if (previousDefault != null && !previousDefault.equals(instance.id())) {
+                demote(previousDefault);
             }
+        } else {
+            defaultId.compareAndSet(instance.id(), null);
+        }
+        if (previous[0] != null) {
+            scheduleClose(previous[0]);
         }
     }
 

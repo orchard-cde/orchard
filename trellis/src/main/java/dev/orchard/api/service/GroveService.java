@@ -16,6 +16,7 @@ import dev.orchard.roots.entity.FruitEntity;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.repository.FruitRepository;
 import dev.orchard.roots.repository.GroveRepository;
+import dev.orchard.roots.entity.ProviderInstanceEntity;
 import dev.orchard.roots.repository.ProviderInstanceRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -110,8 +111,9 @@ public class GroveService {
         grove = grove.withSeedSpec(seedSpec);
 
         UUID instanceId = resolveInstance(request.provider()).id();
-        providerInstanceRepository.findForUpdate(instanceId)
+        ProviderInstanceEntity locked = providerInstanceRepository.findForUpdate(instanceId)
             .orElseThrow(() -> new NoSuchElementException("provider instance '" + instanceId + "' not found"));
+        registry.put(locked.toModel());
         GroveProvider provider = registry.provider(instanceId);
         PlotSizes sizes = provider.sizes();
         SeedlingSpec seedlingSpec = switch (request.machineSize()) {

@@ -758,6 +758,31 @@ class GroveServiceTest {
     }
 
     @Test
+    void plant_buildsTheProviderFromTheLockedRowNotTheRegisteredVersion() {
+        ProviderInstance locked = DEFAULT_INSTANCE.withVersion(2);
+        java.util.List<ProviderInstance> built = new java.util.ArrayList<>();
+        dev.orchard.nursery.ProviderFactory factory = mock(dev.orchard.nursery.ProviderFactory.class);
+        when(factory.build(any())).thenAnswer(inv -> {
+            built.add(inv.getArgument(0));
+            return defaultProvider;
+        });
+        ProviderInstanceRegistry real = new ProviderInstanceRegistry(factory);
+        real.put(DEFAULT_INSTANCE);
+        when(providerInstanceRepository.findForUpdate(DEFAULT_ID))
+            .thenReturn(Optional.of(ProviderInstanceEntity.fromModel(locked)));
+        GroveService service = new GroveService(
+            groveRepository, fruitRepository, real, providerInstanceRepository,
+            new DevcontainerCliConfig("0.87.0", 0, 0),
+            cultivatorService, eventPublisher, sshPublicKeyService,
+            beeService, new TransactionTemplate(transactionManager), secretInjector);
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            service.plantGrove(UUID.randomUUID(), plantOn(null));
+        }
+
+        assertThat(built).extracting(ProviderInstance::version).containsExactly(2L);
+    }
+
+    @Test
     void plant_whenTheInstanceRowIsGone_throwsNoSuchElementAndReservesNothing() {
         when(providerInstanceRepository.findForUpdate(DEFAULT_ID)).thenReturn(Optional.empty());
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {

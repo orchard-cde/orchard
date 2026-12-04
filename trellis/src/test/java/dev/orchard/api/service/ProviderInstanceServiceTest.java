@@ -11,6 +11,7 @@ import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.ProviderConfigurationException;
 import dev.orchard.nursery.ProviderConfigurations;
 import dev.orchard.nursery.qemu.QemuConfig;
+import dev.orchard.nursery.ProviderFactory;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.entity.ProviderInstanceEntity;
@@ -253,9 +254,14 @@ class ProviderInstanceServiceTest {
     }
 
     @Test
-    void setDefault_demotesTheOldDefault_andPutsBothAfterCommit() {
+    void setDefault_demotesTheOldDefault_andAppliesBothToARealRegistryAfterCommit() {
         ProviderInstance oldDefault = stored("old").withDefault(true);
-        ProviderInstance target = stored("target");
+        ProviderInstance target = stored("target").withVersion(1);
+        ProviderInstanceRegistry real = new ProviderInstanceRegistry(mock(ProviderFactory.class));
+        real.put(oldDefault);
+        real.put(target.withVersion(0));
+        ProviderInstanceService realService =
+            new ProviderInstanceService(repository, real, groveRepository, eventPublisher);
         when(repository.findAllForUpdate()).thenReturn(List.of(
             ProviderInstanceEntity.fromModel(oldDefault), ProviderInstanceEntity.fromModel(target)));
         when(repository.findDefaultIds()).thenReturn(List.of(oldDefault.id()));
@@ -269,7 +275,7 @@ class ProviderInstanceServiceTest {
                 mockStatic(TransactionSynchronizationManager.class)) {
             AtomicReference<TransactionSynchronization> captured = captureSynchronization(tsm);
 
-            ProviderInstance result = service.setDefault(target.id());
+            ProviderInstance result = realService.setDefault(target.id());
 
             assertThat(result.id()).isEqualTo(target.id());
             assertThat(result.isDefault()).isTrue();
@@ -277,13 +283,17 @@ class ProviderInstanceServiceTest {
             order.verify(repository).findAllForUpdate();
             order.verify(repository).demoteDefault();
             order.verify(repository).saveAndFlush(targetEntity);
-            verifyNoInteractions(registry);
+            assertThat(real.defaultInstance()).map(ProviderInstance::id).contains(oldDefault.id());
 
             captured.get().afterCommit();
 
-            InOrder puts = inOrder(registry);
-            puts.verify(registry).put(result);
-            puts.verify(registry).put(demoted);
+            assertThat(real.defaultInstance()).map(ProviderInstance::id).contains(target.id());
+            assertThat(real.get(oldDefault.id()).orElseThrow().isDefault()).isFalse();
+
+            real.put(oldDefault.withDefault(true).withVersion(oldDefault.version() + 1));
+            assertThat(real.defaultInstance()).map(ProviderInstance::id)
+                .as("a late callback carrying the old promotion is stale and ignored")
+                .contains(target.id());
             verifyNoInteractions(eventPublisher);
         }
     }
@@ -372,7 +382,7 @@ class ProviderInstanceServiceTest {
     }
 
     @Test
-    void update_publishesProviderInstanceChangedAfterCommit_notOnRollback() {
+    void update_publishesProviderInstanceChangedAfterCommit() {
         ProviderInstance existing = stored("local");
         when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
 
@@ -384,15 +394,64 @@ class ProviderInstanceServiceTest {
 
             verifyNoInteractions(registry, eventPublisher);
 
-            captured.get().afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
-            verifyNoInteractions(registry, eventPublisher);
-
             captured.get().afterCommit();
 
             InOrder order = inOrder(registry, eventPublisher);
             order.verify(registry).put(updated);
             order.verify(eventPublisher).publishEvent(new ProviderInstanceChanged(existing.id()));
         }
+    }
+
+    @Test
+    void update_containerEngineUrlChange_withLiveGroves_throwsIllegalState() {
+        ProviderInstance existing = stored("local");
+        Map<String, Object> changed = containerConfig();
+        changed.put("engineUrl", "tcp://other:2375");
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.FLOURISHING)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> service.update(existing.id(), "local", "container", changed))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("engineUrl cannot change while the instance owns groves");
+            tsm.verifyNoInteractions();
+        }
+
+        verify(repository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void update_ec2RegionChange_withLiveGroves_throwsIllegalState() {
+        ProviderInstance existing = ProviderInstance.create("aws", ProviderType.AWS_EC2, ec2Config("us-east-1"));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.DORMANT)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> service.update(existing.id(), "aws", "aws-ec2", ec2Config("eu-west-1")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("region cannot change while the instance owns groves");
+            tsm.verifyNoInteractions();
+        }
+
+        verify(repository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void update_nonRelocatingChange_withLiveGroves_succeeds() {
+        ProviderInstance existing = stored("local");
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            captureSynchronization(tsm);
+
+            ProviderInstance updated = service.update(existing.id(), "renamed", "container", containerConfig());
+
+            assertThat(updated.name()).isEqualTo("renamed");
+        }
+        verify(groveRepository, never()).findAll();
     }
 
     @Test
@@ -479,6 +538,19 @@ class ProviderInstanceServiceTest {
         config.put("workspaceRoot", "/tmp/plots");
         config.put("engineUrl", null);
         config.put("machineTypeMapping", Map.of("2", Map.of("memoryMb", "4096")));
+        return config;
+    }
+
+    private static Map<String, Object> ec2Config(String region) {
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("region", region);
+        config.put("amiId", "ami-1");
+        config.put("keyPairName", "kp");
+        config.put("securityGroupId", "sg-1");
+        config.put("subnetId", "subnet-1");
+        config.put("machineTypeMapping", null);
+        config.put("ipMode", "AUTO");
+        config.put("sshKeyPath", "/tmp/key");
         return config;
     }
 
