@@ -301,7 +301,7 @@ A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.
 | GET | `/api/nursery/providers/{id}` | 200 | 404 unknown id |
 | POST | `/api/nursery/providers` | 201, `Location` header | 400 invalid config, 409 duplicate name |
 | PUT | `/api/nursery/providers/{id}` | 200 | 400 invalid config or changed type, 404, 409 duplicate name, concurrent modification, or a changed QEMU `vmStoragePath` while the instance owns groves |
-| PUT | `/api/nursery/providers/{id}/default` | 200, no body | 404 |
+| PUT | `/api/nursery/providers/{id}/default` | 200, the promoted instance | 404 |
 | DELETE | `/api/nursery/providers/{id}` | 204 | 404, 409 the instance is the default or owns a grove that is not `CLEARED` |
 
 Responses carry `isDefault` and `version`. `version` increments on every update; the registry ignores a write that is not newer.
@@ -312,7 +312,7 @@ Responses carry `isDefault` and `version`. `version` increments on every update;
 
 **Bootstrap seeding.** On first start with an empty `provider_instances` table it seeds `qemu-local` (the default, from `QemuConfig.platformDefaults()`) and `container` (from `ContainerConfig.defaults()`). Nothing reads provider configuration from `application.yml`; only `orchard.nursery.use-devcontainer-cli`, `devcontainer-cli` and `provider-close-grace` remain under `orchard.nursery`.
 
-**Default.** Exactly one instance is the default. `PUT .../{id}/default` promotes the target and demotes the previous default in one transaction. `plantGrove` without `provider` uses it (409 when there is none); a `provider` that is an instance name or canonical UUID selects that instance (404 when unknown). `/api/health/ready` reports the default's `id`, `name` and `available`, and is 503 without a default.
+**Default.** Exactly one instance is the default. `PUT .../{id}/default` (no request body; the response is the promoted instance with `isDefault` and `version`) promotes the target and demotes the previous default in one transaction. `plantGrove` without `provider` uses it (409 when there is none); a `provider` that is an instance name or canonical UUID selects that instance (404 when unknown). `/api/health/ready` reports the default in a `seedlingProvider` object (`id`, `name`, `available`). It answers 503 with `status: not_ready` both when there is no default (no `seedlingProvider`) and when the default's provider reports unavailable.
 
 **Edits and groves.** Editing an instance rebuilds its provider; groves keep running. The service publishes `ProviderInstanceChanged` after commit and `GroveReconciler` re-inspects that instance's `FLOURISHING` and `DORMANT` groves. Edits apply to the next operation on each grove. A QEMU instance's `vmStoragePath` cannot change while it owns groves, since existing VM directories live under it. Concurrent edits of one instance are detected by `version` and answered 409.
 
