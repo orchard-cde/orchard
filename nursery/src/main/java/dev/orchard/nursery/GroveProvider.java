@@ -12,6 +12,8 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.Vine;
 
+import java.nio.file.Path;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -36,6 +38,11 @@ public interface GroveProvider {
     }
 
     boolean isAvailable();
+
+    /** The private key clients use to reach this provider's plots over SSH, if it has one. */
+    default Optional<Path> sshKeyPath() {
+        return Optional.empty();
+    }
 
     /** Override when this provider's substrate sizes differently from {@link PlotSizes#DEFAULT}. */
     default PlotSizes sizes() {

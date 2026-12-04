@@ -286,7 +286,7 @@ class DefaultQemuCommands implements QemuCommands {
     @Override
     public void requestPoweroff(VmPlot plot) {
         try {
-            new SshVine(plot).commands().execute("sudo poweroff");
+            new SshVine(plot, config.sshKeyPath()).commands().execute("sudo poweroff");
         } catch (IOException e) {
             log.debug("poweroff on plot {} ended with {}", plot.id(), e.toString());
         } catch (InterruptedException e) {

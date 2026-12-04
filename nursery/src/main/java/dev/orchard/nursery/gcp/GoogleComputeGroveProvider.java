@@ -7,11 +7,13 @@ import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.AbstractVmGroveProvider;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.GroveProvider;
+import dev.orchard.nursery.qemu.QemuPlatformDefaults;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.Vine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 
@@ -34,6 +36,11 @@ public class GoogleComputeGroveProvider extends AbstractVmGroveProvider<Void> {
     public GoogleComputeGroveProvider(GoogleComputeConfig config, FruitGrower fruitGrower) {
         super(Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
+    }
+
+    @Override
+    protected Path vmSshKeyPath() {
+        return QemuPlatformDefaults.defaultSshKeyPath();
     }
 
     @Override

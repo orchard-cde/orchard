@@ -8,6 +8,8 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.SshVine;
 import dev.orchard.vine.Vine;
 
+import java.nio.file.Path;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 
@@ -49,18 +51,26 @@ public abstract class AbstractVmGroveProvider<L> extends AbstractGroveProvider<V
     /** Blocks until the resolved endpoint accepts connections. */
     protected abstract void awaitReachable(VmPlot plot, VmEndpoint endpoint) throws Exception;
 
+    /** The private key {@link SshVine} authenticates with when reaching this provider's VMs. */
+    protected abstract Path vmSshKeyPath();
+
+    @Override
+    public final Optional<Path> sshKeyPath() {
+        return Optional.of(vmSshKeyPath());
+    }
+
     /**
      * A fresh {@link SshVine} per call, deliberately: it holds the plot's endpoint, which changes
      * across water/inspect cycles, so caching one would hand out a stale address.
      */
     @Override
     protected Vine vineFor(VmPlot plot) {
-        return new SshVine(plot);
+        return new SshVine(plot, vmSshKeyPath());
     }
 
     @Override
     protected CommandRunner hostFor(VmPlot plot) {
-        return new SshVine(plot).commands();
+        return new SshVine(plot, vmSshKeyPath()).commands();
     }
 
     @Override

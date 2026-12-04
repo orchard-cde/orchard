@@ -57,6 +57,11 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     }
 
     @Override
+    protected Path vmSshKeyPath() {
+        return config.sshKeyPath();
+    }
+
+    @Override
     public ProviderType type() {
         return ProviderType.AWS_EC2;
     }

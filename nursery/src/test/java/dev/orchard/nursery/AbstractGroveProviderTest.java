@@ -58,7 +58,7 @@ class AbstractGroveProviderTest {
      * these tests actually want.
      */
     private static final Class<?> SSH_RUNNER =
-        new SshVine(TestPlots.fake()).commands().getClass();
+        new SshVine(TestPlots.fake(), java.nio.file.Path.of("/tmp/orchard-test/key")).commands().getClass();
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
 
@@ -128,6 +128,11 @@ class AbstractGroveProviderTest {
         }
 
         @Override
+        protected java.nio.file.Path vmSshKeyPath() {
+            return java.nio.file.Path.of("/tmp/orchard-test/key");
+        }
+
+        @Override
         public ProviderType type() {
             return ProviderType.QEMU_LOCAL;
         }
@@ -186,6 +191,11 @@ class AbstractGroveProviderTest {
 
         @Override
         protected void awaitReachable(VmPlot plot, VmEndpoint endpoint) {
+        }
+
+        @Override
+        protected java.nio.file.Path vmSshKeyPath() {
+            return java.nio.file.Path.of("/tmp/orchard-test/key");
         }
 
         @Override
@@ -543,6 +553,11 @@ class AbstractGroveProviderTest {
         }
 
         @Override
+        protected java.nio.file.Path vmSshKeyPath() {
+            return java.nio.file.Path.of("/tmp/orchard-test/key");
+        }
+
+        @Override
         public ProviderType type() {
             return ProviderType.QEMU_LOCAL;
         }
@@ -628,6 +643,11 @@ class AbstractGroveProviderTest {
         protected String failureContext(FakeLaunch launched) {
             capturedFailureContextArg = launched;
             return super.failureContext(launched);
+        }
+
+        @Override
+        protected java.nio.file.Path vmSshKeyPath() {
+            return java.nio.file.Path.of("/tmp/orchard-test/key");
         }
 
         @Override

@@ -11,6 +11,8 @@ import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
+import dev.orchard.nursery.GroveProvider;
+import dev.orchard.nursery.ProviderRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -51,6 +53,9 @@ class GroveControllerTest {
     @MockitoBean
     private SecretService secretService;
 
+    @MockitoBean
+    private ProviderRegistry providerRegistry;
+
     @Test
     void getGrove_includesMissingSecrets() throws Exception {
         Grove grove = grove();
@@ -90,8 +95,38 @@ class GroveControllerTest {
     }
 
     @Test
+    void sshConfig_identityFileComesFromThePlotsProvider() throws Exception {
+        Grove grove = grove();
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove.withPlot(vmPlot(grove.id(), "10.0.0.5"))));
+        stubProviderKey(Optional.of(Path.of("/p/key")));
+
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+            .andExpect(status().isOk())
+            .andExpect(content().string(containsString("IdentityFile /p/key")));
+    }
+
+    @Test
+    void sshConfig_providerWithoutKey_omitsIdentityFile() throws Exception {
+        Grove grove = grove();
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove.withPlot(vmPlot(grove.id(), "10.0.0.5"))));
+        stubProviderKey(Optional.empty());
+
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+            .andExpect(status().isOk())
+            .andExpect(content().string(containsString("HostName 10.0.0.5")))
+            .andExpect(content().string(org.hamcrest.Matchers.not(containsString("IdentityFile"))));
+    }
+
+    private void stubProviderKey(Optional<Path> key) {
+        GroveProvider provider = org.mockito.Mockito.mock(GroveProvider.class);
+        when(provider.sshKeyPath()).thenReturn(key);
+        when(providerRegistry.require("qemu")).thenReturn(provider);
+    }
+
+    @Test
     void sshConfig_vmPlot_returnsConfig() throws Exception {
         Grove grove = grove();
+        stubProviderKey(Optional.of(Path.of("/p/key")));
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove.withPlot(vmPlot(grove.id(), "10.0.0.5"))));
 
         mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))

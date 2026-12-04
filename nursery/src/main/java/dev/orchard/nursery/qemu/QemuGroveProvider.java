@@ -72,6 +72,11 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
     }
 
     @Override
+    protected Path vmSshKeyPath() {
+        return config.sshKeyPath();
+    }
+
+    @Override
     public ProviderType type() {
         return ProviderType.QEMU_LOCAL;
     }
