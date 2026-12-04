@@ -10,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -19,6 +20,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -45,6 +47,9 @@ class ProviderInstanceRepositoryTest {
 
     @Autowired
     private ProviderInstanceRepository repository;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     private static String uniqueName() {
         return "instance-" + UUID.randomUUID();
@@ -94,6 +99,55 @@ class ProviderInstanceRepositoryTest {
 
         assertThat(second.getVersion()).isEqualTo(first.getVersion() + 1);
         assertThat(repository.findById(created.id()).orElseThrow().toModel().version()).isEqualTo(1L);
+    }
+
+    @Test
+    void demoteDefault_clearsEveryDefaultAndBumpsVersion() {
+        ProviderInstance first = ProviderInstance.create(uniqueName(), ProviderType.CONTAINER, Map.of()).withDefault(true);
+        ProviderInstance second = ProviderInstance.create(uniqueName(), ProviderType.CONTAINER, Map.of()).withDefault(true);
+        ProviderInstance plain = ProviderInstance.create(uniqueName(), ProviderType.CONTAINER, Map.of());
+        repository.saveAndFlush(ProviderInstanceEntity.fromModel(first));
+        repository.saveAndFlush(ProviderInstanceEntity.fromModel(second));
+        repository.saveAndFlush(ProviderInstanceEntity.fromModel(plain));
+
+        int demoted = transactionTemplate.execute(status -> repository.demoteDefault());
+
+        assertThat(demoted).isGreaterThanOrEqualTo(2);
+        assertThat(repository.findDefaultIds()).isEmpty();
+        for (ProviderInstance instance : List.of(first, second)) {
+            ProviderInstance loaded = repository.findById(instance.id()).orElseThrow().toModel();
+            assertThat(loaded.isDefault()).isFalse();
+            assertThat(loaded.version()).isEqualTo(instance.version() + 1);
+        }
+        assertThat(repository.findById(plain.id()).orElseThrow().getVersion()).isEqualTo(plain.version());
+    }
+
+    @Test
+    void findForUpdate_returnsTheRow() {
+        ProviderInstance created = ProviderInstance.create(uniqueName(), ProviderType.CONTAINER, Map.of());
+        repository.saveAndFlush(ProviderInstanceEntity.fromModel(created));
+
+        Optional<ProviderInstanceEntity> locked =
+            transactionTemplate.execute(status -> repository.findForUpdate(created.id()));
+        Optional<ProviderInstanceEntity> absent =
+            transactionTemplate.execute(status -> repository.findForUpdate(UUID.randomUUID()));
+
+        assertThat(locked).map(ProviderInstanceEntity::getName).contains(created.name());
+        assertThat(absent).isEmpty();
+    }
+
+    @Test
+    void findAllForUpdate_returnsEveryRow() {
+        repository.saveAndFlush(ProviderInstanceEntity.fromModel(
+            ProviderInstance.create(uniqueName(), ProviderType.CONTAINER, Map.of())));
+        repository.saveAndFlush(ProviderInstanceEntity.fromModel(
+            ProviderInstance.create(uniqueName(), ProviderType.CONTAINER, Map.of())));
+
+        List<UUID> lockedIds = transactionTemplate.execute(status ->
+            repository.findAllForUpdate().stream().map(ProviderInstanceEntity::getId).toList());
+
+        assertThat(lockedIds).containsExactlyInAnyOrderElementsOf(
+            repository.findAll().stream().map(ProviderInstanceEntity::getId).toList());
     }
 
     @Test

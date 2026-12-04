@@ -16,6 +16,7 @@ import dev.orchard.roots.entity.FruitEntity;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.repository.FruitRepository;
 import dev.orchard.roots.repository.GroveRepository;
+import dev.orchard.roots.repository.ProviderInstanceRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -52,6 +53,7 @@ public class GroveService {
     private final GroveRepository groveRepository;
     private final FruitRepository fruitRepository;
     private final ProviderInstanceRegistry registry;
+    private final ProviderInstanceRepository providerInstanceRepository;
     private final DevcontainerCliConfig devcontainerCliConfig;
     private final CultivatorService cultivatorService;
     private final SshPublicKeyService sshPublicKeyService;
@@ -67,6 +69,7 @@ public class GroveService {
             GroveRepository groveRepository,
             FruitRepository fruitRepository,
             ProviderInstanceRegistry registry,
+            ProviderInstanceRepository providerInstanceRepository,
             DevcontainerCliConfig devcontainerCliConfig,
             CultivatorService cultivatorService,
             ApplicationEventPublisher eventPublisher,
@@ -77,6 +80,7 @@ public class GroveService {
         this.groveRepository = groveRepository;
         this.fruitRepository = fruitRepository;
         this.registry = registry;
+        this.providerInstanceRepository = providerInstanceRepository;
         this.devcontainerCliConfig = devcontainerCliConfig;
         this.cultivatorService = cultivatorService;
         this.sshPublicKeyService = sshPublicKeyService;
@@ -105,7 +109,10 @@ public class GroveService {
         grove = grove.withState(GroveState.PLANTING);
         grove = grove.withSeedSpec(seedSpec);
 
-        GroveProvider provider = registry.provider(resolveInstance(request.provider()).id());
+        UUID instanceId = resolveInstance(request.provider()).id();
+        providerInstanceRepository.findForUpdate(instanceId)
+            .orElseThrow(() -> new NoSuchElementException("provider instance '" + instanceId + "' not found"));
+        GroveProvider provider = registry.provider(instanceId);
         PlotSizes sizes = provider.sizes();
         SeedlingSpec seedlingSpec = switch (request.machineSize()) {
             case "medium" -> SeedlingSpec.of("medium", sizes.medium(), request.serialOutput());

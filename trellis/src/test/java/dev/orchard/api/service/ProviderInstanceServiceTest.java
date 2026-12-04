@@ -1,19 +1,33 @@
 package dev.orchard.api.service;
 
+import dev.orchard.api.event.ProviderInstanceChanged;
+import dev.orchard.core.model.Grove;
+import dev.orchard.core.model.GroveState;
+import dev.orchard.core.model.PlotSizes;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.core.model.SeedlingSpec;
+import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.ProviderConfigurationException;
+import dev.orchard.nursery.ProviderConfigurations;
+import dev.orchard.nursery.qemu.QemuConfig;
 import dev.orchard.nursery.ProviderInstanceRegistry;
+import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.entity.ProviderInstanceEntity;
+import dev.orchard.roots.repository.GroveRepository;
 import dev.orchard.roots.repository.ProviderInstanceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -35,12 +49,14 @@ class ProviderInstanceServiceTest {
 
     @Mock private ProviderInstanceRepository repository;
     @Mock private ProviderInstanceRegistry registry;
+    @Mock private GroveRepository groveRepository;
+    @Mock private ApplicationEventPublisher eventPublisher;
 
     private ProviderInstanceService service;
 
     @BeforeEach
     void setUp() {
-        service = new ProviderInstanceService(repository, registry);
+        service = new ProviderInstanceService(repository, registry, groveRepository, eventPublisher);
     }
 
     @Test
@@ -185,7 +201,7 @@ class ProviderInstanceServiceTest {
     void delete_removesFromRegistryAfterCommit() {
         ProviderInstance existing = stored("local");
         ProviderInstanceEntity entity = ProviderInstanceEntity.fromModel(existing);
-        when(repository.findById(existing.id())).thenReturn(Optional.of(entity));
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(entity));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
@@ -205,7 +221,7 @@ class ProviderInstanceServiceTest {
     @Test
     void delete_absent_noSuchElement() {
         UUID id = UUID.randomUUID();
-        when(repository.findById(id)).thenReturn(Optional.empty());
+        when(repository.findForUpdate(id)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.delete(id))
             .isInstanceOf(NoSuchElementException.class)
@@ -236,6 +252,212 @@ class ProviderInstanceServiceTest {
             .containsExactly("alpha", "mid", "zeta");
     }
 
+    @Test
+    void setDefault_demotesTheOldDefault_andPutsBothAfterCommit() {
+        ProviderInstance oldDefault = stored("old").withDefault(true);
+        ProviderInstance target = stored("target");
+        when(repository.findAllForUpdate()).thenReturn(List.of(
+            ProviderInstanceEntity.fromModel(oldDefault), ProviderInstanceEntity.fromModel(target)));
+        when(repository.findDefaultIds()).thenReturn(List.of(oldDefault.id()));
+        when(repository.demoteDefault()).thenReturn(1);
+        ProviderInstanceEntity targetEntity = ProviderInstanceEntity.fromModel(target);
+        when(repository.findById(target.id())).thenReturn(Optional.of(targetEntity));
+        ProviderInstance demoted = oldDefault.withDefault(false).withVersion(oldDefault.version() + 1);
+        when(repository.findById(oldDefault.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(demoted)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            AtomicReference<TransactionSynchronization> captured = captureSynchronization(tsm);
+
+            ProviderInstance result = service.setDefault(target.id());
+
+            assertThat(result.id()).isEqualTo(target.id());
+            assertThat(result.isDefault()).isTrue();
+            InOrder order = inOrder(repository);
+            order.verify(repository).findAllForUpdate();
+            order.verify(repository).demoteDefault();
+            order.verify(repository).saveAndFlush(targetEntity);
+            verifyNoInteractions(registry);
+
+            captured.get().afterCommit();
+
+            verify(registry).put(demoted);
+            verify(registry).put(result);
+            verifyNoInteractions(eventPublisher);
+        }
+    }
+
+    @Test
+    void setDefault_whenAlreadyDefault_isANoOp() {
+        ProviderInstance current = stored("current").withDefault(true);
+        when(repository.findAllForUpdate()).thenReturn(List.of(ProviderInstanceEntity.fromModel(current)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThat(service.setDefault(current.id())).isEqualTo(current);
+            tsm.verifyNoInteractions();
+        }
+
+        verify(repository, never()).demoteDefault();
+        verify(repository, never()).saveAndFlush(any());
+        verifyNoInteractions(registry, eventPublisher);
+    }
+
+    @Test
+    void setDefault_unknownId_throwsNoSuchElement() {
+        UUID id = UUID.randomUUID();
+        when(repository.findAllForUpdate()).thenReturn(List.of(ProviderInstanceEntity.fromModel(stored("other"))));
+
+        assertThatThrownBy(() -> service.setDefault(id))
+            .isInstanceOf(NoSuchElementException.class)
+            .hasMessage("provider instance " + id + " not found");
+
+        verify(repository, never()).demoteDefault();
+        verifyNoInteractions(registry);
+    }
+
+    @Test
+    void delete_ofTheDefault_throwsIllegalState() {
+        ProviderInstance current = stored("current").withDefault(true);
+        when(repository.findForUpdate(current.id()))
+            .thenReturn(Optional.of(ProviderInstanceEntity.fromModel(current)));
+
+        assertThatThrownBy(() -> service.delete(current.id()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("provider instance is the default; make another instance the default first");
+
+        verify(repository, never()).delete(any());
+        verifyNoInteractions(registry);
+    }
+
+    @Test
+    void delete_withANonClearedGroveOnTheInstance_throwsIllegalStateNamingTheCount() {
+        ProviderInstance existing = stored("local");
+        when(repository.findForUpdate(existing.id()))
+            .thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(groveRepository.findAll()).thenReturn(List.of(
+            grove(existing.id(), GroveState.FLOURISHING),
+            grove(existing.id(), GroveState.DORMANT),
+            grove(existing.id(), GroveState.CLEARED),
+            grove(UUID.randomUUID(), GroveState.FLOURISHING)));
+
+        assertThatThrownBy(() -> service.delete(existing.id()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("provider instance owns 2 grove(s) that are not CLEARED");
+
+        verify(repository, never()).delete(any());
+        verifyNoInteractions(registry);
+    }
+
+    @Test
+    void delete_withOnlyClearedGroves_succeeds() {
+        ProviderInstance existing = stored("local");
+        ProviderInstanceEntity entity = ProviderInstanceEntity.fromModel(existing);
+        when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(entity));
+        when(groveRepository.findAll()).thenReturn(List.of(
+            grove(existing.id(), GroveState.CLEARED),
+            grove(UUID.randomUUID(), GroveState.FLOURISHING)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            AtomicReference<TransactionSynchronization> captured = captureSynchronization(tsm);
+
+            service.delete(existing.id());
+
+            verify(repository).delete(entity);
+            captured.get().afterCommit();
+            verify(registry).remove(existing.id());
+        }
+    }
+
+    @Test
+    void update_publishesProviderInstanceChangedAfterCommit_notOnRollback() {
+        ProviderInstance existing = stored("local");
+        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            AtomicReference<TransactionSynchronization> captured = captureSynchronization(tsm);
+
+            ProviderInstance updated = service.update(existing.id(), "renamed", "container", containerConfig());
+
+            verifyNoInteractions(registry, eventPublisher);
+
+            captured.get().afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
+            verifyNoInteractions(registry, eventPublisher);
+
+            captured.get().afterCommit();
+
+            InOrder order = inOrder(registry, eventPublisher);
+            order.verify(registry).put(updated);
+            order.verify(eventPublisher).publishEvent(new ProviderInstanceChanged(existing.id()));
+        }
+    }
+
+    @Test
+    void update_qemuVmStoragePathChange_withLiveGroves_throwsIllegalState() {
+        ProviderInstance existing = ProviderInstance.create("vm", ProviderType.QEMU_LOCAL,
+            qemuConfig("/srv/old"));
+        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.DORMANT)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> service.update(existing.id(), "vm", "qemu-local",
+                    qemuConfig("/srv/new")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("vmStoragePath cannot change while the instance owns groves");
+            tsm.verifyNoInteractions();
+        }
+
+        verify(repository, never()).saveAndFlush(any());
+        verifyNoInteractions(registry, eventPublisher);
+    }
+
+    @Test
+    void update_qemuVmStoragePathChange_withNoGroves_succeeds() {
+        ProviderInstance existing = ProviderInstance.create("vm", ProviderType.QEMU_LOCAL,
+            qemuConfig("/srv/old"));
+        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.CLEARED)));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            AtomicReference<TransactionSynchronization> captured = captureSynchronization(tsm);
+
+            ProviderInstance updated = service.update(existing.id(), "vm", "qemu-local",
+                qemuConfig("/srv/new"));
+
+            assertThat(updated.config()).containsEntry("vmStoragePath", "/srv/new");
+            captured.get().afterCommit();
+            verify(registry).put(updated);
+        }
+    }
+
+    @Test
+    void update_racingDelete_surfacesOptimisticLockingFailure() {
+        ProviderInstance existing = stored("local");
+        when(repository.findById(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
+        when(repository.saveAndFlush(any()))
+            .thenThrow(new ObjectOptimisticLockingFailureException(ProviderInstanceEntity.class, existing.id()));
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> service.update(existing.id(), "local", "container", containerConfig()))
+                .isInstanceOf(OptimisticLockingFailureException.class);
+            tsm.verifyNoInteractions();
+        }
+
+        verifyNoInteractions(registry, eventPublisher);
+    }
+
+    private static GroveEntity grove(UUID providerId, GroveState state) {
+        Grove grove = Grove.plant(UUID.randomUUID(), "g", "https://example.com/r.git", "main");
+        return GroveEntity.fromModel(grove
+            .withPlot(VmPlot.germinate(grove.id(), providerId, SeedlingSpec.of("small", PlotSizes.DEFAULT.small(), null)))
+            .withState(state));
+    }
+
     private static AtomicReference<TransactionSynchronization> captureSynchronization(
             MockedStatic<TransactionSynchronizationManager> tsm) {
         AtomicReference<TransactionSynchronization> captured = new AtomicReference<>();
@@ -256,6 +478,12 @@ class ProviderInstanceServiceTest {
         config.put("workspaceRoot", "/tmp/plots");
         config.put("engineUrl", null);
         config.put("machineTypeMapping", Map.of("2", Map.of("memoryMb", "4096")));
+        return config;
+    }
+
+    private static Map<String, Object> qemuConfig(String vmStoragePath) {
+        Map<String, Object> config = new LinkedHashMap<>(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()));
+        config.put("vmStoragePath", vmStoragePath);
         return config;
     }
 }

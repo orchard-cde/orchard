@@ -12,6 +12,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 @Entity
@@ -63,6 +64,16 @@ public class ProviderInstanceEntity {
     public ProviderInstance toModel() {
         return new ProviderInstance(id, name, type, configSerializer.deserialize(configJson),
             isDefault, version, createdAt, updatedAt);
+    }
+
+    public void reconfigure(String name, Map<String, Object> config, Instant updatedAt) {
+        this.name = name;
+        this.configJson = configSerializer.serialize(config);
+        this.updatedAt = updatedAt;
+    }
+
+    public void markDefault() {
+        this.isDefault = true;
     }
 
     public UUID getId() { return id; }

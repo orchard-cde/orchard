@@ -44,6 +44,11 @@ public class ProviderInstanceController {
         return ProviderInstanceResponse.fromModel(service.update(id, body.name(), body.type(), body.config()));
     }
 
+    @PutMapping("/{id}/default")
+    public ProviderInstanceResponse setDefault(@PathVariable UUID id) {
+        return ProviderInstanceResponse.fromModel(service.setDefault(id));
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
         service.delete(id);

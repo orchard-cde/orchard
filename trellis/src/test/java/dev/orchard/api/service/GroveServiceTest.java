@@ -11,8 +11,10 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.Vine;
 import dev.orchard.roots.entity.FruitEntity;
 import dev.orchard.roots.entity.GroveEntity;
+import dev.orchard.roots.entity.ProviderInstanceEntity;
 import dev.orchard.roots.repository.FruitRepository;
 import dev.orchard.roots.repository.GroveRepository;
+import dev.orchard.roots.repository.ProviderInstanceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,6 +53,7 @@ class GroveServiceTest {
     @Mock private GroveRepository groveRepository;
     @Mock private FruitRepository fruitRepository;
     @Mock private ProviderInstanceRegistry registry;
+    @Mock private ProviderInstanceRepository providerInstanceRepository;
     @Mock private CultivatorService cultivatorService;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private SshPublicKeyService sshPublicKeyService;
@@ -72,11 +75,13 @@ class GroveServiceTest {
     @BeforeEach
     void setUp() {
         groveService = new GroveService(
-            groveRepository, fruitRepository, registry,
+            groveRepository, fruitRepository, registry, providerInstanceRepository,
             new DevcontainerCliConfig("0.87.0", 0, 0),
             cultivatorService, eventPublisher, sshPublicKeyService,
             beeService, new TransactionTemplate(transactionManager), secretInjector
         );
+        lenient().when(providerInstanceRepository.findForUpdate(any())).thenAnswer(inv ->
+            Optional.of(ProviderInstanceEntity.fromModel(DEFAULT_INSTANCE)));
         lenient().when(registry.defaultInstance()).thenReturn(Optional.of(DEFAULT_INSTANCE));
         lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE));
         lenient().when(registry.provider(DEFAULT_ID)).thenReturn(defaultProvider);
@@ -736,6 +741,30 @@ class GroveServiceTest {
             assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn("1-2-3-4-5")))
                 .isInstanceOf(NoSuchElementException.class)
                 .hasMessage("provider instance '1-2-3-4-5' not found");
+            verify(groveRepository, never()).save(any());
+        }
+    }
+
+    @Test
+    void plant_locksTheInstanceRowBeforeReserving() {
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            groveService.plantGrove(UUID.randomUUID(), plantOn(null));
+
+            InOrder order = inOrder(providerInstanceRepository, defaultProvider, groveRepository);
+            order.verify(providerInstanceRepository).findForUpdate(DEFAULT_ID);
+            order.verify(defaultProvider).reserve(any(), any());
+            order.verify(groveRepository).save(any());
+        }
+    }
+
+    @Test
+    void plant_whenTheInstanceRowIsGone_throwsNoSuchElementAndReservesNothing() {
+        when(providerInstanceRepository.findForUpdate(DEFAULT_ID)).thenReturn(Optional.empty());
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn(null)))
+                .isInstanceOf(NoSuchElementException.class)
+                .hasMessage("provider instance '" + DEFAULT_ID + "' not found");
+            verify(defaultProvider, never()).reserve(any(), any());
             verify(groveRepository, never()).save(any());
         }
     }
