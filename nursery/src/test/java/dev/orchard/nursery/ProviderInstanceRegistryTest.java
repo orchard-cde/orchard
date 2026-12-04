@@ -288,6 +288,18 @@ class ProviderInstanceRegistryTest {
     }
 
     @Test
+    void put_withARename_displacesTheProvider() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(1);
+        registry.put(a);
+        GroveProvider original = registry.provider(a.id());
+
+        registry.put(a.withNameAndConfig("renamed", a.config()).withVersion(2));
+
+        assertThat(registry.provider(a.id())).isNotSameAs(original);
+        assertThat(scheduledCloses).hasSize(1);
+    }
+
+    @Test
     void put_withChangedConfig_stillDisplacesTheProvider() {
         ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(1);
         registry.put(a);

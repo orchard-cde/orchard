@@ -55,7 +55,7 @@ public class ProviderInstanceRegistry implements AutoCloseable {
 
     /**
      * Registers or replaces an instance. An instance whose version is not higher than the registered
-     * one's is ignored. An update that leaves the type and configuration unchanged keeps the built
+     * one's is ignored. An update that leaves the type, name and configuration unchanged keeps the built
      * provider; any other displaces it and it is closed after the grace period. An instance put as
      * the default becomes the default at once and demotes the previous default's entry in the same
      * call, keeping that entry's built provider; an unflagged put of the current default clears it.
@@ -82,6 +82,7 @@ public class ProviderInstanceRegistry implements AutoCloseable {
                 return existing;
             }
             if (existing != null && existing.instance.type() == instance.type()
+                    && existing.instance.name().equals(instance.name())
                     && Objects.equals(existing.instance.config(), instance.config())) {
                 return new Entry(instance, existing.provider);
             }

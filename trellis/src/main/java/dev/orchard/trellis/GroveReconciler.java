@@ -17,6 +17,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -37,26 +38,31 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
     private final GroveRepository groveRepository;
     private final ProviderInstanceRegistry registry;
     private final ApplicationEventPublisher eventPublisher;
+    private final TransactionTemplate transactionTemplate;
     private final Duration inspectTimeout;
     private final ExecutorService executor;
     private final ReentrantLock lock = new ReentrantLock();
 
     @Autowired
     public GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry,
-                           ApplicationEventPublisher eventPublisher) {
-        this(groveRepository, registry, eventPublisher, Duration.ofSeconds(10));
+                           ApplicationEventPublisher eventPublisher, TransactionTemplate transactionTemplate) {
+        this(groveRepository, registry, eventPublisher, transactionTemplate, Duration.ofSeconds(10));
     }
 
     GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry,
-                    ApplicationEventPublisher eventPublisher, Duration inspectTimeout) {
-        this(groveRepository, registry, eventPublisher, inspectTimeout, Executors.newVirtualThreadPerTaskExecutor());
+                    ApplicationEventPublisher eventPublisher, TransactionTemplate transactionTemplate,
+                    Duration inspectTimeout) {
+        this(groveRepository, registry, eventPublisher, transactionTemplate, inspectTimeout,
+            Executors.newVirtualThreadPerTaskExecutor());
     }
 
     GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry,
-                    ApplicationEventPublisher eventPublisher, Duration inspectTimeout, ExecutorService executor) {
+                    ApplicationEventPublisher eventPublisher, TransactionTemplate transactionTemplate,
+                    Duration inspectTimeout, ExecutorService executor) {
         this.groveRepository = groveRepository;
         this.registry = registry;
         this.eventPublisher = eventPublisher;
+        this.transactionTemplate = transactionTemplate;
         this.inspectTimeout = inspectTimeout;
         this.executor = executor;
     }
@@ -246,7 +252,11 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
 
     private boolean transition(GroveEntity grove, GroveState expected, GroveState next, Plot newPlot) {
         String plotJson = newPlot == null ? grove.getPlotJson() : GroveEntity.serializePlot(newPlot);
-        int rows = groveRepository.transitionIfState(grove.getId(), expected, next, plotJson);
+        Integer rows = transactionTemplate.execute(status ->
+            groveRepository.transitionIfState(grove.getId(), expected, next, plotJson));
+        if (rows == null) {
+            rows = 0;
+        }
         if (rows != 1) {
             log.info("Grove '{}' [{}] is no longer {} — leaving it alone",
                     grove.getName(), grove.getId(), expected);

@@ -17,6 +17,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -47,6 +49,8 @@ class GroveReconcilerTest {
     @Mock private ProviderInstanceRegistry registry;
     @Mock private GroveProvider provider;
     @Mock private ApplicationEventPublisher publisher;
+    private final TransactionTemplate transactions =
+        new TransactionTemplate(org.mockito.Mockito.mock(PlatformTransactionManager.class));
 
     @BeforeEach
     void transitionsApply() {
@@ -80,7 +84,7 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of(entity));
 
-        new GroveReconciler(groveRepository, registry, publisher).run(null);
+        new GroveReconciler(groveRepository, registry, publisher, transactions).run(null);
 
         assertThat(entity.getState()).isEqualTo(GroveState.ORPHANED);
         assertThat(entity.getState()).isNotEqualTo(GroveState.CLEARED);
@@ -103,7 +107,7 @@ class GroveReconcilerTest {
         when(groveRepository.findActiveGroves()).thenReturn(List.of(entity));
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of());
-        new GroveReconciler(groveRepository, registry, publisher).run(null);
+        new GroveReconciler(groveRepository, registry, publisher, transactions).run(null);
     }
 
     @Test
@@ -154,7 +158,7 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of());
 
-        new GroveReconciler(groveRepository, registry, publisher).run(null);
+        new GroveReconciler(groveRepository, registry, publisher, transactions).run(null);
 
         assertThat(orphan.getState()).isEqualTo(GroveState.BLIGHTED);
         verifyTransition(orphan, GroveState.FLOURISHING, GroveState.BLIGHTED);
@@ -171,7 +175,7 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of());
 
-        new GroveReconciler(groveRepository, registry, publisher, Duration.ofMillis(20)).run(null);
+        new GroveReconciler(groveRepository, registry, publisher, transactions, Duration.ofMillis(20)).run(null);
 
         assertThat(entity.getState()).isEqualTo(GroveState.BLIGHTED);
     }
@@ -203,7 +207,7 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.DORMANT)).thenReturn(List.of(entity));
-        new GroveReconciler(groveRepository, registry, publisher).run(null);
+        new GroveReconciler(groveRepository, registry, publisher, transactions).run(null);
     }
 
     @Test
@@ -301,7 +305,7 @@ class GroveReconcilerTest {
     }
 
     private GroveReconciler reconciler(ExecutorService executor) {
-        return new GroveReconciler(groveRepository, registry, publisher, Duration.ofSeconds(1), executor);
+        return new GroveReconciler(groveRepository, registry, publisher, transactions, Duration.ofSeconds(1), executor);
     }
 
     @Test
