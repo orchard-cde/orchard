@@ -76,6 +76,7 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         this.commands = commands;
         this.poweroffTimeout = poweroffTimeout;
         this.initializer = initializer;
+        reattachSurvivingVms();
     }
 
     @Override

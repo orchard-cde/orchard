@@ -426,7 +426,18 @@ class QemuGroveProviderTest {
     @Test
     void inspect_adoptsRunningVmFromPidFile_whenCommandLineCarriesThePlotId() throws Exception {
         VmPlot plot = newPlot();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            new StubCommands(), new CountingInitializer());
         startFakeQemu(plot.id(), true);
+
+        assertThat(p.inspect(plot).join().state()).isEqualTo(PlotState.ROOTED);
+    }
+
+    @Test
+    void constructor_reattachesAProvenVmAlreadyOnDisk() throws Exception {
+        VmPlot plot = newPlot();
+        startFakeQemu(plot.id(), true);
+
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
 
@@ -436,9 +447,9 @@ class QemuGroveProviderTest {
     @Test
     void inspect_doesNotAdoptAQemuNamedProcessWithoutThePlotId() throws Exception {
         VmPlot plot = newPlot();
-        Process fake = startFakeQemu(plot.id(), false);
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), false);
 
         assertThat(p.inspect(plot).join().state()).isEqualTo(PlotState.DORMANT);
         assertThat(fake.isAlive()).isTrue();
@@ -447,9 +458,9 @@ class QemuGroveProviderTest {
     @Test
     void uproot_neverKillsAnUnprovenProcess() throws Exception {
         VmPlot plot = newPlot();
-        Process fake = startFakeQemu(plot.id(), false);
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), false);
 
         p.uproot(plot).join();
 
@@ -460,9 +471,9 @@ class QemuGroveProviderTest {
     @Test
     void uproot_killsAProvenVmAdoptedFromItsPidFile() throws Exception {
         VmPlot plot = newPlot();
-        Process fake = startFakeQemu(plot.id(), true);
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             new StubCommands(), new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), true);
 
         p.uproot(plot).join();
 
@@ -472,11 +483,11 @@ class QemuGroveProviderTest {
     @Test
     void dormant_adoptsAndPowersOffAProvenVm() throws Exception {
         VmPlot plot = newPlot();
-        Process fake = startFakeQemu(plot.id(), true);
         StubCommands stub = new StubCommands();
-        stub.poweroffTarget = fake;
         QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
             stub, new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), true);
+        stub.poweroffTarget = fake;
 
         Plot result = p.dormant(plot).get(10, TimeUnit.SECONDS);
 
