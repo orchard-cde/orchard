@@ -1,5 +1,6 @@
 package dev.orchard.trellis;
 
+import dev.orchard.api.event.GroveStateChangedEvent;
 import dev.orchard.api.event.ProviderInstanceChanged;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.GroveState;
@@ -9,11 +10,13 @@ import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.repository.GroveRepository;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -30,6 +33,8 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -41,6 +46,20 @@ class GroveReconcilerTest {
     @Mock private GroveRepository groveRepository;
     @Mock private ProviderInstanceRegistry registry;
     @Mock private GroveProvider provider;
+    @Mock private ApplicationEventPublisher publisher;
+
+    @BeforeEach
+    void transitionsApply() {
+        lenient().when(groveRepository.transitionIfState(any(), any(), any(), any())).thenReturn(1);
+    }
+
+    private void verifyTransition(GroveEntity entity, GroveState expected, GroveState next) {
+        verify(groveRepository).transitionIfState(eq(entity.getId()), eq(expected), eq(next), any());
+    }
+
+    private void stillInPlace(GroveEntity entity) {
+        lenient().when(groveRepository.findById(entity.getId())).thenReturn(java.util.Optional.of(entity));
+    }
 
     private static final UUID OWNER = UUID.fromString("5c8e7f60-9102-43b4-8de0-4b5c6d7e8f90");
     private static final UUID GONE = UUID.fromString("6d9f8071-a213-44c5-9ef1-5c6d7e8f9001");
@@ -61,7 +80,7 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of(entity));
 
-        new GroveReconciler(groveRepository, registry).run(null);
+        new GroveReconciler(groveRepository, registry, publisher).run(null);
 
         assertThat(entity.getState()).isEqualTo(GroveState.ORPHANED);
         assertThat(entity.getState()).isNotEqualTo(GroveState.CLEARED);
@@ -84,7 +103,7 @@ class GroveReconcilerTest {
         when(groveRepository.findActiveGroves()).thenReturn(List.of(entity));
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of());
-        new GroveReconciler(groveRepository, registry).run(null);
+        new GroveReconciler(groveRepository, registry, publisher).run(null);
     }
 
     @Test
@@ -135,10 +154,10 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of());
 
-        new GroveReconciler(groveRepository, registry).run(null);
+        new GroveReconciler(groveRepository, registry, publisher).run(null);
 
         assertThat(orphan.getState()).isEqualTo(GroveState.BLIGHTED);
-        verify(groveRepository).save(orphan);
+        verifyTransition(orphan, GroveState.FLOURISHING, GroveState.BLIGHTED);
         assertThat(healthy.getState()).isEqualTo(GroveState.FLOURISHING);
         verify(provider).inspect(any());
     }
@@ -152,7 +171,7 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of());
 
-        new GroveReconciler(groveRepository, registry, Duration.ofMillis(20)).run(null);
+        new GroveReconciler(groveRepository, registry, publisher, Duration.ofMillis(20)).run(null);
 
         assertThat(entity.getState()).isEqualTo(GroveState.BLIGHTED);
     }
@@ -174,7 +193,9 @@ class GroveReconcilerTest {
             .plant(UUID.randomUUID(), "g", "https://example.invalid/r.git", "main")
             .withState(GroveState.DORMANT)
             .withPlot(plot);
-        return GroveEntity.fromModel(grove);
+        GroveEntity entity = GroveEntity.fromModel(grove);
+        stillInPlace(entity);
+        return entity;
     }
 
     private void reconcileDormant(GroveEntity entity) {
@@ -182,7 +203,7 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.PREPARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.CLEARING)).thenReturn(List.of());
         when(groveRepository.findByState(GroveState.DORMANT)).thenReturn(List.of(entity));
-        new GroveReconciler(groveRepository, registry).run(null);
+        new GroveReconciler(groveRepository, registry, publisher).run(null);
     }
 
     @Test
@@ -199,7 +220,7 @@ class GroveReconcilerTest {
         verify(provider).dormant(plot);
         assertThat(entity.getState()).isEqualTo(GroveState.DORMANT);
         assertThat(entity.plot().state()).isEqualTo(PlotState.DORMANT);
-        verify(groveRepository).save(entity);
+        verifyTransition(entity, GroveState.DORMANT, GroveState.DORMANT);
     }
 
     @Test
@@ -231,7 +252,7 @@ class GroveReconcilerTest {
         verify(provider, never()).dormant(any());
         assertThat(entity.getState()).isEqualTo(GroveState.DORMANT);
         assertThat(entity.plot().state()).isEqualTo(PlotState.DORMANT);
-        verify(groveRepository).save(entity);
+        verifyTransition(entity, GroveState.DORMANT, GroveState.DORMANT);
     }
 
     @Test
@@ -246,7 +267,7 @@ class GroveReconcilerTest {
         reconcileDormant(entity);
 
         assertThat(entity.getState()).isEqualTo(GroveState.BLIGHTED);
-        verify(groveRepository).save(entity);
+        verifyTransition(entity, GroveState.DORMANT, GroveState.BLIGHTED);
     }
 
     @Test
@@ -259,10 +280,12 @@ class GroveReconcilerTest {
 
         reconcile(entity);
 
-        ArgumentCaptor<GroveEntity> saved = ArgumentCaptor.forClass(GroveEntity.class);
-        verify(groveRepository).save(saved.capture());
-        assertThat(saved.getValue().getState()).isEqualTo(GroveState.BLIGHTED);
-        assertThat(saved.getValue().plot().state()).isEqualTo(PlotState.DORMANT);
+        ArgumentCaptor<String> plotJson = ArgumentCaptor.forClass(String.class);
+        verify(groveRepository).transitionIfState(eq(entity.getId()), eq(GroveState.FLOURISHING),
+            eq(GroveState.BLIGHTED), plotJson.capture());
+        assertThat(plotJson.getValue()).isEqualTo(GroveEntity.serializePlot(plot.withState(PlotState.DORMANT)));
+        assertThat(entity.getState()).isEqualTo(GroveState.BLIGHTED);
+        assertThat(entity.plot().state()).isEqualTo(PlotState.DORMANT);
     }
 
     private static final UUID OTHER = UUID.fromString("7ea09182-b324-45d6-8f02-6d7e8f900112");
@@ -272,11 +295,13 @@ class GroveReconcilerTest {
             .plant(UUID.randomUUID(), "d", "https://example.invalid/r.git", "main")
             .withState(GroveState.DORMANT)
             .withPlot(plot);
-        return GroveEntity.fromModel(grove);
+        GroveEntity entity = GroveEntity.fromModel(grove);
+        stillInPlace(entity);
+        return entity;
     }
 
     private GroveReconciler reconciler(ExecutorService executor) {
-        return new GroveReconciler(groveRepository, registry, Duration.ofSeconds(1), executor);
+        return new GroveReconciler(groveRepository, registry, publisher, Duration.ofSeconds(1), executor);
     }
 
     @Test
@@ -302,7 +327,7 @@ class GroveReconcilerTest {
         verify(provider).inspect(dormantPlot);
         assertThat(flourishingMine.getState()).isEqualTo(GroveState.FLOURISHING);
         assertThat(dormantMine.getState()).isEqualTo(GroveState.DORMANT);
-        verify(groveRepository).save(dormantMine);
+        verifyTransition(dormantMine, GroveState.DORMANT, GroveState.DORMANT);
     }
 
     @Test
@@ -321,7 +346,7 @@ class GroveReconcilerTest {
         verify(groveRepository, never()).findByState(GroveState.PREPARING);
         verify(groveRepository, never()).findByState(GroveState.CLEARING);
         verify(groveRepository, never()).findActiveGroves();
-        verify(groveRepository, never()).save(any());
+        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
         verifyNoInteractions(registry, provider);
     }
 
@@ -335,7 +360,7 @@ class GroveReconcilerTest {
         reconciler(Executors.newVirtualThreadPerTaskExecutor()).reconcileInstance(OWNER);
 
         assertThat(entity.getState()).isEqualTo(GroveState.BLIGHTED);
-        verify(groveRepository).save(entity);
+        verifyTransition(entity, GroveState.FLOURISHING, GroveState.BLIGHTED);
     }
 
     @Test
@@ -394,6 +419,58 @@ class GroveReconcilerTest {
         verifyNoInteractions(groveRepository);
         submitted.get(0).run();
         assertThat(entity.getState()).isEqualTo(GroveState.BLIGHTED);
+    }
+
+    @Test
+    void flourishingSnapshotWhoseRowMoved_isLeftAlone() {
+        VmPlot plot = closedPortPlot(OWNER);
+        GroveEntity entity = flourishing(plot);
+        when(registry.provider(OWNER)).thenReturn(provider);
+        when(provider.inspect(any()))
+            .thenReturn(CompletableFuture.completedFuture(plot.withState(PlotState.WITHERED)));
+        when(groveRepository.transitionIfState(any(), eq(GroveState.FLOURISHING), any(), any())).thenReturn(0);
+
+        reconcile(entity);
+
+        verifyTransition(entity, GroveState.FLOURISHING, GroveState.BLIGHTED);
+        verify(groveRepository, never()).save(any());
+        verifyNoInteractions(publisher);
+    }
+
+    @Test
+    void dormantSnapshotWhoseRowMovedToPlanting_getsNoDormantCall() {
+        VmPlot plot = closedPortPlot(OWNER);
+        GroveEntity snapshot = dormantGrove(plot);
+        GroveEntity current = GroveEntity.fromModel(Grove
+            .plant(UUID.randomUUID(), "g", "https://example.invalid/r.git", "main")
+            .withState(GroveState.PLANTING).withPlot(plot));
+        when(groveRepository.findById(snapshot.getId())).thenReturn(java.util.Optional.of(current));
+        when(registry.provider(OWNER)).thenReturn(provider);
+        when(provider.inspect(any())).thenReturn(CompletableFuture.completedFuture(plot));
+
+        reconcileDormant(snapshot);
+
+        verify(provider, never()).dormant(any());
+        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
+        verifyNoInteractions(publisher);
+    }
+
+    @Test
+    void reconcilerWrite_publishesTheStateChange() {
+        VmPlot plot = closedPortPlot(OWNER);
+        GroveEntity entity = flourishing(plot);
+        when(registry.provider(OWNER)).thenReturn(provider);
+        when(provider.inspect(any()))
+            .thenReturn(CompletableFuture.completedFuture(plot.withState(PlotState.WITHERED)));
+
+        reconcile(entity);
+
+        ArgumentCaptor<Object> event = ArgumentCaptor.forClass(Object.class);
+        verify(publisher).publishEvent(event.capture());
+        GroveStateChangedEvent published = (GroveStateChangedEvent) event.getValue();
+        assertThat(published.groveId()).isEqualTo(entity.getId());
+        assertThat(published.previousState()).isEqualTo(GroveState.FLOURISHING);
+        assertThat(published.newState()).isEqualTo(GroveState.BLIGHTED);
     }
 
     @Test

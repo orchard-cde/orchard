@@ -1,5 +1,6 @@
 package dev.orchard.trellis;
 
+import dev.orchard.api.event.GroveStateChangedEvent;
 import dev.orchard.api.event.ProviderInstanceChanged;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.Plot;
@@ -13,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -34,23 +36,27 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
 
     private final GroveRepository groveRepository;
     private final ProviderInstanceRegistry registry;
+    private final ApplicationEventPublisher eventPublisher;
     private final Duration inspectTimeout;
     private final ExecutorService executor;
     private final ReentrantLock lock = new ReentrantLock();
 
     @Autowired
-    public GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry) {
-        this(groveRepository, registry, Duration.ofSeconds(10));
+    public GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry,
+                           ApplicationEventPublisher eventPublisher) {
+        this(groveRepository, registry, eventPublisher, Duration.ofSeconds(10));
     }
 
-    GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry, Duration inspectTimeout) {
-        this(groveRepository, registry, inspectTimeout, Executors.newVirtualThreadPerTaskExecutor());
+    GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry,
+                    ApplicationEventPublisher eventPublisher, Duration inspectTimeout) {
+        this(groveRepository, registry, eventPublisher, inspectTimeout, Executors.newVirtualThreadPerTaskExecutor());
     }
 
-    GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry, Duration inspectTimeout,
-                    ExecutorService executor) {
+    GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry,
+                    ApplicationEventPublisher eventPublisher, Duration inspectTimeout, ExecutorService executor) {
         this.groveRepository = groveRepository;
         this.registry = registry;
+        this.eventPublisher = eventPublisher;
         this.inspectTimeout = inspectTimeout;
         this.executor = executor;
     }
@@ -144,19 +150,20 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
                     }
                 }
                 case PREPARING, PLANTING, GROWING -> {
-                    grove.setState(GroveState.BLIGHTED);
-                    groveRepository.save(grove);
-                    blighted++;
-                    log.warn("Grove '{}' [{}] was stuck in {} — marked BLIGHTED",
-                            grove.getName(), grove.getId(), grove.getState());
+                    GroveState stuck = grove.getState();
+                    if (transition(grove, stuck, GroveState.BLIGHTED, null)) {
+                        blighted++;
+                        log.warn("Grove '{}' [{}] was stuck in {} — marked BLIGHTED",
+                                grove.getName(), grove.getId(), stuck);
+                    }
                 }
                 case CLEARING -> {
-                    grove.setState(GroveState.ORPHANED);
-                    groveRepository.save(grove);
-                    orphaned++;
-                    log.warn("Grove '{}' [{}] had interrupted teardown and no teardown was "
-                        + "re-attempted — marked ORPHANED; operator action required",
-                        grove.getName(), grove.getId());
+                    if (transition(grove, GroveState.CLEARING, GroveState.ORPHANED, null)) {
+                        orphaned++;
+                        log.warn("Grove '{}' [{}] had interrupted teardown and no teardown was "
+                            + "re-attempted — marked ORPHANED; operator action required",
+                            grove.getName(), grove.getId());
+                    }
                 }
                 case DORMANT -> {
                     if (reconcileDormant(grove)) {
@@ -182,11 +189,10 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
             return true;
         }
         boolean poweredOff = inspected != null && inspected.state() == PlotState.DORMANT;
-        if (poweredOff) {
-            grove.setPlot(inspected);
+        Plot plot = poweredOff ? inspected : null;
+        if (!transition(grove, GroveState.FLOURISHING, GroveState.BLIGHTED, plot)) {
+            return true;
         }
-        grove.setState(GroveState.BLIGHTED);
-        groveRepository.save(grove);
         if (poweredOff) {
             log.warn("Grove '{}' [{}] plot was powered off outside Orchard — marked BLIGHTED "
                     + "with a DORMANT plot; start can resume it",
@@ -208,23 +214,53 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
                 .orTimeout(inspectTimeout.toMillis(), TimeUnit.MILLISECONDS).join();
             Plot dormant = inspected;
             if (inspected.state() == PlotState.ROOTED || inspected.state() == PlotState.WILTING) {
+                if (!stillInState(grove)) {
+                    log.info("Grove '{}' [{}] is no longer {} — leaving it alone",
+                            grove.getName(), grove.getId(), grove.getState());
+                    return true;
+                }
                 dormant = provider.dormant(inspected)
                     .orTimeout(inspectTimeout.toMillis() * DORMANT_TIMEOUT_MULTIPLIER, TimeUnit.MILLISECONDS).join();
             }
             if (dormant.state() != PlotState.DORMANT) {
                 throw new IllegalStateException("plot is " + dormant.state() + ", expected DORMANT");
             }
-            grove.setPlot(dormant);
-            groveRepository.save(grove);
-            log.info("Grove '{}' [{}] is DORMANT with a DORMANT plot", grove.getName(), grove.getId());
+            if (transition(grove, GroveState.DORMANT, GroveState.DORMANT, dormant)) {
+                log.info("Grove '{}' [{}] is DORMANT with a DORMANT plot", grove.getName(), grove.getId());
+            }
             return true;
         } catch (Exception e) {
             log.error("Grove '{}' [{}] dormant reconciliation failed (provider '{}') — marking BLIGHTED",
                     grove.getName(), grove.getId(), providerId, e);
-            grove.setState(GroveState.BLIGHTED);
-            groveRepository.save(grove);
+            transition(grove, GroveState.DORMANT, GroveState.BLIGHTED, null);
             return false;
         }
+    }
+
+    private boolean stillInState(GroveEntity snapshot) {
+        return groveRepository.findById(snapshot.getId())
+            .map(GroveEntity::getState)
+            .filter(snapshot.getState()::equals)
+            .isPresent();
+    }
+
+    private boolean transition(GroveEntity grove, GroveState expected, GroveState next, Plot newPlot) {
+        String plotJson = newPlot == null ? grove.getPlotJson() : GroveEntity.serializePlot(newPlot);
+        int rows = groveRepository.transitionIfState(grove.getId(), expected, next, plotJson);
+        if (rows != 1) {
+            log.info("Grove '{}' [{}] is no longer {} — leaving it alone",
+                    grove.getName(), grove.getId(), expected);
+            return false;
+        }
+        grove.setState(next);
+        if (newPlot != null) {
+            grove.setPlot(newPlot);
+        }
+        if (expected != next) {
+            eventPublisher.publishEvent(GroveStateChangedEvent.of(
+                grove.getId(), grove.getCultivatorId(), grove.getName(), expected, next));
+        }
+        return true;
     }
 
     private Plot inspect(GroveEntity grove) {
