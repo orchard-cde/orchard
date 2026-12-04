@@ -234,6 +234,27 @@ class AbstractGroveProviderTest {
         }
     }
 
+    private static class NullKeyProvider extends NoHookProvider {
+
+        NullKeyProvider(ExecutorService executor) {
+            super(executor);
+        }
+
+        @Override
+        protected java.nio.file.Path vmSshKeyPath() {
+            return null;
+        }
+    }
+
+    @Test
+    void sshKeyPath_nullVmKey_isEmptyAndVinesStillConstruct() {
+        NullKeyProvider provider = new NullKeyProvider(executor);
+
+        assertThat(provider.sshKeyPath()).isEmpty();
+        assertThat(provider.vineFor(TestPlots.fake()).commands()).isNotNull();
+        assertThat(provider.hostFor(TestPlots.fake())).isNotNull();
+    }
+
     @Test
     void plantSubstrate_happyPath_runsStepsInOrder() {
         RecordingProvider provider = new RecordingProvider(executor);

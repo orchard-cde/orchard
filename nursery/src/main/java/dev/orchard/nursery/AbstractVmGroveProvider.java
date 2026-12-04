@@ -56,7 +56,7 @@ public abstract class AbstractVmGroveProvider<L> extends AbstractGroveProvider<V
 
     @Override
     public final Optional<Path> sshKeyPath() {
-        return Optional.of(vmSshKeyPath());
+        return Optional.ofNullable(vmSshKeyPath());
     }
 
     /**
