@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * Registry of runtime-managed provider instances, keyed by instance id. Each instance's
@@ -34,8 +34,7 @@ public class ProviderInstanceRegistry implements AutoCloseable {
     private final Duration closeGrace;
     private final ScheduledExecutorService closer;
     private final Map<UUID, Entry> entries = new ConcurrentHashMap<>();
-    private final Set<Displaced> displaced = ConcurrentHashMap.newKeySet();
-    private final AtomicReference<UUID> defaultId = new AtomicReference<>();
+    private final Set<Entry> pendingCloses = ConcurrentHashMap.newKeySet();
     private final Object writeLock = new Object();
 
     public ProviderInstanceRegistry(ProviderFactory factory) {
@@ -74,37 +73,28 @@ public class ProviderInstanceRegistry implements AutoCloseable {
     }
 
     private void putLocked(ProviderInstance instance) {
-        Entry[] previous = new Entry[1];
-        boolean[] stale = new boolean[1];
-        entries.compute(instance.id(), (id, existing) -> {
-            if (existing != null && instance.version() <= existing.instance.version()) {
-                stale[0] = true;
-                return existing;
-            }
-            if (existing != null && existing.instance.type() == instance.type()
-                    && existing.instance.name().equals(instance.name())
-                    && Objects.equals(existing.instance.config(), instance.config())) {
-                return new Entry(instance, existing.provider);
-            }
-            previous[0] = existing;
-            return new Entry(instance, null);
-        });
-        if (stale[0]) {
+        Entry existing = entries.get(instance.id());
+        if (existing != null && instance.version() <= existing.instance.version()) {
             log.debug("Ignored stale provider instance {} at version {}", instance.name(), instance.version());
             return;
         }
+        boolean unchanged = existing != null && existing.instance.type() == instance.type()
+            && existing.instance.name().equals(instance.name())
+            && Objects.equals(existing.instance.config(), instance.config());
+        entries.put(instance.id(), new Entry(instance, unchanged ? existing.built : new BuiltProvider()));
         log.info("Registered provider instance {} ({})", instance.name(), instance.type().id());
         if (instance.isDefault()) {
-            UUID previousDefault = defaultId.getAndSet(instance.id());
-            if (previousDefault != null && !previousDefault.equals(instance.id())) {
-                demote(previousDefault);
-            }
-        } else {
-            defaultId.compareAndSet(instance.id(), null);
+            demoteOthers(instance.id());
         }
-        if (previous[0] != null) {
-            scheduleClose(previous[0]);
+        if (existing != null && !unchanged) {
+            scheduleClose(existing);
         }
+    }
+
+    private void demoteOthers(UUID defaultId) {
+        entries.replaceAll((id, entry) -> !id.equals(defaultId) && entry.instance.isDefault()
+            ? new Entry(entry.instance.withDefault(false), entry.built)
+            : entry);
     }
 
     /** Removes an instance; its provider, if one was built, is closed after the grace period. */
@@ -115,7 +105,6 @@ public class ProviderInstanceRegistry implements AutoCloseable {
                 return false;
             }
             log.info("Removed provider instance {}", removed.instance.name());
-            defaultId.compareAndSet(id, null);
             scheduleClose(removed);
             return true;
         }
@@ -126,8 +115,10 @@ public class ProviderInstanceRegistry implements AutoCloseable {
     }
 
     public Optional<ProviderInstance> defaultInstance() {
-        UUID id = defaultId.get();
-        return id == null ? Optional.empty() : get(id);
+        return entries.values().stream()
+            .map(entry -> entry.instance)
+            .filter(ProviderInstance::isDefault)
+            .findFirst();
     }
 
     public List<ProviderInstance> all() {
@@ -140,77 +131,70 @@ public class ProviderInstanceRegistry implements AutoCloseable {
      * @throws IllegalStateException if no instance with the given id is registered
      */
     public GroveProvider provider(UUID id) {
-        Entry entry = entries.compute(id, (key, existing) -> {
-            if (existing != null && existing.provider == null) {
-                existing.provider = factory.build(existing.instance);
-            }
-            return existing;
-        });
+        Entry entry = entries.get(id);
         if (entry == null) {
             throw new IllegalStateException("Provider instance '" + id + "' is not registered");
         }
-        return entry.provider;
+        return entry.built.getOrBuild(() -> factory.build(entry.instance));
     }
 
     /** Closes every live and displaced provider at once and stops the closer. */
     @Override
     public void close() {
         synchronized (writeLock) {
-            for (Entry entry : entries.values()) {
-                closeQuietly(entry.provider, entry.instance.name());
-            }
-            for (Displaced pending : List.copyOf(displaced)) {
-                closeIfPending(pending);
-            }
+            entries.values().forEach(this::closeQuietly);
+            List.copyOf(pendingCloses).forEach(this::closeIfPending);
             closer.shutdownNow();
         }
     }
 
-    private void demote(UUID id) {
-        entries.computeIfPresent(id, (key, current) -> current.instance.isDefault()
-            ? new Entry(current.instance.withDefault(false), current.provider)
-            : current);
-    }
-
     private void scheduleClose(Entry entry) {
-        if (entry.provider == null) {
-            return;
-        }
-        Displaced pending = new Displaced(entry.provider, entry.instance.name());
-        displaced.add(pending);
+        pendingCloses.add(entry);
         try {
-            closer.schedule(() -> closeIfPending(pending), closeGrace.toMillis(), TimeUnit.MILLISECONDS);
+            closer.schedule(() -> closeIfPending(entry), closeGrace.toMillis(), TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException e) {
-            closeIfPending(pending);
+            closeIfPending(entry);
         }
     }
 
-    private void closeIfPending(Displaced pending) {
-        if (displaced.remove(pending)) {
-            closeQuietly(pending.provider, pending.instanceName);
+    private void closeIfPending(Entry entry) {
+        if (pendingCloses.remove(entry)) {
+            closeQuietly(entry);
         }
     }
 
-    private static void closeQuietly(GroveProvider provider, String instanceName) {
-        if (provider instanceof AutoCloseable closeable) {
+    private void closeQuietly(Entry entry) {
+        if (entry.built.current() instanceof AutoCloseable closeable) {
             try {
                 closeable.close();
             } catch (Exception e) {
-                log.warn("Failed to close provider for instance {}", instanceName, e);
+                log.warn("Failed to close provider for instance {}", entry.instance.name(), e);
             }
         }
     }
 
-    private record Displaced(GroveProvider provider, String instanceName) {
+    private static final class BuiltProvider {
+        private GroveProvider provider;
+
+        private synchronized GroveProvider getOrBuild(Supplier<GroveProvider> factory) {
+            if (provider == null) {
+                provider = factory.get();
+            }
+            return provider;
+        }
+
+        private synchronized GroveProvider current() {
+            return provider;
+        }
     }
 
     private static final class Entry {
         private final ProviderInstance instance;
-        private GroveProvider provider;
+        private final BuiltProvider built;
 
-        private Entry(ProviderInstance instance, GroveProvider provider) {
+        private Entry(ProviderInstance instance, BuiltProvider built) {
             this.instance = instance;
-            this.provider = provider;
+            this.built = built;
         }
     }
 }

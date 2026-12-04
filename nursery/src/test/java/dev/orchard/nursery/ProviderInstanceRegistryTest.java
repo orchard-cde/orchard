@@ -112,7 +112,7 @@ class ProviderInstanceRegistryTest {
             return null;
         }).when((AutoCloseable) original).close();
 
-        ProviderInstance renamed = instance.withNameAndConfig("renamed", withMarker(instance.config())).withVersion(1);
+        ProviderInstance renamed = versioned(instance.withNameAndConfig("renamed", withMarker(instance.config())), 1);
         registry.put(renamed);
         runScheduledCloses();
 
@@ -226,12 +226,12 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void promotionThenDemotion_convergesOnNewDefault() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(5);
-        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(0);
+        ProviderInstance a = versioned(instance("a", ProviderType.QEMU_LOCAL).withDefault(true), 5);
+        ProviderInstance b = versioned(instance("b", ProviderType.CONTAINER).withDefault(true), 0);
         registry.put(a);
 
         registry.put(b);
-        registry.put(a.withDefault(false).withVersion(6));
+        registry.put(versioned(a.withDefault(false), 6));
 
         assertThat(registry.defaultInstance()).contains(b);
         assertThat(registry.get(a.id()).orElseThrow().isDefault()).isFalse();
@@ -239,11 +239,11 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void demotionThenPromotion_convergesOnNewDefault() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(5);
-        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(0);
+        ProviderInstance a = versioned(instance("a", ProviderType.QEMU_LOCAL).withDefault(true), 5);
+        ProviderInstance b = versioned(instance("b", ProviderType.CONTAINER).withDefault(true), 0);
         registry.put(a);
 
-        registry.put(a.withDefault(false).withVersion(6));
+        registry.put(versioned(a.withDefault(false), 6));
         assertThat(registry.defaultInstance()).isEmpty();
         registry.put(b);
 
@@ -253,10 +253,10 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void putAll_isAtomicAgainstAnInterleavedStalePromotion() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(1);
-        ProviderInstance b = instance("b", ProviderType.CONTAINER).withVersion(1);
-        List<ProviderInstance> pair = List.of(b.withDefault(true).withVersion(2), a.withDefault(false).withVersion(3));
-        ProviderInstance staleUpdate = a.withDefault(true).withVersion(2);
+        ProviderInstance a = versioned(instance("a", ProviderType.QEMU_LOCAL).withDefault(true), 1);
+        ProviderInstance b = versioned(instance("b", ProviderType.CONTAINER), 1);
+        List<ProviderInstance> pair = List.of(versioned(b.withDefault(true), 2), versioned(a.withDefault(false), 3));
+        ProviderInstance staleUpdate = versioned(a.withDefault(true), 2);
 
         registry.put(a);
         registry.put(b);
@@ -275,11 +275,11 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void put_withOnlyDefaultAndVersionChanged_keepsTheProviderAndSchedulesNoClose() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(1);
+        ProviderInstance a = versioned(instance("a", ProviderType.QEMU_LOCAL), 1);
         registry.put(a);
         GroveProvider original = registry.provider(a.id());
 
-        registry.put(a.withDefault(true).withVersion(2));
+        registry.put(versioned(a.withDefault(true), 2));
 
         assertThat(registry.provider(a.id())).isSameAs(original);
         assertThat(scheduledCloses).isEmpty();
@@ -289,11 +289,11 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void put_withARename_displacesTheProvider() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(1);
+        ProviderInstance a = versioned(instance("a", ProviderType.QEMU_LOCAL), 1);
         registry.put(a);
         GroveProvider original = registry.provider(a.id());
 
-        registry.put(a.withNameAndConfig("renamed", a.config()).withVersion(2));
+        registry.put(versioned(a.withNameAndConfig("renamed", a.config()), 2));
 
         assertThat(registry.provider(a.id())).isNotSameAs(original);
         assertThat(scheduledCloses).hasSize(1);
@@ -301,11 +301,11 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void put_withChangedConfig_stillDisplacesTheProvider() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(1);
+        ProviderInstance a = versioned(instance("a", ProviderType.QEMU_LOCAL), 1);
         registry.put(a);
         GroveProvider original = registry.provider(a.id());
 
-        registry.put(a.withNameAndConfig("a", withMarker(a.config())).withVersion(2));
+        registry.put(versioned(a.withNameAndConfig("a", withMarker(a.config())), 2));
 
         assertThat(registry.provider(a.id())).isNotSameAs(original);
         assertThat(scheduledCloses).hasSize(1);
@@ -313,10 +313,10 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void put_staleInstance_isIgnoredIncludingItsDefaultFlag() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withVersion(3);
+        ProviderInstance a = versioned(instance("a", ProviderType.QEMU_LOCAL), 3);
         registry.put(a);
 
-        registry.put(a.withDefault(true).withVersion(2));
+        registry.put(versioned(a.withDefault(true), 2));
 
         assertThat(registry.defaultInstance()).isEmpty();
         assertThat(registry.get(a.id()).orElseThrow().isDefault()).isFalse();
@@ -324,11 +324,11 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void put_withLowerOrEqualVersion_isIgnored() {
-        ProviderInstance v2 = instance("a", ProviderType.QEMU_LOCAL).withVersion(2);
+        ProviderInstance v2 = versioned(instance("a", ProviderType.QEMU_LOCAL), 2);
         registry.put(v2);
         GroveProvider built = registry.provider(v2.id());
 
-        registry.put(v2.withNameAndConfig("older", v2.config()).withVersion(1));
+        registry.put(versioned(v2.withNameAndConfig("older", v2.config()), 1));
         registry.put(v2.withNameAndConfig("same", v2.config()));
 
         assertThat(registry.get(v2.id()).orElseThrow().version()).isEqualTo(2);
@@ -339,7 +339,7 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void put_firstRegistration_acceptedWhateverItsVersion() {
-        ProviderInstance instance = instance("a", ProviderType.QEMU_LOCAL).withVersion(0);
+        ProviderInstance instance = versioned(instance("a", ProviderType.QEMU_LOCAL), 0);
 
         registry.put(instance);
 
@@ -352,7 +352,7 @@ class ProviderInstanceRegistryTest {
         registry.put(v1);
         GroveProvider displaced = registry.provider(v1.id());
 
-        registry.put(v1.withNameAndConfig("a", withMarker(v1.config())).withVersion(2));
+        registry.put(versioned(v1.withNameAndConfig("a", withMarker(v1.config())), 2));
 
         verify(closer).schedule(any(Runnable.class), eq(Duration.ofMinutes(10).toMillis()), eq(TimeUnit.MILLISECONDS));
         verify((AutoCloseable) displaced, never()).close();
@@ -365,7 +365,7 @@ class ProviderInstanceRegistryTest {
         ProviderInstance v1 = instance("a", ProviderType.QEMU_LOCAL);
         registry.put(v1);
 
-        registry.put(v1.withVersion(1));
+        registry.put(versioned(v1, 1));
 
         assertThat(scheduledCloses).isEmpty();
     }
@@ -401,7 +401,7 @@ class ProviderInstanceRegistryTest {
         registry.put(other);
         GroveProvider displaced = registry.provider(v1.id());
         GroveProvider live = registry.provider(other.id());
-        registry.put(v1.withNameAndConfig("a", withMarker(v1.config())).withVersion(1));
+        registry.put(versioned(v1.withNameAndConfig("a", withMarker(v1.config())), 1));
 
         registry.close();
 
@@ -415,7 +415,7 @@ class ProviderInstanceRegistryTest {
         ProviderInstance v1 = instance("a", ProviderType.QEMU_LOCAL);
         registry.put(v1);
         GroveProvider displaced = registry.provider(v1.id());
-        registry.put(v1.withNameAndConfig("a", withMarker(v1.config())).withVersion(1));
+        registry.put(versioned(v1.withNameAndConfig("a", withMarker(v1.config())), 1));
 
         registry.close();
         runScheduledCloses();
@@ -425,8 +425,8 @@ class ProviderInstanceRegistryTest {
 
     @Test
     void put_secondFlaggedInstance_demotesTheFirst() {
-        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(1);
-        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(3);
+        ProviderInstance a = versioned(instance("a", ProviderType.QEMU_LOCAL).withDefault(true), 1);
+        ProviderInstance b = versioned(instance("b", ProviderType.CONTAINER).withDefault(true), 3);
 
         registry.put(a);
         registry.put(b);
@@ -477,5 +477,10 @@ class ProviderInstanceRegistryTest {
             Thread.sleep(5);
         }
         throw new AssertionError("the second caller never parked behind the first build");
+    }
+
+    private static ProviderInstance versioned(ProviderInstance instance, long version) {
+        return new ProviderInstance(instance.id(), instance.name(), instance.type(), instance.config(),
+            instance.isDefault(), version, instance.createdAt(), instance.updatedAt());
     }
 }

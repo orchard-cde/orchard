@@ -11,16 +11,13 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.Vine;
 import dev.orchard.roots.entity.FruitEntity;
 import dev.orchard.roots.entity.GroveEntity;
-import dev.orchard.roots.entity.ProviderInstanceEntity;
 import dev.orchard.roots.repository.FruitRepository;
 import dev.orchard.roots.repository.GroveRepository;
-import dev.orchard.roots.repository.ProviderInstanceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -53,7 +50,7 @@ class GroveServiceTest {
     @Mock private GroveRepository groveRepository;
     @Mock private FruitRepository fruitRepository;
     @Mock private ProviderInstanceRegistry registry;
-    @Mock private ProviderInstanceRepository providerInstanceRepository;
+    @Mock private ProviderInstanceService providerInstanceService;
     @Mock private CultivatorService cultivatorService;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private SshPublicKeyService sshPublicKeyService;
@@ -75,15 +72,12 @@ class GroveServiceTest {
     @BeforeEach
     void setUp() {
         groveService = new GroveService(
-            groveRepository, fruitRepository, registry, providerInstanceRepository,
+            groveRepository, fruitRepository, registry, providerInstanceService,
             new DevcontainerCliConfig("0.87.0", 0, 0),
             cultivatorService, eventPublisher, sshPublicKeyService,
             beeService, new TransactionTemplate(transactionManager), secretInjector
         );
-        lenient().when(providerInstanceRepository.findForUpdate(any())).thenAnswer(inv ->
-            Optional.of(ProviderInstanceEntity.fromModel(DEFAULT_INSTANCE)));
-        lenient().when(registry.defaultInstance()).thenReturn(Optional.of(DEFAULT_INSTANCE));
-        lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE));
+        lenient().when(providerInstanceService.resolveForPlant(any())).thenReturn(DEFAULT_INSTANCE);
         lenient().when(registry.provider(DEFAULT_ID)).thenReturn(defaultProvider);
         lenient().when(registry.provider(OWNER_ID)).thenReturn(ownerProvider);
         lenient().when(registry.get(DEFAULT_ID)).thenReturn(Optional.of(DEFAULT_INSTANCE));
@@ -667,48 +661,16 @@ class GroveServiceTest {
         return new CreateGroveRequest("https://github.com/user/my-repo", "main", null, null, null, null, provider);
     }
 
-    private GroveProvider registerOther() {
+    @Test
+    void plant_reservesOnTheProviderOfTheResolvedInstance() {
         GroveProvider other = mock(GroveProvider.class);
         ProviderInstance instance = new ProviderInstance(P_ID, "other", ProviderType.CONTAINER,
             java.util.Map.of(), false, 1, Instant.EPOCH, Instant.EPOCH);
-        lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE, instance));
-        lenient().when(registry.get(P_ID)).thenReturn(Optional.of(instance));
-        lenient().when(registry.provider(P_ID)).thenReturn(other);
-        lenient().when(other.sizes()).thenReturn(PlotSizes.DEFAULT);
-        lenient().when(other.reserve(any(), any())).thenAnswer(inv ->
+        when(providerInstanceService.resolveForPlant("other")).thenReturn(instance);
+        when(registry.provider(P_ID)).thenReturn(other);
+        when(other.sizes()).thenReturn(PlotSizes.DEFAULT);
+        when(other.reserve(any(), any())).thenAnswer(inv ->
             VmPlot.germinate(inv.getArgument(0), P_ID, inv.getArgument(1)));
-        return other;
-    }
-
-    @ParameterizedTest
-    @NullSource
-    @ValueSource(strings = {"", "  "})
-    void plant_withoutProvider_usesTheDefaultInstance(String provider) {
-        GroveProvider other = registerOther();
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            Grove result = groveService.plantGrove(UUID.randomUUID(), plantOn(provider));
-
-            assertThat(result.plot().providerId()).isEqualTo(DEFAULT_ID);
-            verify(defaultProvider).reserve(any(), any());
-            verifyNoInteractions(other);
-        }
-    }
-
-    @Test
-    void plant_withoutProvider_andNoDefault_throwsIllegalState() {
-        when(registry.defaultInstance()).thenReturn(Optional.empty());
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn(null)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("no default provider instance");
-            verify(groveRepository, never()).save(any());
-            verify(defaultProvider, never()).reserve(any(), any());
-        }
-    }
-
-    @Test
-    void plant_byName_resolvesThatInstance() {
-        GroveProvider other = registerOther();
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             Grove result = groveService.plantGrove(UUID.randomUUID(), plantOn("other"));
 
@@ -719,88 +681,14 @@ class GroveServiceTest {
     }
 
     @Test
-    void plant_byCanonicalId_resolvesThatInstance() {
-        GroveProvider other = registerOther();
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            Grove result = groveService.plantGrove(UUID.randomUUID(), plantOn(P_ID.toString()));
-
-            assertThat(result.plot().providerId()).isEqualTo(P_ID);
-            verify(other).reserve(any(), any());
-            verify(defaultProvider, never()).reserve(any(), any());
-        }
-    }
-
-    @Test
-    void plant_byNonCanonicalUuidShapedName_isLookedUpAsAName() {
-        UUID parsed = UUID.fromString("1-2-3-4-5");
-        ProviderInstance shadow = new ProviderInstance(parsed, "shadow", ProviderType.CONTAINER,
-            java.util.Map.of(), false, 1, Instant.EPOCH, Instant.EPOCH);
-        lenient().when(registry.get(parsed)).thenReturn(Optional.of(shadow));
-        lenient().when(registry.provider(parsed)).thenReturn(defaultProvider);
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn("1-2-3-4-5")))
-                .isInstanceOf(NoSuchElementException.class)
-                .hasMessage("provider instance '1-2-3-4-5' not found");
-            verify(groveRepository, never()).save(any());
-        }
-    }
-
-    @Test
-    void plant_locksTheInstanceRowBeforeReserving() {
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            groveService.plantGrove(UUID.randomUUID(), plantOn(null));
-
-            InOrder order = inOrder(providerInstanceRepository, defaultProvider, groveRepository);
-            order.verify(providerInstanceRepository).findForUpdate(DEFAULT_ID);
-            order.verify(defaultProvider).reserve(any(), any());
-            order.verify(groveRepository).save(any());
-        }
-    }
-
-    @Test
-    void plant_buildsTheProviderFromTheLockedRowNotTheRegisteredVersion() {
-        ProviderInstance locked = DEFAULT_INSTANCE.withVersion(2);
-        java.util.List<ProviderInstance> built = new java.util.ArrayList<>();
-        dev.orchard.nursery.ProviderFactory factory = mock(dev.orchard.nursery.ProviderFactory.class);
-        when(factory.build(any())).thenAnswer(inv -> {
-            built.add(inv.getArgument(0));
-            return defaultProvider;
-        });
-        ProviderInstanceRegistry real = new ProviderInstanceRegistry(factory);
-        real.put(DEFAULT_INSTANCE);
-        when(providerInstanceRepository.findForUpdate(DEFAULT_ID))
-            .thenReturn(Optional.of(ProviderInstanceEntity.fromModel(locked)));
-        GroveService service = new GroveService(
-            groveRepository, fruitRepository, real, providerInstanceRepository,
-            new DevcontainerCliConfig("0.87.0", 0, 0),
-            cultivatorService, eventPublisher, sshPublicKeyService,
-            beeService, new TransactionTemplate(transactionManager), secretInjector);
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            service.plantGrove(UUID.randomUUID(), plantOn(null));
-        }
-
-        assertThat(built).extracting(ProviderInstance::version).containsExactly(2L);
-    }
-
-    @Test
-    void plant_whenTheInstanceRowIsGone_throwsNoSuchElementAndReservesNothing() {
-        when(providerInstanceRepository.findForUpdate(DEFAULT_ID)).thenReturn(Optional.empty());
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn(null)))
-                .isInstanceOf(NoSuchElementException.class)
-                .hasMessage("provider instance '" + DEFAULT_ID + "' not found");
-            verify(defaultProvider, never()).reserve(any(), any());
-            verify(groveRepository, never()).save(any());
-        }
-    }
-
-    @Test
-    void plant_unknownProvider_throwsNoSuchElement() {
-        registerOther();
+    void plant_whenResolutionFails_reservesAndSavesNothing() {
+        when(providerInstanceService.resolveForPlant("nope"))
+            .thenThrow(new NoSuchElementException("provider instance 'nope' not found"));
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn("nope")))
                 .isInstanceOf(NoSuchElementException.class)
                 .hasMessage("provider instance 'nope' not found");
+            verify(defaultProvider, never()).reserve(any(), any());
             verify(groveRepository, never()).save(any());
         }
     }

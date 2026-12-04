@@ -103,10 +103,7 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
                     continue;
                 }
                 total++;
-                boolean ok = grove.getState() == GroveState.FLOURISHING
-                    ? reconcileFlourishing(grove)
-                    : reconcileDormant(grove);
-                if (ok) {
+                if (reconcileLive(grove)) {
                     alive++;
                 } else {
                     blighted++;
@@ -148,8 +145,8 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
 
         for (GroveEntity grove : allGroves) {
             switch (grove.getState()) {
-                case FLOURISHING -> {
-                    if (reconcileFlourishing(grove)) {
+                case FLOURISHING, DORMANT -> {
+                    if (reconcileLive(grove)) {
                         alive++;
                     } else {
                         blighted++;
@@ -171,13 +168,6 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
                             grove.getName(), grove.getId());
                     }
                 }
-                case DORMANT -> {
-                    if (reconcileDormant(grove)) {
-                        alive++;
-                    } else {
-                        blighted++;
-                    }
-                }
                 default -> log.debug("Grove '{}' [{}] in state {} — skipping",
                         grove.getName(), grove.getId(), grove.getState());
             }
@@ -185,6 +175,10 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
 
         log.info("Grove reconciliation complete: {} alive, {} blighted, {} orphaned "
                 + "(of {} total)", alive, blighted, orphaned, allGroves.size());
+    }
+
+    private boolean reconcileLive(GroveEntity grove) {
+        return grove.getState() == GroveState.FLOURISHING ? reconcileFlourishing(grove) : reconcileDormant(grove);
     }
 
     private boolean reconcileFlourishing(GroveEntity grove) {
@@ -195,8 +189,7 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
             return true;
         }
         boolean poweredOff = inspected != null && inspected.state() == PlotState.DORMANT;
-        Plot plot = poweredOff ? inspected : null;
-        if (!transition(grove, GroveState.FLOURISHING, GroveState.BLIGHTED, plot)) {
+        if (!transition(grove, GroveState.FLOURISHING, GroveState.BLIGHTED, poweredOff ? inspected : null)) {
             return true;
         }
         if (poweredOff) {
@@ -251,13 +244,11 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
     }
 
     private boolean transition(GroveEntity grove, GroveState expected, GroveState next, Plot newPlot) {
-        String plotJson = newPlot == null ? grove.getPlotJson() : GroveEntity.serializePlot(newPlot);
-        Integer rows = transactionTemplate.execute(status ->
-            groveRepository.transitionIfState(grove.getId(), expected, next, plotJson));
-        if (rows == null) {
-            rows = 0;
-        }
-        if (rows != 1) {
+        Integer rows = transactionTemplate.execute(status -> newPlot == null
+            ? groveRepository.transitionIfState(grove.getId(), expected, next)
+            : groveRepository.transitionIfState(grove.getId(), expected, next,
+                GroveEntity.serializePlot(newPlot)));
+        if (!Integer.valueOf(1).equals(rows)) {
             log.info("Grove '{}' [{}] is no longer {} — leaving it alone",
                     grove.getName(), grove.getId(), expected);
             return false;

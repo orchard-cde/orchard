@@ -316,15 +316,9 @@ public class DevServerCommand implements Callable<Integer> {
                 return;
             }
             System.out.println(" ready!");
-            selectRequestedProvider(coreClient());
+            selectDefaultProvider(coreClient());
             if (gateway != null) {
                 provisionKey(coreClient());
-            }
-        }
-
-        void selectRequestedProvider(OrchardClient client) {
-            if (provider != null) {
-                selectDefaultProvider(client);
             }
         }
 
@@ -338,6 +332,9 @@ public class DevServerCommand implements Callable<Integer> {
         }
 
         void selectDefaultProvider(OrchardClient client) {
+            if (provider == null) {
+                return;
+            }
             String name = "container".equals(provider) ? "container" : "qemu-local";
             try {
                 var instance = client.listProviders().stream()
@@ -497,7 +494,7 @@ public class DevServerCommand implements Callable<Integer> {
             }
 
             System.out.println(" ready!");
-            selectRequestedProvider(coreClient());
+            selectDefaultProvider(coreClient());
 
             // Gateway needs trellis (core) + fence up, so it only starts once core is healthy.
             Process gatewayProcess = null;

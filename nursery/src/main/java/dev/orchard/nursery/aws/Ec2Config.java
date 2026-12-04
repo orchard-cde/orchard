@@ -4,6 +4,7 @@ import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
 import dev.orchard.nursery.SshKeyed;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Map;
 
 /**
@@ -75,5 +76,10 @@ public record Ec2Config(
                     "Invalid ip-mode '" + value + "'. Valid values: AUTO, PUBLIC, PRIVATE", e);
             }
         }
+    }
+
+    @Override
+    public Map<String, Object> relocatingFields() {
+        return Collections.singletonMap("region", region);
     }
 }

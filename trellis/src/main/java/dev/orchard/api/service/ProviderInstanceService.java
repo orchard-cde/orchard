@@ -2,14 +2,12 @@ package dev.orchard.api.service;
 
 import dev.orchard.api.event.ProviderInstanceChanged;
 import dev.orchard.core.model.GroveState;
+import dev.orchard.core.model.Ids;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderConfiguration;
 import dev.orchard.nursery.ProviderConfigurations;
-import dev.orchard.nursery.aws.Ec2Config;
-import dev.orchard.nursery.container.ContainerConfig;
 import dev.orchard.nursery.ProviderInstanceRegistry;
-import dev.orchard.nursery.qemu.QemuConfig;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.entity.ProviderInstanceEntity;
 import dev.orchard.roots.repository.GroveRepository;
@@ -22,14 +20,14 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * Manages runtime provider instances. The repository is the source of truth; the registry
@@ -64,6 +62,33 @@ public class ProviderInstanceService {
         return find(id).toModel();
     }
 
+    /**
+     * Resolves the instance a grove is planted on, locks its row and refreshes the registry from it.
+     * Blank selects the default instance; otherwise a name, else a canonical id.
+     *
+     * @throws IllegalStateException if blank and no instance is the default
+     * @throws NoSuchElementException if no instance has that name or id
+     */
+    @Transactional
+    public ProviderInstance resolveForPlant(String provider) {
+        UUID id = resolve(provider).id();
+        ProviderInstance locked = findForUpdate(id).toModel();
+        registry.put(locked);
+        return locked;
+    }
+
+    private ProviderInstance resolve(String value) {
+        if (value == null || value.isBlank()) {
+            return registry.defaultInstance()
+                .orElseThrow(() -> new IllegalStateException("no default provider instance"));
+        }
+        return registry.all().stream()
+            .filter(instance -> instance.name().equals(value))
+            .findFirst()
+            .or(() -> Ids.canonicalUuid(value).flatMap(registry::get))
+            .orElseThrow(() -> new NoSuchElementException("provider instance '" + value + "' not found"));
+    }
+
     @Transactional
     public ProviderInstance create(String name, String typeId, Map<String, Object> config) {
         ProviderType type = ProviderType.fromId(typeId);
@@ -82,10 +107,13 @@ public class ProviderInstanceService {
             throw new IllegalArgumentException("type is immutable; create a new instance");
         }
         ProviderConfiguration<?> bound = ProviderConfigurations.bind(existing.type(), config);
-        String relocated = relocatedField(
-            ProviderConfigurations.bind(existing.type(), existing.config()), bound);
-        if (relocated != null && liveGroveCount(id) > 0) {
-            throw new IllegalStateException(relocated + " cannot change while the instance owns groves");
+        Map<String, Object> was = ProviderConfigurations.bind(existing.type(), existing.config()).relocatingFields();
+        Map<String, Object> now = bound.relocatingFields();
+        Optional<String> relocated = was.keySet().stream()
+            .filter(field -> !Objects.equals(was.get(field), now.get(field)))
+            .findFirst();
+        if (relocated.isPresent() && liveGroveCount(id) > 0) {
+            throw new IllegalStateException(relocated.get() + " cannot change while the instance owns groves");
         }
         entity.reconfigure(name, config, Instant.now());
         save(entity, name);
@@ -104,26 +132,27 @@ public class ProviderInstanceService {
      */
     @Transactional
     public ProviderInstance setDefault(UUID id) {
-        ProviderInstanceEntity locked = repository.findAllForUpdate().stream()
+        List<ProviderInstanceEntity> all = repository.findAllForUpdate();
+        ProviderInstanceEntity locked = all.stream()
             .filter(entity -> entity.getId().equals(id))
             .findFirst()
             .orElseThrow(() -> notFound(id));
         if (locked.isDefault()) {
             return locked.toModel();
         }
-        List<UUID> previousDefaults = repository.findDefaultIds();
-        int demotedCount = repository.demoteDefault();
+        List<UUID> previousDefaults = all.stream()
+            .filter(ProviderInstanceEntity::isDefault)
+            .map(ProviderInstanceEntity::getId)
+            .toList();
+        repository.demoteDefault();
         ProviderInstanceEntity target = find(id);
         target.markDefault();
         repository.saveAndFlush(target);
         ProviderInstance promoted = target.toModel();
-        List<ProviderInstance> demoted = demotedCount == 0 ? List.of() : previousDefaults.stream()
+        Stream<ProviderInstance> demoted = previousDefaults.stream()
             .flatMap(previous -> repository.findById(previous).stream())
-            .map(ProviderInstanceEntity::toModel)
-            .toList();
-        List<ProviderInstance> changed = new ArrayList<>();
-        changed.add(promoted);
-        changed.addAll(demoted);
+            .map(ProviderInstanceEntity::toModel);
+        List<ProviderInstance> changed = Stream.concat(Stream.of(promoted), demoted).toList();
         afterCommit(() -> registry.putAll(changed));
         return promoted;
     }
@@ -143,31 +172,10 @@ public class ProviderInstanceService {
     }
 
     private long liveGroveCount(UUID id) {
-        return groveRepository.findAll().stream()
-            .filter(grove -> grove.getState() != GroveState.CLEARED)
+        return groveRepository.findByStateNot(GroveState.CLEARED).stream()
             .map(GroveEntity::plot)
             .filter(plot -> plot != null && id.equals(plot.providerId()))
             .count();
-    }
-
-    private static String relocatedField(ProviderConfiguration<?> before, ProviderConfiguration<?> after) {
-        Map<String, Object> was = relocatingFields(before);
-        Map<String, Object> now = relocatingFields(after);
-        return was.keySet().stream()
-            .filter(field -> !Objects.equals(was.get(field), now.get(field)))
-            .findFirst()
-            .orElse(null);
-    }
-
-    private static Map<String, Object> relocatingFields(ProviderConfiguration<?> bound) {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        switch (bound) {
-            case QemuConfig qemu -> fields.put("vmStoragePath", qemu.vmStoragePath());
-            case ContainerConfig container -> fields.put("engineUrl", container.engineUrl());
-            case Ec2Config ec2 -> fields.put("region", ec2.region());
-            default -> { }
-        }
-        return fields;
     }
 
     private void save(ProviderInstanceEntity entity, String name) {

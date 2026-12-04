@@ -20,6 +20,9 @@ import dev.orchard.roots.repository.ProviderInstanceRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -43,6 +46,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static dev.orchard.api.service.TestInstanceConfigs.containerConfig;
+import static dev.orchard.api.service.TestInstanceConfigs.ec2Config;
+import static dev.orchard.api.service.TestInstanceConfigs.qemuConfig;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -256,19 +262,17 @@ class ProviderInstanceServiceTest {
     @Test
     void setDefault_demotesTheOldDefault_andAppliesBothToARealRegistryAfterCommit() {
         ProviderInstance oldDefault = stored("old").withDefault(true);
-        ProviderInstance target = stored("target").withVersion(1);
+        ProviderInstance target = versioned(stored("target"), 1);
         ProviderInstanceRegistry real = new ProviderInstanceRegistry(mock(ProviderFactory.class));
         real.put(oldDefault);
-        real.put(target.withVersion(0));
+        real.put(versioned(target, 0));
         ProviderInstanceService realService =
             new ProviderInstanceService(repository, real, groveRepository, eventPublisher);
         when(repository.findAllForUpdate()).thenReturn(List.of(
             ProviderInstanceEntity.fromModel(oldDefault), ProviderInstanceEntity.fromModel(target)));
-        when(repository.findDefaultIds()).thenReturn(List.of(oldDefault.id()));
-        when(repository.demoteDefault()).thenReturn(1);
         ProviderInstanceEntity targetEntity = ProviderInstanceEntity.fromModel(target);
         when(repository.findById(target.id())).thenReturn(Optional.of(targetEntity));
-        ProviderInstance demoted = oldDefault.withDefault(false).withVersion(oldDefault.version() + 1);
+        ProviderInstance demoted = versioned(oldDefault.withDefault(false), oldDefault.version() + 1);
         when(repository.findById(oldDefault.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(demoted)));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
@@ -290,7 +294,7 @@ class ProviderInstanceServiceTest {
             assertThat(real.defaultInstance()).map(ProviderInstance::id).contains(target.id());
             assertThat(real.get(oldDefault.id()).orElseThrow().isDefault()).isFalse();
 
-            real.put(oldDefault.withDefault(true).withVersion(oldDefault.version() + 1));
+            real.put(versioned(oldDefault.withDefault(true), oldDefault.version() + 1));
             assertThat(real.defaultInstance()).map(ProviderInstance::id)
                 .as("a late callback carrying the old promotion is stale and ignored")
                 .contains(target.id());
@@ -346,10 +350,9 @@ class ProviderInstanceServiceTest {
         ProviderInstance existing = stored("local");
         when(repository.findForUpdate(existing.id()))
             .thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
-        when(groveRepository.findAll()).thenReturn(List.of(
+        when(groveRepository.findByStateNot(GroveState.CLEARED)).thenReturn(List.of(
             grove(existing.id(), GroveState.FLOURISHING),
             grove(existing.id(), GroveState.DORMANT),
-            grove(existing.id(), GroveState.CLEARED),
             grove(UUID.randomUUID(), GroveState.FLOURISHING)));
 
         assertThatThrownBy(() -> service.delete(existing.id()))
@@ -365,8 +368,7 @@ class ProviderInstanceServiceTest {
         ProviderInstance existing = stored("local");
         ProviderInstanceEntity entity = ProviderInstanceEntity.fromModel(existing);
         when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(entity));
-        when(groveRepository.findAll()).thenReturn(List.of(
-            grove(existing.id(), GroveState.CLEARED),
+        when(groveRepository.findByStateNot(GroveState.CLEARED)).thenReturn(List.of(
             grove(UUID.randomUUID(), GroveState.FLOURISHING)));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
@@ -408,7 +410,7 @@ class ProviderInstanceServiceTest {
         Map<String, Object> changed = containerConfig();
         changed.put("engineUrl", "tcp://other:2375");
         when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
-        when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.FLOURISHING)));
+        when(groveRepository.findByStateNot(GroveState.CLEARED)).thenReturn(List.of(grove(existing.id(), GroveState.FLOURISHING)));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
@@ -425,7 +427,7 @@ class ProviderInstanceServiceTest {
     void update_ec2RegionChange_withLiveGroves_throwsIllegalState() {
         ProviderInstance existing = ProviderInstance.create("aws", ProviderType.AWS_EC2, ec2Config("us-east-1"));
         when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
-        when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.DORMANT)));
+        when(groveRepository.findByStateNot(GroveState.CLEARED)).thenReturn(List.of(grove(existing.id(), GroveState.DORMANT)));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
@@ -451,7 +453,7 @@ class ProviderInstanceServiceTest {
 
             assertThat(updated.name()).isEqualTo("renamed");
         }
-        verify(groveRepository, never()).findAll();
+        verify(groveRepository, never()).findByStateNot(any());
     }
 
     @Test
@@ -459,7 +461,7 @@ class ProviderInstanceServiceTest {
         ProviderInstance existing = ProviderInstance.create("vm", ProviderType.QEMU_LOCAL,
             qemuConfig("/srv/old"));
         when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
-        when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.DORMANT)));
+        when(groveRepository.findByStateNot(GroveState.CLEARED)).thenReturn(List.of(grove(existing.id(), GroveState.DORMANT)));
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
@@ -479,7 +481,7 @@ class ProviderInstanceServiceTest {
         ProviderInstance existing = ProviderInstance.create("vm", ProviderType.QEMU_LOCAL,
             qemuConfig("/srv/old"));
         when(repository.findForUpdate(existing.id())).thenReturn(Optional.of(ProviderInstanceEntity.fromModel(existing)));
-        when(groveRepository.findAll()).thenReturn(List.of(grove(existing.id(), GroveState.CLEARED)));
+        when(groveRepository.findByStateNot(GroveState.CLEARED)).thenReturn(List.of());
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
@@ -511,6 +513,120 @@ class ProviderInstanceServiceTest {
         verifyNoInteractions(registry, eventPublisher);
     }
 
+    private static final ProviderInstance DEFAULT_INSTANCE = ProviderInstance.create(
+        "test-default", ProviderType.QEMU_LOCAL, qemuConfig("/tmp/vms")).withDefault(true);
+
+    private void lockRow(ProviderInstance instance) {
+        lenient().when(repository.findForUpdate(instance.id()))
+            .thenReturn(Optional.of(ProviderInstanceEntity.fromModel(instance)));
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "  "})
+    void resolveForPlant_withoutProvider_usesTheDefaultInstance(String provider) {
+        ProviderInstance other = stored("other");
+        lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE, other));
+        when(registry.defaultInstance()).thenReturn(Optional.of(DEFAULT_INSTANCE));
+        lockRow(DEFAULT_INSTANCE);
+
+        assertThat(service.resolveForPlant(provider)).isEqualTo(DEFAULT_INSTANCE);
+    }
+
+    @Test
+    void resolveForPlant_withoutProvider_andNoDefault_throwsIllegalState() {
+        when(registry.defaultInstance()).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.resolveForPlant(null))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("no default provider instance");
+        verify(repository, never()).findForUpdate(any());
+    }
+
+    @Test
+    void resolveForPlant_byName_resolvesThatInstance() {
+        ProviderInstance other = stored("other");
+        when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE, other));
+        lockRow(other);
+
+        assertThat(service.resolveForPlant("other")).isEqualTo(other);
+    }
+
+    @Test
+    void resolveForPlant_byCanonicalId_resolvesThatInstance() {
+        ProviderInstance other = stored("other");
+        when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE, other));
+        when(registry.get(other.id())).thenReturn(Optional.of(other));
+        lockRow(other);
+
+        assertThat(service.resolveForPlant(other.id().toString())).isEqualTo(other);
+    }
+
+    @Test
+    void resolveForPlant_byNonCanonicalUuidShapedName_isLookedUpAsAName() {
+        UUID parsed = UUID.fromString("1-2-3-4-5");
+        lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE));
+        lenient().when(registry.get(parsed)).thenReturn(Optional.of(stored("shadow")));
+
+        assertThatThrownBy(() -> service.resolveForPlant("1-2-3-4-5"))
+            .isInstanceOf(NoSuchElementException.class)
+            .hasMessage("provider instance '1-2-3-4-5' not found");
+        verify(repository, never()).findForUpdate(any());
+    }
+
+    @Test
+    void resolveForPlant_unknownProvider_throwsNoSuchElement() {
+        when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE));
+
+        assertThatThrownBy(() -> service.resolveForPlant("nope"))
+            .isInstanceOf(NoSuchElementException.class)
+            .hasMessage("provider instance 'nope' not found");
+    }
+
+    @Test
+    void resolveForPlant_locksTheRowBeforeRefreshingTheRegistry() {
+        when(registry.defaultInstance()).thenReturn(Optional.of(DEFAULT_INSTANCE));
+        lockRow(DEFAULT_INSTANCE);
+
+        service.resolveForPlant(null);
+
+        InOrder order = inOrder(repository, registry);
+        order.verify(repository).findForUpdate(DEFAULT_INSTANCE.id());
+        order.verify(registry).put(DEFAULT_INSTANCE);
+    }
+
+    @Test
+    void resolveForPlant_buildsTheProviderFromTheLockedRowNotTheRegisteredVersion() {
+        ProviderInstance locked = versioned(DEFAULT_INSTANCE, 2);
+        List<ProviderInstance> built = new java.util.ArrayList<>();
+        ProviderFactory factory = mock(ProviderFactory.class);
+        when(factory.build(any())).thenAnswer(inv -> {
+            built.add(inv.getArgument(0));
+            return mock(dev.orchard.nursery.GroveProvider.class);
+        });
+        ProviderInstanceRegistry real = new ProviderInstanceRegistry(factory);
+        real.put(versioned(DEFAULT_INSTANCE, 1));
+        lockRow(locked);
+        ProviderInstanceService realService =
+            new ProviderInstanceService(repository, real, groveRepository, eventPublisher);
+
+        ProviderInstance resolved = realService.resolveForPlant(null);
+        real.provider(resolved.id());
+
+        assertThat(built).extracting(ProviderInstance::version).containsExactly(2L);
+    }
+
+    @Test
+    void resolveForPlant_whenTheRowIsGone_throwsNoSuchElementAndLeavesTheRegistryAlone() {
+        when(registry.defaultInstance()).thenReturn(Optional.of(DEFAULT_INSTANCE));
+        when(repository.findForUpdate(DEFAULT_INSTANCE.id())).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.resolveForPlant(null))
+            .isInstanceOf(NoSuchElementException.class)
+            .hasMessage("provider instance " + DEFAULT_INSTANCE.id() + " not found");
+        verify(registry, never()).put(any());
+    }
+
     private static GroveEntity grove(UUID providerId, GroveState state) {
         Grove grove = Grove.plant(UUID.randomUUID(), "g", "https://example.com/r.git", "main");
         return GroveEntity.fromModel(grove
@@ -533,30 +649,8 @@ class ProviderInstanceServiceTest {
         return ProviderInstance.create(name, ProviderType.CONTAINER, containerConfig());
     }
 
-    private static Map<String, Object> containerConfig() {
-        Map<String, Object> config = new LinkedHashMap<>();
-        config.put("workspaceRoot", "/tmp/plots");
-        config.put("engineUrl", null);
-        config.put("machineTypeMapping", Map.of("2", Map.of("memoryMb", "4096")));
-        return config;
-    }
-
-    private static Map<String, Object> ec2Config(String region) {
-        Map<String, Object> config = new LinkedHashMap<>();
-        config.put("region", region);
-        config.put("amiId", "ami-1");
-        config.put("keyPairName", "kp");
-        config.put("securityGroupId", "sg-1");
-        config.put("subnetId", "subnet-1");
-        config.put("machineTypeMapping", null);
-        config.put("ipMode", "AUTO");
-        config.put("sshKeyPath", "/tmp/key");
-        return config;
-    }
-
-    private static Map<String, Object> qemuConfig(String vmStoragePath) {
-        Map<String, Object> config = new LinkedHashMap<>(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()));
-        config.put("vmStoragePath", vmStoragePath);
-        return config;
+    private static ProviderInstance versioned(ProviderInstance instance, long version) {
+        return new ProviderInstance(instance.id(), instance.name(), instance.type(), instance.config(),
+            instance.isDefault(), version, instance.createdAt(), instance.updatedAt());
     }
 }

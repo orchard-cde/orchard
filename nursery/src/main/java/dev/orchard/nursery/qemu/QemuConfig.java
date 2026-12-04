@@ -6,6 +6,7 @@ import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
 import dev.orchard.nursery.SshKeyed;
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -108,5 +109,10 @@ public record QemuConfig(
                 cloudInitTemplatePath, sshPortRangeStart, sshPortRangeEnd, vncPortRangeStart, machineTypeMapping, enableKvm,
                 sshPublicKey, serialOutput, autoProvision, sshKeyPath);
         }
+    }
+
+    @Override
+    public Map<String, Object> relocatingFields() {
+        return Collections.singletonMap("vmStoragePath", vmStoragePath);
     }
 }

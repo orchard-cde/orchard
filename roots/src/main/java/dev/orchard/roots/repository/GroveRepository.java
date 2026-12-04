@@ -21,6 +21,8 @@ public interface GroveRepository extends JpaRepository<GroveEntity, UUID> {
 
     List<GroveEntity> findByState(GroveState state);
 
+    List<GroveEntity> findByStateNot(GroveState state);
+
     @Query("SELECT g FROM GroveEntity g WHERE g.state IN ('FLOURISHING', 'GROWING', 'PLANTING')")
     List<GroveEntity> findActiveGroves();
 
@@ -30,4 +32,8 @@ public interface GroveRepository extends JpaRepository<GroveEntity, UUID> {
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE GroveEntity g SET g.state = :next, g.plotJson = :plotJson WHERE g.id = :id AND g.state = :expected")
     int transitionIfState(UUID id, GroveState expected, GroveState next, String plotJson);
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("UPDATE GroveEntity g SET g.state = :next WHERE g.id = :id AND g.state = :expected")
+    int transitionIfState(UUID id, GroveState expected, GroveState next);
 }

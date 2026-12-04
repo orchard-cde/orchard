@@ -6,10 +6,9 @@ import dev.orchard.core.model.PlotSizes;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.VmPlot;
-import dev.orchard.nursery.ProviderConfigurations;
 import dev.orchard.nursery.ProviderInstanceRegistry;
-import dev.orchard.nursery.qemu.QemuConfig;
 import dev.orchard.roots.entity.GroveEntity;
+import dev.orchard.roots.entity.ProviderInstanceEntity;
 import dev.orchard.roots.repository.GroveRepository;
 import dev.orchard.roots.repository.ProviderInstanceRepository;
 import dev.orchard.trellis.OrchardApplication;
@@ -42,6 +41,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
+import static dev.orchard.api.service.TestInstanceConfigs.containerConfig;
+import static dev.orchard.api.service.TestInstanceConfigs.qemuConfig;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = OrchardApplication.class)
@@ -158,7 +159,7 @@ class ProviderInstanceCommitOrderingTest {
 
         race(() -> service.setDefault(first), () -> service.setDefault(second));
 
-        assertThat(repository.findDefaultIds()).containsExactly(second);
+        assertThat(defaultIds()).containsExactly(second);
         assertThat(registry.defaultInstance()).map(ProviderInstance::id).contains(second);
     }
 
@@ -173,7 +174,7 @@ class ProviderInstanceCommitOrderingTest {
 
             assertThat(failures).singleElement().isInstanceOfAny(
                 NoSuchElementException.class, OptimisticLockingFailureException.class, IllegalStateException.class);
-            assertThat(repository.findDefaultIds()).hasSize(1);
+            assertThat(defaultIds()).hasSize(1);
         }
     }
 
@@ -193,10 +194,10 @@ class ProviderInstanceCommitOrderingTest {
 
     @Test
     void vmStoragePathUpdate_blocksUntilAPausedPlantCommits_thenSeesItsGrove() throws Exception {
-        UUID target = service.create(uniqueName(), "qemu-local", qemuConfig("/tmp/orchard-vms-a")).id();
+        UUID target = service.create(uniqueName(), "qemu-local", autoProvisionOff(qemuConfig("/tmp/orchard-vms-a"))).id();
 
         List<Throwable> failures = race(plantPausedOn(target),
-            () -> service.update(target, uniqueName(), "qemu-local", qemuConfig("/tmp/orchard-vms-b")));
+            () -> service.update(target, uniqueName(), "qemu-local", autoProvisionOff(qemuConfig("/tmp/orchard-vms-b"))));
 
         assertThat(failures).singleElement(InstanceOfAssertFactories.THROWABLE)
             .isInstanceOf(IllegalStateException.class)
@@ -227,13 +228,6 @@ class ProviderInstanceCommitOrderingTest {
                 .withPlot(VmPlot.germinate(grove.id(), instanceId, SeedlingSpec.of("small", PlotSizes.DEFAULT.small(), null)))
                 .withState(GroveState.PLANTING)));
         };
-    }
-
-    private static Map<String, Object> qemuConfig(String vmStoragePath) {
-        Map<String, Object> config = new LinkedHashMap<>(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()));
-        config.put("vmStoragePath", vmStoragePath);
-        config.put("autoProvision", "false");
-        return config;
     }
 
     /**
@@ -316,11 +310,15 @@ class ProviderInstanceCommitOrderingTest {
         return "ordering-" + UUID.randomUUID();
     }
 
-    private static Map<String, Object> containerConfig() {
-        Map<String, Object> config = new LinkedHashMap<>();
-        config.put("workspaceRoot", "/tmp/plots");
-        config.put("engineUrl", null);
-        config.put("machineTypeMapping", Map.of("2", Map.of("memoryMb", "4096")));
+    private static Map<String, Object> autoProvisionOff(Map<String, Object> config) {
+        config.put("autoProvision", "false");
         return config;
+    }
+
+    private List<UUID> defaultIds() {
+        return repository.findAll().stream()
+            .filter(ProviderInstanceEntity::isDefault)
+            .map(ProviderInstanceEntity::getId)
+            .toList();
     }
 }

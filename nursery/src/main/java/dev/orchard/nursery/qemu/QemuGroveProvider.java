@@ -28,7 +28,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * QEMU-based grove provider for local VM provisioning.
@@ -51,7 +50,7 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
     private final QemuCommands commands;
     private final Duration poweroffTimeout;
     private final QemuEnvironmentInitializer initializer;
-    private final AtomicReference<CompletableFuture<Void>> environmentReady = new AtomicReference<>();
+    private CompletableFuture<Void> environmentReady;
 
     /**
      * Launch state QEMU must carry from {@code launch} to the later planting steps: the SSH port is
@@ -113,12 +112,16 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
     }
 
     private synchronized CompletableFuture<Void> environmentFuture() {
-        CompletableFuture<Void> ready = environmentReady.get();
-        if (ready == null) {
-            ready = CompletableFuture.runAsync(() -> initializer.initialize(config), executor);
-            environmentReady.set(ready);
+        if (environmentReady == null) {
+            environmentReady = CompletableFuture.runAsync(() -> initializer.initialize(config), executor);
         }
-        return ready;
+        return environmentReady;
+    }
+
+    private synchronized void clearEnvironment(CompletableFuture<Void> failed) {
+        if (environmentReady == failed) {
+            environmentReady = null;
+        }
     }
 
     private void awaitEnvironment() throws IOException, InterruptedException {
@@ -129,7 +132,7 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         try {
             ready.get();
         } catch (ExecutionException e) {
-            environmentReady.compareAndSet(ready, null);
+            clearEnvironment(ready);
             Throwable cause = e.getCause() != null ? e.getCause() : e;
             throw new IOException("QEMU environment initialisation failed: " + cause.getMessage(), cause);
         }

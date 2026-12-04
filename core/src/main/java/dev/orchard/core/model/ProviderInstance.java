@@ -43,10 +43,6 @@ public record ProviderInstance(
         return new ProviderInstance(id, name, type, config, isDefault, version, createdAt, updatedAt);
     }
 
-    public ProviderInstance withVersion(long version) {
-        return new ProviderInstance(id, name, type, config, isDefault, version, createdAt, updatedAt);
-    }
-
     private static Map<String, Object> deepCopy(Map<String, Object> source) {
         Map<String, Object> copy = new LinkedHashMap<>();
         source.forEach((key, value) -> copy.put(key, copyValue(value)));

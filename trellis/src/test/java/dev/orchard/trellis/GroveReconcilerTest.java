@@ -55,10 +55,17 @@ class GroveReconcilerTest {
     @BeforeEach
     void transitionsApply() {
         lenient().when(groveRepository.transitionIfState(any(), any(), any(), any())).thenReturn(1);
+        lenient().when(groveRepository.transitionIfState(any(), any(), any())).thenReturn(1);
     }
 
     private void verifyTransition(GroveEntity entity, GroveState expected, GroveState next) {
+        verify(groveRepository).transitionIfState(entity.getId(), expected, next);
+        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
+    }
+
+    private void verifyPlotTransition(GroveEntity entity, GroveState expected, GroveState next) {
         verify(groveRepository).transitionIfState(eq(entity.getId()), eq(expected), eq(next), any());
+        verify(groveRepository, never()).transitionIfState(any(), any(), any());
     }
 
     private void stillInPlace(GroveEntity entity) {
@@ -224,7 +231,7 @@ class GroveReconcilerTest {
         verify(provider).dormant(plot);
         assertThat(entity.getState()).isEqualTo(GroveState.DORMANT);
         assertThat(entity.plot().state()).isEqualTo(PlotState.DORMANT);
-        verifyTransition(entity, GroveState.DORMANT, GroveState.DORMANT);
+        verifyPlotTransition(entity, GroveState.DORMANT, GroveState.DORMANT);
     }
 
     @Test
@@ -256,7 +263,7 @@ class GroveReconcilerTest {
         verify(provider, never()).dormant(any());
         assertThat(entity.getState()).isEqualTo(GroveState.DORMANT);
         assertThat(entity.plot().state()).isEqualTo(PlotState.DORMANT);
-        verifyTransition(entity, GroveState.DORMANT, GroveState.DORMANT);
+        verifyPlotTransition(entity, GroveState.DORMANT, GroveState.DORMANT);
     }
 
     @Test
@@ -331,7 +338,7 @@ class GroveReconcilerTest {
         verify(provider).inspect(dormantPlot);
         assertThat(flourishingMine.getState()).isEqualTo(GroveState.FLOURISHING);
         assertThat(dormantMine.getState()).isEqualTo(GroveState.DORMANT);
-        verifyTransition(dormantMine, GroveState.DORMANT, GroveState.DORMANT);
+        verifyPlotTransition(dormantMine, GroveState.DORMANT, GroveState.DORMANT);
     }
 
     @Test
@@ -351,6 +358,7 @@ class GroveReconcilerTest {
         verify(groveRepository, never()).findByState(GroveState.CLEARING);
         verify(groveRepository, never()).findActiveGroves();
         verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
+        verify(groveRepository, never()).transitionIfState(any(), any(), any());
         verifyNoInteractions(registry, provider);
     }
 
@@ -432,7 +440,7 @@ class GroveReconcilerTest {
         when(registry.provider(OWNER)).thenReturn(provider);
         when(provider.inspect(any()))
             .thenReturn(CompletableFuture.completedFuture(plot.withState(PlotState.WITHERED)));
-        when(groveRepository.transitionIfState(any(), eq(GroveState.FLOURISHING), any(), any())).thenReturn(0);
+        when(groveRepository.transitionIfState(any(), eq(GroveState.FLOURISHING), any())).thenReturn(0);
 
         reconcile(entity);
 
@@ -456,6 +464,7 @@ class GroveReconcilerTest {
 
         verify(provider, never()).dormant(any());
         verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
+        verify(groveRepository, never()).transitionIfState(any(), any(), any());
         verifyNoInteractions(publisher);
     }
 

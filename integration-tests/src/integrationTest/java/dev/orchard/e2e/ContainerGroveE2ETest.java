@@ -34,8 +34,6 @@ import org.springframework.util.FileSystemUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -86,11 +84,7 @@ class ContainerGroveE2ETest {
     @BeforeEach
     void connect() {
         groves = new GroveClient("http://localhost:" + port);
-        var container = groves.provider("container");
-        Map<String, Object> config = new LinkedHashMap<>(container.config());
-        config.put("workspaceRoot", WORKSPACE_ROOT.toString());
-        groves.updateProvider(container, config);
-        containerInstanceId = container.id();
+        containerInstanceId = groves.configureContainer(WORKSPACE_ROOT).id();
     }
 
     @Test

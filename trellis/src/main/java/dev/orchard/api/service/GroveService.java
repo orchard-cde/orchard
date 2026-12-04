@@ -16,8 +16,6 @@ import dev.orchard.roots.entity.FruitEntity;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.repository.FruitRepository;
 import dev.orchard.roots.repository.GroveRepository;
-import dev.orchard.roots.entity.ProviderInstanceEntity;
-import dev.orchard.roots.repository.ProviderInstanceRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
@@ -54,7 +52,7 @@ public class GroveService {
     private final GroveRepository groveRepository;
     private final FruitRepository fruitRepository;
     private final ProviderInstanceRegistry registry;
-    private final ProviderInstanceRepository providerInstanceRepository;
+    private final ProviderInstanceService providerInstanceService;
     private final DevcontainerCliConfig devcontainerCliConfig;
     private final CultivatorService cultivatorService;
     private final SshPublicKeyService sshPublicKeyService;
@@ -70,7 +68,7 @@ public class GroveService {
             GroveRepository groveRepository,
             FruitRepository fruitRepository,
             ProviderInstanceRegistry registry,
-            ProviderInstanceRepository providerInstanceRepository,
+            ProviderInstanceService providerInstanceService,
             DevcontainerCliConfig devcontainerCliConfig,
             CultivatorService cultivatorService,
             ApplicationEventPublisher eventPublisher,
@@ -81,7 +79,7 @@ public class GroveService {
         this.groveRepository = groveRepository;
         this.fruitRepository = fruitRepository;
         this.registry = registry;
-        this.providerInstanceRepository = providerInstanceRepository;
+        this.providerInstanceService = providerInstanceService;
         this.devcontainerCliConfig = devcontainerCliConfig;
         this.cultivatorService = cultivatorService;
         this.sshPublicKeyService = sshPublicKeyService;
@@ -110,11 +108,8 @@ public class GroveService {
         grove = grove.withState(GroveState.PLANTING);
         grove = grove.withSeedSpec(seedSpec);
 
-        UUID instanceId = resolveInstance(request.provider()).id();
-        ProviderInstanceEntity locked = providerInstanceRepository.findForUpdate(instanceId)
-            .orElseThrow(() -> new NoSuchElementException("provider instance '" + instanceId + "' not found"));
-        registry.put(locked.toModel());
-        GroveProvider provider = registry.provider(instanceId);
+        ProviderInstance instance = providerInstanceService.resolveForPlant(request.provider());
+        GroveProvider provider = registry.provider(instance.id());
         PlotSizes sizes = provider.sizes();
         SeedlingSpec seedlingSpec = switch (request.machineSize()) {
             case "medium" -> SeedlingSpec.of("medium", sizes.medium(), request.serialOutput());
@@ -133,33 +128,6 @@ public class GroveService {
         runAfterCommit(() -> provisionGrove(groveToProvision, seedSpec));
 
         return grove;
-    }
-
-    /**
-     * Blank selects the default instance; otherwise a name, else a canonical id.
-     *
-     * @throws IllegalStateException if blank and no instance is the default
-     * @throws NoSuchElementException if no instance has that name or id
-     */
-    private ProviderInstance resolveInstance(String value) {
-        if (value == null || value.isBlank()) {
-            return registry.defaultInstance()
-                .orElseThrow(() -> new IllegalStateException("no default provider instance"));
-        }
-        return registry.all().stream()
-            .filter(instance -> instance.name().equals(value))
-            .findFirst()
-            .or(() -> canonicalUuid(value).flatMap(registry::get))
-            .orElseThrow(() -> new NoSuchElementException("provider instance '" + value + "' not found"));
-    }
-
-    private static Optional<UUID> canonicalUuid(String value) {
-        try {
-            UUID id = UUID.fromString(value);
-            return id.toString().equalsIgnoreCase(value) ? Optional.of(id) : Optional.empty();
-        } catch (IllegalArgumentException e) {
-            return Optional.empty();
-        }
     }
 
     void provisionGrove(Grove grove, SeedSpec seedSpec) {

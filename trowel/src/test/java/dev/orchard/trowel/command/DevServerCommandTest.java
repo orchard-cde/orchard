@@ -1002,7 +1002,9 @@ class DevServerCommandTest {
 
         @Override
         void selectDefaultProvider(dev.orchard.trowel.client.OrchardClient client) {
-            calls.add("select");
+            if (provider != null) {
+                calls.add("select");
+            }
         }
 
         @Override
@@ -1061,25 +1063,12 @@ class DevServerCommandTest {
     }
 
     @Test
-    void foreground_providerAbsent_neverSelects() throws Exception {
-        ForegroundStart start = new ForegroundStart(true);
-        Process gateway = new ProcessBuilder("sleep", "60").start();
-        try {
-            start.provisionKeyOnceHealthy(null, gateway);
-        } finally {
-            gateway.destroyForcibly();
-        }
+    void selectDefaultProvider_isSkippedWhenTheFlagIsAbsent() {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
 
-        assertThat(start.calls).doesNotContain("select");
-    }
+        new DevServerCommand.Start().selectDefaultProvider(client);
 
-    @Test
-    void selectRequestedProvider_isSkippedWhenTheFlagIsAbsent() {
-        ForegroundStart start = new ForegroundStart(true);
-
-        start.selectRequestedProvider(null);
-
-        assertThat(start.calls).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(client);
     }
 
     @Test

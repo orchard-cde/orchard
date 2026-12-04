@@ -87,16 +87,13 @@ class ProviderInstanceTest {
     }
 
     @Test
-    void withDefaultAndWithVersion_changeOnlyTheirFieldAndKeepUpdatedAt() {
+    void withDefault_changesOnlyTheFlagAndKeepsUpdatedAt() {
         ProviderInstance original = ProviderInstance.create("prod", ProviderType.AWS_EC2, Map.of("region", "r"));
 
         ProviderInstance flagged = original.withDefault(true);
-        ProviderInstance versioned = original.withVersion(5L);
 
         assertThat(flagged).isEqualTo(new ProviderInstance(original.id(), "prod", ProviderType.AWS_EC2,
             Map.of("region", "r"), true, 0L, original.createdAt(), original.updatedAt()));
-        assertThat(versioned).isEqualTo(new ProviderInstance(original.id(), "prod", ProviderType.AWS_EC2,
-            Map.of("region", "r"), false, 5L, original.createdAt(), original.updatedAt()));
     }
 
     @Test

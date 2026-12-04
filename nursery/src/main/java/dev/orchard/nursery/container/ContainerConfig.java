@@ -6,6 +6,7 @@ import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
 
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -45,5 +46,10 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
     @Override
     public MachineShape defaultMachineType() {
         return DEFAULT_MACHINE_TYPES.get(PlotSizes.DEFAULT.small().cpuCores());
+    }
+
+    @Override
+    public Map<String, Object> relocatingFields() {
+        return Collections.singletonMap("engineUrl", engineUrl);
     }
 }

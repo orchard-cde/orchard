@@ -1,5 +1,6 @@
 package dev.orchard.trowel.command;
 
+import dev.orchard.core.model.Ids;
 import dev.orchard.trowel.Trowel;
 import dev.orchard.trowel.client.OrchardClient;
 import dev.orchard.trowel.client.OrchardClient.ProviderInstanceRequest;
@@ -47,9 +48,9 @@ public class ProviderCommand implements Callable<Integer> {
     private static Optional<ProviderInstanceResponse> resolve(
             OrchardClient client, CommandLine.Model.CommandSpec spec, String idOrName)
             throws IOException, InterruptedException {
-        UUID id = canonicalUuid(idOrName);
-        if (id != null) {
-            return Optional.of(client.getProvider(id));
+        Optional<UUID> id = Ids.canonicalUuid(idOrName);
+        if (id.isPresent()) {
+            return Optional.of(client.getProvider(id.get()));
         }
         Optional<ProviderInstanceResponse> named = client.listProviders().stream()
             .filter(p -> p.name().equals(idOrName))
@@ -58,15 +59,6 @@ public class ProviderCommand implements Callable<Integer> {
             badArgument(spec, "no provider instance named '" + idOrName + "'");
         }
         return named;
-    }
-
-    private static UUID canonicalUuid(String input) {
-        try {
-            UUID parsed = UUID.fromString(input);
-            return parsed.toString().equalsIgnoreCase(input) ? parsed : null;
-        } catch (IllegalArgumentException notUuid) {
-            return null;
-        }
     }
 
     private static int failed(String verb, Exception e) {

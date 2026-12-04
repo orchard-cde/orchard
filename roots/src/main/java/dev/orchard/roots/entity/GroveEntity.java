@@ -96,8 +96,6 @@ public class GroveEntity {
         return plotSerializer.deserialize(plotJson);
     }
 
-    public String getPlotJson() { return plotJson; }
-
     public void setPlot(Plot plot) {
         this.plotJson = serializePlot(plot);
     }

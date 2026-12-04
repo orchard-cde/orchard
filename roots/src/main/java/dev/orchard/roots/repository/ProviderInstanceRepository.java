@@ -24,9 +24,6 @@ public interface ProviderInstanceRepository extends JpaRepository<ProviderInstan
     @Query("select p from ProviderInstanceEntity p order by p.id")
     List<ProviderInstanceEntity> findAllForUpdate();
 
-    @Query("select p.id from ProviderInstanceEntity p where p.isDefault = true")
-    List<UUID> findDefaultIds();
-
     @Modifying(clearAutomatically = true)
     @Query("update ProviderInstanceEntity p set p.isDefault = false, p.version = p.version + 1 where p.isDefault = true")
     int demoteDefault();

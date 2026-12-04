@@ -174,7 +174,7 @@ class ProviderInstanceControllerTest {
 
     @Test
     void putDefault_returnsTheInstanceWithIsDefaultTrue() throws Exception {
-        when(service.setDefault(id)).thenReturn(instance("x").withDefault(true).withVersion(3L));
+        when(service.setDefault(id)).thenReturn(versioned(instance("x").withDefault(true), 3L));
 
         mockMvc.perform(put(BASE + "/" + id + "/default"))
             .andExpect(status().isOk())
@@ -216,5 +216,10 @@ class ProviderInstanceControllerTest {
             .andExpect(status().isNoContent());
 
         verify(service).delete(id);
+    }
+
+    private static ProviderInstance versioned(ProviderInstance instance, long version) {
+        return new ProviderInstance(instance.id(), instance.name(), instance.type(), instance.config(),
+            instance.isDefault(), version, instance.createdAt(), instance.updatedAt());
     }
 }

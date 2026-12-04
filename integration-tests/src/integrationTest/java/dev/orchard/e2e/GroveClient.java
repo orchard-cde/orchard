@@ -32,6 +32,7 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -97,6 +98,19 @@ final class GroveClient {
             new HttpEntity<>(body, headers), ProviderInstanceResponse.class);
         assertThat(response.getStatusCode()).as("update provider %s: status", current.name())
             .isEqualTo(HttpStatus.OK);
+    }
+
+    void configureQemuForE2e() {
+        var qemu = provider("qemu-local");
+        updateProvider(qemu, QemuInstanceConfig.e2e(qemu.config()));
+    }
+
+    ProviderInstanceResponse configureContainer(Path workspaceRoot) {
+        var container = provider("container");
+        Map<String, Object> config = new LinkedHashMap<>(container.config());
+        config.put("workspaceRoot", workspaceRoot.toString());
+        updateProvider(container, config);
+        return container;
     }
 
     GroveResponse get(UUID groveId) {

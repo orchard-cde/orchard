@@ -113,7 +113,7 @@ class ProviderInstanceRepositoryTest {
         int demoted = transactionTemplate.execute(status -> repository.demoteDefault());
 
         assertThat(demoted).isGreaterThanOrEqualTo(2);
-        assertThat(repository.findDefaultIds()).isEmpty();
+        assertThat(repository.findAll().stream().filter(ProviderInstanceEntity::isDefault).map(ProviderInstanceEntity::getId).toList()).isEmpty();
         for (ProviderInstance instance : List.of(first, second)) {
             ProviderInstance loaded = repository.findById(instance.id()).orElseThrow().toModel();
             assertThat(loaded.isDefault()).isFalse();

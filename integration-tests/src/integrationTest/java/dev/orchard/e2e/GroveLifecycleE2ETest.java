@@ -67,8 +67,7 @@ class GroveLifecycleE2ETest {
     @BeforeEach
     void connect() {
         groves = new GroveClient("http://localhost:" + port);
-        var qemu = groves.provider("qemu-local");
-        groves.updateProvider(qemu, QemuInstanceConfig.e2e(qemu.config()));
+        groves.configureQemuForE2e();
     }
 
     @Test
