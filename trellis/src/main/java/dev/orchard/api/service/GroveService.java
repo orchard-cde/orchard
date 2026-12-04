@@ -702,6 +702,7 @@ public class GroveService {
             if (!running && !blightedButRooted) {
                 throw refusal("stop", groveId, state, plot);
             }
+            requireRegistered(plot);
 
             log.info("Stopping grove {}", groveId);
             Grove grove = transitionNow(entity, plot, GroveState.DORMANT, "stop");
@@ -728,12 +729,20 @@ public class GroveService {
             if (!stopped || plot.state() != PlotState.DORMANT) {
                 throw refusal("start", groveId, state, plot);
             }
+            requireRegistered(plot);
 
             log.info("Starting grove {}", groveId);
             Grove grove = transitionNow(entity, plot, GroveState.PLANTING, "start");
             runAfterCommit(() -> completeStart(grove));
             return grove;
         });
+    }
+
+    /** Refuses early; the provider itself is resolved after commit. */
+    private void requireRegistered(Plot plot) {
+        if (registry.get(plot.providerId()).isEmpty()) {
+            throw new IllegalStateException("Provider instance '" + plot.providerId() + "' is not registered");
+        }
     }
 
     private static void runAfterCommit(Runnable task) {

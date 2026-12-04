@@ -81,6 +81,9 @@ class GroveServiceTest {
         lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE));
         lenient().when(registry.provider(DEFAULT_ID)).thenReturn(defaultProvider);
         lenient().when(registry.provider(OWNER_ID)).thenReturn(ownerProvider);
+        lenient().when(registry.get(DEFAULT_ID)).thenReturn(Optional.of(DEFAULT_INSTANCE));
+        lenient().when(registry.get(OWNER_ID)).thenReturn(Optional.of(new ProviderInstance(OWNER_ID, "owner",
+            ProviderType.QEMU_LOCAL, java.util.Map.of(), false, 1, Instant.EPOCH, Instant.EPOCH)));
         lenient().when(defaultProvider.sizes()).thenReturn(PlotSizes.DEFAULT);
         lenient().when(defaultProvider.reserve(any(), any())).thenAnswer(inv ->
             VmPlot.germinate(inv.getArgument(0), DEFAULT_ID, inv.getArgument(1)));
@@ -820,21 +823,48 @@ class GroveServiceTest {
         return saved.getValue().stream().map(FruitEntity::toModel).toList();
     }
 
+    private static Grove onGoneInstance(GroveState state, PlotState plotState) {
+        Grove grove = Grove.plant(UUID.randomUUID(), "test", "https://github.com/user/repo", "main")
+            .withState(state)
+            .withPlot(new VmPlot(UUID.randomUUID(), null, GONE_ID, null, plotState,
+                null, null, "127.0.0.1", 22, List.of(), VmSpec.small()));
+        return grove.withFruit(Fruit.bud(grove.id(), grove.plot().id(), SEED).withContainerDetails("c1", List.of()));
+    }
+
+    @Test
+    void stopGrove_unknownInstance_refusedWithoutTransition() {
+        Grove grove = onGoneInstance(GroveState.FLOURISHING, PlotState.ROOTED);
+        stubStored(grove);
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> groveService.stopGrove(grove.id()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Provider instance '" + GONE_ID + "' is not registered");
+        }
+        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
+        verifyNoInteractions(beeService);
+    }
+
+    @Test
+    void startGrove_unknownInstance_refusedWithoutTransition() {
+        Grove grove = onGoneInstance(GroveState.DORMANT, PlotState.DORMANT);
+        stubStored(grove);
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> groveService.startGrove(grove.id()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Provider instance '" + GONE_ID + "' is not registered");
+        }
+        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
+    }
+
     @Test
     void completeStart_unregisteredOwner_blightsKeepingTheDormantPlot() {
-        Grove grove = Grove.plant(UUID.randomUUID(), "test", "https://github.com/user/repo", "main")
-            .withState(GroveState.DORMANT)
-            .withPlot(new VmPlot(UUID.randomUUID(), null, GONE_ID, null, PlotState.DORMANT,
-                null, null, null, 22, List.of(), VmSpec.small()));
-        stubStored(grove);
+        Grove accepted = onGoneInstance(GroveState.PLANTING, PlotState.DORMANT);
         List<Transition> transitions = recordTransitions(1);
         when(registry.provider(GONE_ID))
             .thenThrow(new IllegalStateException("Provider instance '" + GONE_ID + "' is not registered"));
 
-        Grove accepted;
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            accepted = groveService.startGrove(grove.id()).orElseThrow();
-        }
         groveService.completeStart(accepted);
 
         Transition last = transitions.getLast();

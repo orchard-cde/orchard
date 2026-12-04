@@ -881,8 +881,7 @@ class BeeServiceTest {
         verify(keeper, timeout(2000)).release(any(), same(vineRunner), eq("/workspaces/repo"));
     }
 
-    @Test
-    void containerPlot_withoutFruitWorkspace_smokesTheBee() {
+    private void containerGroveWithoutFruit() {
         ContainerPlot plot = containerPlot();
         GroveEntity groveEntity = mock(GroveEntity.class);
         when(groveEntity.plot()).thenReturn(plot);
@@ -890,15 +889,65 @@ class BeeServiceTest {
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
         when(groveEntity.getState()).thenReturn(GroveState.FLOURISHING);
         when(fruitRepository.findByGroveId(groveId)).thenReturn(List.of());
+    }
+
+    @Test
+    void containerPlot_withoutFruitWorkspace_throws() {
+        containerGroveWithoutFruit();
+        setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> beeService.attachBee(groveId, cultivatorId,
+                new CreateBeeRequest(BeeType.CLAUDE_CODE, null, null)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("container grove has no fruit workspace yet");
+            tsm.verify(() -> TransactionSynchronizationManager.registerSynchronization(any()), never());
+        }
+        verify(beeRepository, never()).save(any());
+    }
+
+    @Test
+    void wake_containerPlotWithoutFruitWorkspace_throws() {
+        BeeEntity entity = mock(BeeEntity.class);
+        Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE)).withState(BeeState.HIBERNATING);
+        when(beeRepository.findById(bee.id())).thenReturn(Optional.of(entity));
+        when(entity.toModel()).thenReturn(bee);
+        setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        containerGroveWithoutFruit();
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> beeService.wake(bee.id()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("container grove has no fruit workspace yet");
+            tsm.verify(() -> TransactionSynchronizationManager.registerSynchronization(any()), never());
+        }
+    }
+
+    @Test
+    void smoke_resolvesTheCommandRunnerAfterCommit() {
+        BeeEntity entity = mock(BeeEntity.class);
+        Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE)).withState(BeeState.BUZZING);
+        when(beeRepository.findById(bee.id())).thenReturn(Optional.of(entity));
+        when(entity.toModel()).thenReturn(bee);
         BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
-        stubCommandRunner();
-        BeeEntity stored = mock(BeeEntity.class);
-        when(beeRepository.findById(any())).thenReturn(Optional.of(stored));
+        when(keeper.smoke(any(), any())).thenReturn(CompletableFuture.completedFuture(bee));
+        setupFlourishingGrove();
+        CommandRunner before = stubCommandRunner();
+        List<TransactionSynchronization> registered = newSynchronizationSink();
 
-        attachRunningCallbacks();
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            stubActiveTransaction(tsm, registered);
+            beeService.smoke(bee.id());
+            CommandRunner after = stubCommandRunner();
 
-        verify(stored, timeout(500)).setState(BeeState.SMOKED);
-        verify(keeper, never()).install(any(), any(), any(), any());
+            List.copyOf(registered).forEach(TransactionSynchronization::afterCommit);
+
+            verify(keeper, timeout(500)).smoke(eq(bee), same(after));
+            verify(keeper, never()).smoke(any(), same(before));
+        }
     }
 
     private void attachRunningCallbacks() {
