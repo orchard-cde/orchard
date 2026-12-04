@@ -87,6 +87,7 @@ Trowel communicates with the Trellis backend over **HTTP/1.1 REST with JSON** pa
 | `provider show` | GET | `/api/nursery/providers/{id}` | Get one provider instance |
 | `provider add` | POST | `/api/nursery/providers` | Create a provider instance |
 | `provider edit` | PUT | `/api/nursery/providers/{id}` | Rename or change config |
+| `provider default` | PUT | `/api/nursery/providers/{id}/default` | Make an instance the default |
 | `provider remove` | DELETE | `/api/nursery/providers/{id}` | Delete a provider instance |
 
 Bees and fruits are grove-scoped. Bees live under `/api/groves/{id}/bees` (see [Bee Architecture §7](bee-architecture.md#7-rest-api)); fruits have no endpoint of their own and are returned as the `fruits` array of `GET /api/groves/{id}`. There is no `/api/bees` collection and no `/api/groves/{id}/fruits`.
@@ -221,33 +222,34 @@ directly.
 `resolveEndpoint` → `awaitReachable`, `vineFor` returns an SSH-backed `Vine`, and the workspace
 path is `/workspace`.
 
-### 2.2 ProviderRegistry
+### 2.2 ProviderInstanceRegistry
 
-`nursery/src/main/java/dev/orchard/nursery/ProviderRegistry.java`:
-- Stores providers in a `ConcurrentHashMap<String, GroveProvider>` keyed by provider ID
-- Configurable default provider via `orchard.nursery.provider` property
-- `require(id)` returns the provider or throws `IllegalStateException("Provider '<id>' is not registered")`; `get(id)` returns an `Optional`; `getDefault()` returns the configured default
-- Short name mapping (e.g., `"qemu"` → `"qemu-local"`, `"aws"` → `"aws-ec2"`) handled in `NurseryConfig.resolveProviderId()`
-- Runtime-managed instances are a separate mechanism; see [§2.5](#25-provider-instances).
+`nursery/src/main/java/dev/orchard/nursery/ProviderInstanceRegistry.java` is the only provider lookup; every provider is a runtime-managed instance ([§2.5](#25-provider-instances)):
+- Keys providers by instance UUID; `GroveProvider.id()` is that UUID and `name()` the instance name. Providers are built lazily from the instance's config.
+- Tracks the default instance; at most one at a time. `defaultInstance()` returns it or empty.
+- `provider(id)` returns the provider or throws `IllegalStateException("Provider instance '<id>' is not registered")`; `get(id)` returns the `ProviderInstance` as an `Optional`.
+- Ignores a write whose `version` is not newer than the registered one, so out-of-order updates cannot resurrect stale configuration.
+- A provider replaced by an update or removed is closed after a grace period (`orchard.nursery.provider-close-grace`, default `10m`), so operations already holding it finish.
 
 ### 2.2.1 Plot persistence and provenance
 
 The grove stores its whole `Plot` as JSON; that is the only record of the plot. `GroveEntity.plot()` and `setPlot` convert through `PlotSerializer`, with an `@type` tag of `vm` or `container`. `authorizedKeys` is a launch-time input and is never persisted, so a reloaded `VmPlot` has none.
 
-- **Dispatch by provenance.** Every operation on an existing grove (teardown, stop/start, bee command runner, reconciler liveness) resolves its provider with `ProviderRegistry.require(plot.providerId())`. A grove therefore keeps using the provider that created its plot even if `orchard.nursery.provider` changes. `getDefault()` is used only where no plot exists yet: `plantGrove` (to size and `reserve` the first plot) and `HealthController`.
-- **Unregistered provider.** Reachable only if config changes between restarts. `require` throws `IllegalStateException`; async teardown catches it and ends the grove `ORPHANED`, the reconciler marks the grove `BLIGHTED`, and request paths surface the existing 409. No dedicated exception type exists and `GlobalExceptionHandler` is unchanged; a bare `Optional.orElseThrow()` would map to 404 and is not used.
+- **Dispatch by provenance.** Every operation on an existing grove (teardown, stop/start, bee command runner, reconciler liveness) resolves its provider with `ProviderInstanceRegistry.provider(plot.providerId())`. A grove therefore keeps using the instance that created its plot even when the default changes. The default is used only where no plot exists yet and no `provider` was requested: `plantGrove` (to size and `reserve` the first plot) and `HealthController`.
+- **Unregistered provider.** Reachable only if the instance row was removed out from under a grove. `provider` throws `IllegalStateException`; async teardown catches it and ends the grove `ORPHANED`, the reconciler marks the grove `BLIGHTED`, and request paths surface the existing 409. No dedicated exception type exists and `GlobalExceptionHandler` is unchanged; a bare `Optional.orElseThrow()` would map to 404 and is not used.
 - **Stale-route guards.** QEMU reuses ports from a fixed range, so a stopped or cleared grove's `host:sshPort` can belong to another cultivator's VM. Two independent guards: (1) a cleared grove's plot is persisted `WITHERED` and a stopped grove's plot `DORMANT`; watering a `DORMANT` plot returns it `ROOTED` with a refreshed endpoint (QEMU allocates a fresh port); (2) `GatewayGroveService.isRoutable` requires grove `FLOURISHING`, a `VmPlot` with non-null `host`, and plot state `ROOTED`. Container plots are never routable. The gateway route carries `host` and `sshPort`.
 
 ### 2.3 Available Providers
 
-| Provider | ID | Config Prefix | Conditional On |
-|----------|-----|---------------|----------------|
-| QEMU (local) | `qemu-local` | `orchard.qemu.*` | Always registered |
-| AWS EC2 | `aws-ec2` | `orchard.nursery.aws.*` | `aws.region` is set |
-| GCP Compute | `gcp-compute` | `orchard.nursery.gcp.*` | `gcp.project` is set |
-| Azure VM | `azure-vm` | `orchard.nursery.azure.*` | `azure.subscription-id` is set |
+| Provider | Type ID | Implementation |
+|----------|---------|----------------|
+| QEMU (local) | `qemu-local` | `QemuGroveProvider` |
+| Container (local docker/podman) | `container` | `ContainerGroveProvider` |
+| AWS EC2 | `aws-ec2` | `Ec2GroveProvider` |
+| GCP Compute | `gcp-compute` | `GoogleComputeGroveProvider` (stub) |
+| Azure VM | `azure-vm` | `AzureVmGroveProvider` (stub) |
 
-Cloud providers are conditionally registered via `@ConditionalOnProperty` beans in `trellis/src/main/java/dev/orchard/trellis/config/NurseryConfig.java`.
+Each is configured by an instance: `trowel provider add <type>` or `/api/nursery/providers` ([§2.5](#25-provider-instances)). `ProviderFactory` builds the provider from the instance's config. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance, not at boot.
 
 ### 2.4 QEMU Provider Flow
 
@@ -280,15 +282,15 @@ sequenceDiagram
 
 ### 2.5 Provider instances
 
-A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.../model/ProviderInstance.java`) with a UUID id, a unique name, a `ProviderType` (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), a nested string config map, and timestamps. It is the runtime counterpart of the property-bound beans in §2.3.
+A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.../model/ProviderInstance.java`) with a UUID id, a unique name, a `ProviderType` (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), a nested string config map, an `isDefault` flag, a `version` and timestamps. Instances are the only way a provider exists.
 
 | Module | Piece |
 |--------|-------|
 | `core` | `ProviderInstance`, `ProviderType` |
-| `nursery` | `ProviderConfigurations` (binds the map to the type's config record via `bind(type, map)`; `configClass(type)` names the record), `ProviderFactory` (builds a `GroveProvider` from an instance), `ProviderInstanceRegistry` (instances by UUID; builds providers lazily; closes a displaced provider on update or remove) |
+| `nursery` | `ProviderConfigurations` (binds the map to the type's config record via `bind(type, map)`; `configClass(type)` names the record), `ProviderFactory` (builds a `GroveProvider` from an instance), `ProviderInstanceRegistry` (instances by UUID; builds providers lazily; closes a displaced provider after the grace period of §2.2) |
 | `harvest` | `ProviderConfigSerializer` (config map to and from the JSON column) |
 | `roots` | table `provider_instances` (V1), `ProviderInstanceEntity` (config stored as JSON), `ProviderInstanceRepository` |
-| `trellis` | `ProviderInstanceService` (the only writer of repository and registry), `ProviderInstanceController`, `ProviderReflectionConfig` (native-image hints) |
+| `trellis` | `ProviderInstanceService` (the only writer of repository and registry), `ProviderInstanceController`, `ProviderInstanceBootstrap` (`config`, seeding), `ProviderInstanceChanged` event consumed by `GroveReconciler`, `ProviderReflectionConfig` (native-image hints) |
 | `trowel` | `OrchardClient` provider methods, `ProviderOptions` (typed per-type options), `trowel provider` |
 
 **Endpoints** (`/api/nursery/providers`; authenticated like every `/api/**` route, enforced by the security chain, not by the handlers):
@@ -298,14 +300,23 @@ A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.
 | GET | `/api/nursery/providers` | 200, list | |
 | GET | `/api/nursery/providers/{id}` | 200 | 404 unknown id |
 | POST | `/api/nursery/providers` | 201, `Location` header | 400 invalid config, 409 duplicate name |
-| PUT | `/api/nursery/providers/{id}` | 200 | 400 invalid config or changed type, 404, 409 duplicate name |
-| DELETE | `/api/nursery/providers/{id}` | 204 | 404 |
+| PUT | `/api/nursery/providers/{id}` | 200 | 400 invalid config or changed type, 404, 409 duplicate name, concurrent modification, or a changed QEMU `vmStoragePath` while the instance owns groves |
+| PUT | `/api/nursery/providers/{id}/default` | 200, no body | 404 |
+| DELETE | `/api/nursery/providers/{id}` | 204 | 404, 409 the instance is the default or owns a grove that is not `CLEARED` |
+
+Responses carry `isDefault` and `version`. `version` increments on every update; the registry ignores a write that is not newer.
 
 **Config contract.** `ProviderConfigurations.bind` is strict. Leaves are strings or JSON null; nested objects are maps (used for the `int → string` size mappings); numbers, booleans, and arrays are rejected. Every record component must be present as a key, so a partial config is a 400 naming the missing key, and null on a primitive component is rejected. The type is immutable after create (`PUT` with a different type is a 400), and names are unique (the database constraint is the arbiter; a clash is a 409). The per-type field list is in the [usage guide](../usage/using-orchard.md#config-fields); a test pins it to the records.
 
-**Registry sync.** `ProviderInstanceService` writes the row in a transaction and updates `ProviderInstanceRegistry` after commit, so a rolled-back write never reaches the registry. It loads every row into the registry on `ApplicationReadyEvent`.
+**Registry sync.** `ProviderInstanceService` writes the row in a transaction and updates `ProviderInstanceRegistry` after commit, so a rolled-back write never reaches the registry. `ProviderInstanceBootstrap` runs before every other `ApplicationRunner` and loads every row into the registry.
 
-**Not live.** Planting still uses `ProviderRegistry.getDefault()`; instances are not consulted until the cutover PR. Credentials for cloud instances are also a later PR, and there is no admin gating yet (any authenticated cultivator can edit instances; issue #276).
+**Bootstrap seeding.** On first start with an empty `provider_instances` table it seeds `qemu-local` (the default, from `QemuConfig.platformDefaults()`) and `container` (from `ContainerConfig.defaults()`). Nothing reads provider configuration from `application.yml`; only `orchard.nursery.use-devcontainer-cli`, `devcontainer-cli` and `provider-close-grace` remain under `orchard.nursery`.
+
+**Default.** Exactly one instance is the default. `PUT .../{id}/default` promotes the target and demotes the previous default in one transaction. `plantGrove` without `provider` uses it (409 when there is none); a `provider` that is an instance name or canonical UUID selects that instance (404 when unknown). `/api/health/ready` reports the default's `id`, `name` and `available`, and is 503 without a default.
+
+**Edits and groves.** Editing an instance rebuilds its provider; groves keep running. The service publishes `ProviderInstanceChanged` after commit and `GroveReconciler` re-inspects that instance's `FLOURISHING` and `DORMANT` groves. Edits apply to the next operation on each grove. A QEMU instance's `vmStoragePath` cannot change while it owns groves, since existing VM directories live under it. Concurrent edits of one instance are detected by `version` and answered 409.
+
+Credentials for cloud instances are a later change, and there is no admin gating yet (any authenticated cultivator can edit instances; issue #276).
 
 ---
 
@@ -327,7 +338,7 @@ A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.
 ```mermaid
 sequenceDiagram
     participant GS as GroveService
-    participant PR as ProviderRegistry
+    participant PR as ProviderInstanceRegistry
     participant SP as GroveProvider
     participant CR as CommandRunner
     participant SSH as SshExecutor
@@ -336,7 +347,7 @@ sequenceDiagram
     participant DB as GroveRepository
     participant EP as EventPublisher
 
-    GS->>PR: require(plot.providerId())
+    GS->>PR: provider(plot.providerId())
     PR-->>GS: GroveProvider
     GS->>SP: plantSubstrate(plot)
     SP-->>GS: Plot (ROOTED)

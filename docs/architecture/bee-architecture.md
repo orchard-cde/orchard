@@ -92,7 +92,7 @@ All operations return `CompletableFuture` for non-blocking async execution, foll
 `apiary/src/main/java/dev/orchard/apiary/BeeKeeperRegistry.java`:
 - Stores BeeKeepers in a `ConcurrentHashMap<String, BeeKeeper>` keyed by `BeeType.name()`
 - Methods: `register(BeeKeeper)`, `get(BeeType type)`, `isRegistered(BeeType type)`
-- Follows `ProviderRegistry` pattern from `nursery/`
+- Follows the `ProviderInstanceRegistry` pattern from `nursery/`
 
 ### 2.2 Available BeeKeepers
 

@@ -63,7 +63,7 @@ path looks like two modules but is one. `integration-tests/` also exists, holdin
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
-- **Grove providers**: QEMU (local VM), container (local docker/podman via the devcontainer CLI; `orchard.nursery.provider: container`, `orchard.nursery.container.workspace-root` defaults to `${user.home}/.orchard/plots`, `orchard.nursery.container.engine-url` (`unix://` or `tcp://`) defaults to the environment's engine), AWS EC2 (GCP and Azure stubbed)
+- **Grove providers**: QEMU (local VM), container (local docker/podman via the devcontainer CLI), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`. Nothing reads provider settings from `application.yml`
 
 ## Key Patterns
 
@@ -80,7 +80,7 @@ Each entity has a state enum with gardening-themed states:
 - `FruitState`: BUDDING → RIPENING → RIPE (or ROTTED)
 
 ### Async Provisioning
-VM and container provisioning is async via `CompletableFuture`. The `GroveService.plantGrove()` returns immediately while provisioning continues in background.
+VM and container provisioning is async via `CompletableFuture`. The `GroveService.plantGrove()` resolves the provider instance (the request's `provider`, else the default) and returns immediately while provisioning continues in background on the provider named by the plot's `providerId`.
 
 ## Running the Project
 

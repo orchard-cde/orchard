@@ -30,7 +30,7 @@ Orchard is a cloud development environment (CDE) platform that provisions ready-
 
 - Java 25+
 - Docker & Docker Compose
-- QEMU for `--provider qemu`, or a reachable docker or podman engine for `--provider container`; the container provider builds groves on that engine with the devcontainer CLI (`npm install -g @devcontainers/cli@0.87.0`)
+- QEMU for the seeded `qemu-local` provider instance, or a reachable docker or podman engine for the seeded `container` instance; the container provider builds groves on that engine with the devcontainer CLI (`npm install -g @devcontainers/cli@0.87.0`)
 
 ### Start the Platform
 
@@ -48,7 +48,7 @@ docker compose up -d postgres
 # Start the dev server — runs orchard core (:17778) + the Canopy UI BFF (:17777)
 trowel dev-server start        # open http://localhost:17777
 trowel dev-server start --no-ui  # core only on :17778 (API only, no UI)
-trowel dev-server start --provider container  # groves on the local docker/podman engine (default: qemu)
+trowel dev-server start --provider container  # make the seeded container instance the default (default: qemu)
 ```
 
 `trowel dev-server start` launches **two processes**:
@@ -245,15 +245,9 @@ spring:
     url: jdbc:postgresql://localhost:5432/orchard
     username: orchard
     password: orchard
-
-orchard:
-  nursery:
-    provider: qemu  # qemu, container, aws, gcp, azure
-  qemu:
-    base-image-path: /tmp/orchard/images/base.qcow2
-    vm-storage-path: ${user.home}/.orchard/data/vms
-    # enable-kvm/serial-output default per-platform (KVM on Linux, HVF on macOS)
 ```
+
+Providers are not configured in `application.yml`. On first start Trellis seeds two provider instances from platform defaults, `qemu-local` (the default) and `container`; manage them with `trowel provider add|edit|default|rm` and pick one per grove with `trowel grove plant --provider <name|id>`. See [Using Orchard](docs/usage/using-orchard.md#providers).
 
 The container provider runs repository-controlled commands and mounts with the trellis user's rights on the host (`initializeCommand`, devfile `preStart`, `runArgs`, `mounts`). Use it single-tenant, with trusted repositories only. Container groves clone once at plant time, on the host, with no host git configuration, credential helpers or hooks. HTTPS URLs are the default; `ssh://` and `git@host:path` URLs also work and use the trellis host's SSH setup.
 
