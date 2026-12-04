@@ -11,6 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class GroveCommandPrintPlotTest {
 
+    private static final UUID PROVIDER_ID = UUID.fromString("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+
     private static String print(PlotInfo plot) {
         PrintStream original = System.out;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -24,7 +26,7 @@ class GroveCommandPrintPlotTest {
     }
 
     private static PlotInfo vm(String host, Integer port) {
-        return new PlotInfo("VM", UUID.randomUUID(), "GERMINATING", "qemu", host, port, 2, 4096, 50, null);
+        return new PlotInfo("VM", UUID.randomUUID(), "GERMINATING", PROVIDER_ID, "lab", host, port, 2, 4096, 50, null);
     }
 
     @Test
@@ -49,12 +51,29 @@ class GroveCommandPrintPlotTest {
 
     @Test
     void containerPlot_printsRuntimeAndOnlyNonNullResources() {
-        PlotInfo plot = new PlotInfo("CONTAINER", UUID.randomUUID(), "FLOURISHING", "docker",
+        PlotInfo plot = new PlotInfo("CONTAINER", UUID.randomUUID(), "FLOURISHING", PROVIDER_ID, "box",
             null, null, null, 512, null, "docker");
 
         String output = print(plot);
 
         assertThat(output).contains("Plot (container):", "Runtime:   docker", "Resources: 512 MB RAM")
             .doesNotContain("null").doesNotContain("Host:");
+    }
+
+    @Test
+    void printPlot_showsProviderNameAndKind() {
+        assertThat(print(vm(null, null))).contains("    Provider:  lab (vm)");
+        PlotInfo container = new PlotInfo("CONTAINER", UUID.randomUUID(), "FLOURISHING", PROVIDER_ID, "box",
+            null, null, null, null, null, "docker");
+
+        assertThat(print(container)).contains("    Provider:  box (container)");
+    }
+
+    @Test
+    void printPlot_fallsBackToTheIdWhenNameIsNull() {
+        PlotInfo plot = new PlotInfo("VM", UUID.randomUUID(), "FLOURISHING", PROVIDER_ID, null,
+            null, null, null, null, null, null);
+
+        assertThat(print(plot)).contains("    Provider:  " + PROVIDER_ID + " (vm)");
     }
 }

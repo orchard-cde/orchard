@@ -1040,4 +1040,74 @@ class DevServerCommandTest {
 
         assertThat(start.calls).isEmpty();
     }
+
+    private static dev.orchard.trowel.client.OrchardClient.ProviderInstanceResponse instance(
+            String name, boolean isDefault) {
+        return new dev.orchard.trowel.client.OrchardClient.ProviderInstanceResponse(
+            java.util.UUID.randomUUID(), "qemu", name, java.util.Map.of(), null, null, isDefault, 1L);
+    }
+
+    @Test
+    void selectDefaultProvider_setsTheNamedInstanceWhenNotDefault() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        var local = instance("qemu-local", false);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenReturn(java.util.List.of(instance("container", true), local));
+
+        new DevServerCommand.Start().selectDefaultProvider(client);
+
+        org.mockito.Mockito.verify(client).setDefaultProvider(local.id());
+        assertThat(outContent.toString()).contains("default provider instance: qemu-local");
+    }
+
+    @Test
+    void selectDefaultProvider_containerOptionSelectsTheContainerInstance() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        var container = instance("container", false);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenReturn(java.util.List.of(instance("qemu-local", true), container));
+        var start = new DevServerCommand.Start();
+        new CommandLine(start).parseArgs("--provider", "container");
+
+        start.selectDefaultProvider(client);
+
+        org.mockito.Mockito.verify(client).setDefaultProvider(container.id());
+    }
+
+    @Test
+    void selectDefaultProvider_isANoOpWhenAlreadyDefault() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenReturn(java.util.List.of(instance("qemu-local", true)));
+
+        new DevServerCommand.Start().selectDefaultProvider(client);
+
+        org.mockito.Mockito.verify(client, org.mockito.Mockito.never())
+            .setDefaultProvider(org.mockito.ArgumentMatchers.any());
+        assertThat(outContent.toString()).isEmpty();
+    }
+
+    @Test
+    void selectDefaultProvider_missingInstance_printsHintAndContinues() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenReturn(java.util.List.of(instance("other", true)));
+
+        new DevServerCommand.Start().selectDefaultProvider(client);
+
+        org.mockito.Mockito.verify(client, org.mockito.Mockito.never())
+            .setDefaultProvider(org.mockito.ArgumentMatchers.any());
+        assertThat(outContent.toString())
+            .contains("provider instance 'qemu-local' not found; create it with trowel provider add");
+    }
+
+    @Test
+    void selectDefaultProvider_serverFailure_printsOneLineAndContinues() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        org.mockito.Mockito.when(client.listProviders()).thenThrow(new java.io.IOException("boom"));
+
+        new DevServerCommand.Start().selectDefaultProvider(client);
+
+        assertThat(outContent.toString()).contains("could not select the default provider instance: boom");
+    }
 }

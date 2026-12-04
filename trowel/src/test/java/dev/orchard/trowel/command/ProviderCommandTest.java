@@ -26,16 +26,16 @@ class ProviderCommandTest {
     private static final String AWS_PROD_ID = "22222222-2222-2222-2222-222222222222";
     private static final String CREATED_ID = "33333333-3333-3333-3333-333333333333";
     private static final String BASE = "/api/nursery/providers";
-    private static final String STAMPS = "\"createdAt\":\"2026-12-01T10:00:00Z\",\"updatedAt\":\"2026-12-01T11:00:00Z\"";
+    private static final String STAMPS = "\"version\":1,\"createdAt\":\"2026-12-01T10:00:00Z\",\"updatedAt\":\"2026-12-01T11:00:00Z\"";
     private static final String STORED = "{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"aws\","
-        + "\"config\":{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":null}," + STAMPS + "}";
+        + "\"config\":{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":null},\"isDefault\":true," + STAMPS + "}";
     private static final String EC2_CONFIG = "{\"region\":\"us-east-1\",\"amiId\":\"ami-0abc\","
         + "\"keyPairName\":\"orchard\",\"securityGroupId\":\"sg-0abc\",\"subnetId\":\"subnet-0abc\","
         + "\"machineTypeMapping\":{\"2\":\"t3.small\"},\"ipMode\":\"AUTO\",\"sshKeyPath\":null}";
     private static final String STORED_EC2 = "{\"id\":\"" + AWS_PROD_ID + "\",\"type\":\"aws-ec2\","
-        + "\"name\":\"aws-prod\",\"config\":" + EC2_CONFIG + "," + STAMPS + "}";
+        + "\"name\":\"aws-prod\",\"isDefault\":false,\"config\":" + EC2_CONFIG + "," + STAMPS + "}";
     private static final String LIST = "[" + STORED + "," + STORED_EC2 + "]";
-    private static final String CREATED = "{\"id\":\"" + CREATED_ID + "\",\"type\":\"aws-ec2\",\"name\":\"x\","
+    private static final String CREATED = "{\"id\":\"" + CREATED_ID + "\",\"type\":\"aws-ec2\",\"name\":\"x\",\"isDefault\":false,"
         + "\"config\":{}," + STAMPS + "}";
     private static final String BAD_REQUEST =
         "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"container config: workspaceRoot is not writable\"}";
@@ -67,6 +67,8 @@ class ProviderCommandTest {
                 respond(exchange, 200, p.endsWith(AWS_PROD_ID) ? STORED_EC2 : STORED);
             } else if (m.equals("POST")) {
                 respond(exchange, 201, CREATED);
+            } else if (m.equals("PUT") && p.endsWith("/default")) {
+                respond(exchange, 200, STORED);
             } else if (m.equals("PUT")) {
                 respond(exchange, 200, STORED);
             } else if (m.equals("DELETE")) {
@@ -135,8 +137,8 @@ class ProviderCommandTest {
         assertThat(exit).isZero();
         assertThat(requests).containsExactly("GET " + BASE);
         assertThat(stdout()).isEqualTo(
-            AWS_ID + "  aws  container" + System.lineSeparator()
-                + AWS_PROD_ID + "  aws-prod  aws-ec2" + System.lineSeparator());
+            "* " + AWS_ID + "  aws  container" + System.lineSeparator()
+                + "  " + AWS_PROD_ID + "  aws-prod  aws-ec2" + System.lineSeparator());
     }
 
     @Test
@@ -149,6 +151,7 @@ class ProviderCommandTest {
             .contains("id: " + AWS_ID)
             .contains("name: aws")
             .contains("type: container")
+            .contains("default: true")
             .contains("created: 2026-12-01T10:00:00Z")
             .contains("updated: 2026-12-01T11:00:00Z")
             .contains("\"workspaceRoot\" : \"/tmp/plots\"")
@@ -167,7 +170,7 @@ class ProviderCommandTest {
     @Test
     void show_nonCanonicalUuidLikeName_resolvesByName() {
         String id = "44444444-4444-4444-4444-444444444444";
-        listBody = "[{\"id\":\"" + id + "\",\"type\":\"container\",\"name\":\"1-2-3-4-5\","
+        listBody = "[{\"id\":\"" + id + "\",\"type\":\"container\",\"name\":\"1-2-3-4-5\",\"isDefault\":false,"
             + "\"config\":{}," + STAMPS + "}]";
 
         int exit = run("show", "1-2-3-4-5");
@@ -363,7 +366,7 @@ class ProviderCommandTest {
     @Test
     void edit_keepsStoredNullableWhenNotGiven() {
         String ec2Config = EC2_CONFIG.replace("\"sshKeyPath\":null", "\"sshKeyPath\":\"/home/me/.ssh/k\"");
-        listBody = "[{\"id\":\"" + AWS_PROD_ID + "\",\"type\":\"aws-ec2\",\"name\":\"aws-prod\",\"config\":"
+        listBody = "[{\"id\":\"" + AWS_PROD_ID + "\",\"type\":\"aws-ec2\",\"name\":\"aws-prod\",\"isDefault\":false,\"config\":"
             + ec2Config + "," + STAMPS + "}]";
 
         int exit = run("edit", "aws-ec2", "aws-prod", "--region", "eu-west-1");
@@ -376,7 +379,7 @@ class ProviderCommandTest {
 
     @Test
     void edit_keepsStoredEngineUrlWhenNotGiven() {
-        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"local\",\"config\":"
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"local\",\"isDefault\":false,\"config\":"
             + "{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":\"unix:///run/podman.sock\",\"machineTypeMapping\":null},"
             + STAMPS + "}]";
 
@@ -448,7 +451,7 @@ class ProviderCommandTest {
 
     @Test
     void edit_clearEngineUrl_sendsNull() {
-        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"local\","
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"local\",\"isDefault\":false,"
             + "\"config\":{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":\"unix:///run/podman.sock\"}," + STAMPS + "}]";
 
         int exit = run("edit", "container", "local", "--clear-engine-url");
@@ -526,5 +529,42 @@ class ProviderCommandTest {
         assertThat(stderr())
             .startsWith("Failed to update provider instance: Server returned 400: ")
             .contains("container config: workspaceRoot is not writable");
+    }
+
+    @Test
+    void list_marksTheDefaultWithAStar() {
+        run("list");
+
+        String[] lines = stdout().split(System.lineSeparator());
+        assertThat(lines[0]).startsWith("* " + AWS_ID);
+        assertThat(lines[1]).startsWith("  " + AWS_PROD_ID);
+    }
+
+    @Test
+    void show_printsDefaultTrueOrFalse() {
+        run("show", AWS_ID);
+        assertThat(stdout()).contains("default: true");
+        out.reset();
+
+        run("show", AWS_PROD_ID);
+        assertThat(stdout()).contains("default: false");
+    }
+
+    @Test
+    void default_byName_callsSetDefaultWithTheResolvedId() {
+        int exit = run("default", "aws-prod");
+
+        assertThat(exit).isZero();
+        assertThat(requests).containsExactly("GET " + BASE, "PUT " + BASE + "/" + AWS_PROD_ID + "/default");
+        assertThat(stdout()).contains("Default provider instance: aws");
+    }
+
+    @Test
+    void default_unknownName_exits2WithoutCalling() {
+        int exit = run("default", "nope");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).containsExactly("GET " + BASE);
+        assertThat(stderr()).contains("no provider instance named 'nope'");
     }
 }

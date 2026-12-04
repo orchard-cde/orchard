@@ -48,9 +48,10 @@ public class OrchardClient {
         return builder;
     }
 
-    public GroveResponse plantGrove(String repositoryUrl, String branch, String name, String machineSize, String spec)
+    public GroveResponse plantGrove(String repositoryUrl, String branch, String name, String machineSize, String spec,
+                                    String provider)
             throws IOException, InterruptedException {
-        var request = new PlantGroveRequest(repositoryUrl, branch, name, machineSize, spec);
+        var request = new PlantGroveRequest(repositoryUrl, branch, name, machineSize, spec, provider);
         String body = objectMapper.writeValueAsString(request);
 
         HttpRequest httpRequest = authenticated(
@@ -359,6 +360,18 @@ public class OrchardClient {
         return objectMapper.readValue(response.body(), ProviderInstanceResponse.class);
     }
 
+    public ProviderInstanceResponse setDefaultProvider(UUID id) throws IOException, InterruptedException {
+        HttpRequest request = authenticated(
+            HttpRequest.newBuilder()
+                .uri(URI.create(baseUrl + "/api/nursery/providers/" + id + "/default"))
+                .PUT(HttpRequest.BodyPublishers.noBody())
+        ).build();
+
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        checkResponse(response);
+        return objectMapper.readValue(response.body(), ProviderInstanceResponse.class);
+    }
+
     public void deleteProvider(UUID id) throws IOException, InterruptedException {
         HttpRequest request = authenticated(
             HttpRequest.newBuilder()
@@ -387,7 +400,8 @@ public class OrchardClient {
         }
     }
 
-    public record PlantGroveRequest(String repositoryUrl, String branch, String name, String machineSize, String spec) {}
+    public record PlantGroveRequest(String repositoryUrl, String branch, String name, String machineSize, String spec,
+                                   String provider) {}
 
     public record GroveResponse(
         UUID id,
@@ -415,7 +429,8 @@ public class OrchardClient {
         String kind,
         UUID id,
         String state,
-        String providerId,
+        UUID providerId,
+        String providerName,
         String host,
         Integer sshPort,
         Integer cpuCores,
@@ -465,7 +480,9 @@ public class OrchardClient {
         String name,
         Map<String, Object> config,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        boolean isDefault,
+        long version
     ) {}
 
     public record ProviderInstanceRequest(String name, String type, Map<String, Object> config) {}

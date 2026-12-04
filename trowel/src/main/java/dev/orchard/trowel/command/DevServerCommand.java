@@ -159,7 +159,7 @@ public class DevServerCommand implements Callable<Integer> {
         @Option(names = {"--gateway-ssh-port"}, description = "SSH gateway port (default: 12222)", defaultValue = "12222")
         int gatewaySshPort = 12222;
 
-        @Option(names = {"--provider"}, description = "Grove provider: qemu or container (default: qemu)", defaultValue = "qemu")
+        @Option(names = {"--provider"}, description = "Provider instance to make the default: qemu (qemu-local) or container (container) (default: qemu)", defaultValue = "qemu")
         String provider = "qemu";
 
         @Option(names = {"--no-gateway"}, description = "Start without the SSH gateway")
@@ -313,6 +313,7 @@ public class DevServerCommand implements Callable<Integer> {
                 return;
             }
             System.out.println(" ready!");
+            selectDefaultProvider(coreClient());
             provisionKey(coreClient());
         }
 
@@ -323,6 +324,27 @@ public class DevServerCommand implements Callable<Integer> {
 
         private String coreUrl() {
             return "http://localhost:" + corePort;
+        }
+
+        void selectDefaultProvider(OrchardClient client) {
+            String name = "container".equals(provider) ? "container" : "qemu-local";
+            try {
+                var instance = client.listProviders().stream()
+                    .filter(p -> name.equals(p.name()))
+                    .findFirst();
+                if (instance.isEmpty()) {
+                    System.out.println("  provider instance '" + name
+                        + "' not found; create it with trowel provider add");
+                    return;
+                }
+                if (instance.get().isDefault()) {
+                    return;
+                }
+                client.setDefaultProvider(instance.get().id());
+                System.out.println("  default provider instance: " + name);
+            } catch (Exception e) {
+                System.out.println("  could not select the default provider instance: " + e.getMessage());
+            }
         }
 
         void provisionKey(OrchardClient client) {
@@ -478,6 +500,7 @@ public class DevServerCommand implements Callable<Integer> {
                     }
                     return 1;
                 }
+                selectDefaultProvider(coreClient());
                 provisionKey(coreClient());
             }
 

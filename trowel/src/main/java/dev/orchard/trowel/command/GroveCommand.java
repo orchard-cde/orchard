@@ -66,6 +66,10 @@ public class GroveCommand implements Callable<Integer> {
             defaultValue = "auto")
         String spec;
 
+        @Option(names = {"-p", "--provider"},
+            description = "Provider instance (name or id) to plant on; defaults to the default instance")
+        String provider;
+
         @Override
         public Integer call() {
             try {
@@ -90,7 +94,7 @@ public class GroveCommand implements Callable<Integer> {
                     parent.parent.getAuthProvider()
                 );
 
-                GroveResponse grove = client.plantGrove(repositoryUrl, branch, name, machineSize, spec);
+                GroveResponse grove = client.plantGrove(repositoryUrl, branch, name, machineSize, spec, provider);
                 printGrove(grove);
 
                 System.out.println();
@@ -352,6 +356,8 @@ public class GroveCommand implements Callable<Integer> {
         boolean vm = "VM".equals(plot.kind());
         System.out.println(vm ? "  Plot (VM):" : "  Plot (container):");
         System.out.println("    State:     " + plot.state());
+        String providerLabel = plot.providerName() != null ? plot.providerName() : String.valueOf(plot.providerId());
+        System.out.println("    Provider:  " + providerLabel + " (" + (vm ? "vm" : "container") + ")");
         if (vm) {
             if (plot.host() != null) {
                 System.out.println("    Host:      " + plot.host()
