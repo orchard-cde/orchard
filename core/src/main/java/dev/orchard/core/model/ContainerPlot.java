@@ -14,8 +14,8 @@ import java.util.UUID;
 public record ContainerPlot(
     UUID id,
     UUID groveId,
-    String providerId,
-    String providerInstanceId,
+    UUID providerId,
+    String providerHandle,
     PlotState state,
     Instant plantedAt,
     Instant readyAt,
@@ -31,13 +31,13 @@ public record ContainerPlot(
 
     @Override
     public ContainerPlot withState(PlotState newState) {
-        return new ContainerPlot(id, groveId, providerId, providerInstanceId, newState, plantedAt,
+        return new ContainerPlot(id, groveId, providerId, providerHandle, newState, plantedAt,
             newState == PlotState.ROOTED ? Instant.now() : readyAt,
             workspacePath, runtime, spec, remoteUser);
     }
 
     public ContainerPlot withRemoteUser(String newRemoteUser) {
-        return new ContainerPlot(id, groveId, providerId, providerInstanceId, state, plantedAt, readyAt,
+        return new ContainerPlot(id, groveId, providerId, providerHandle, state, plantedAt, readyAt,
             workspacePath, runtime, spec, newRemoteUser);
     }
 }

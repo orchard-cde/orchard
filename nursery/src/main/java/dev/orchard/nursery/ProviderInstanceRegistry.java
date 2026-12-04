@@ -38,7 +38,11 @@ public class ProviderInstanceRegistry implements AutoCloseable {
     private final Object writeLock = new Object();
 
     public ProviderInstanceRegistry(ProviderFactory factory) {
-        this(factory, DEFAULT_CLOSE_GRACE, Executors.newSingleThreadScheduledExecutor(
+        this(factory, DEFAULT_CLOSE_GRACE);
+    }
+
+    public ProviderInstanceRegistry(ProviderFactory factory, Duration closeGrace) {
+        this(factory, closeGrace, Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("provider-closer").daemon().factory()));
     }
 

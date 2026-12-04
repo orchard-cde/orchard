@@ -282,7 +282,6 @@ public class DevServerCommand implements Callable<Integer> {
             command.add(binary.toString());
             command.add("--spring.profiles.active=devserver");
             command.add("--server.port=" + corePort);
-            command.add("--orchard.nursery.provider=" + provider);
             command.add("--orchard.gateway.ssh-port=" + gatewaySshPort);
 
             String cultivatorId = resolveCultivatorId();

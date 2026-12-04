@@ -10,7 +10,7 @@ import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.DevcontainerCli;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.OrchardApplication;
 import dev.orchard.vine.ContainerLabels;
 import org.junit.jupiter.api.AfterAll;
@@ -67,7 +67,7 @@ class ContainerGroveE2ETest {
     private TestRestTemplate restTemplate;
 
     @Autowired
-    private ProviderRegistry providers;
+    private ProviderInstanceRegistry providers;
 
     @Autowired
     private DevcontainerCli devcontainerCli;
@@ -126,7 +126,7 @@ class ContainerGroveE2ETest {
         assertThat(flourishing.plot().providerId()).as("flourishing: provider").isEqualTo("container");
         assertThat(flourishing.fruits()).as("flourishing: fruits").isNotEmpty();
         ContainerPlot plot = containerPlot(flourishing, PlotState.ROOTED);
-        GroveProvider provider = providers.require(plot.providerId());
+        GroveProvider provider = providers.provider(plot.providerId());
 
         assertThat(provider.vine(plot).commands().execute("cat /etc/os-release"))
             .as("vine: os-release").contains("NAME=");

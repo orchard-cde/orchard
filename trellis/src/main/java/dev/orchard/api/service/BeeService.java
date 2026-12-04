@@ -8,7 +8,7 @@ import dev.orchard.apiary.BeeKeeper;
 import dev.orchard.apiary.BeeKeeperRegistry;
 import dev.orchard.core.model.*;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.roots.entity.BeeEntity;
 import dev.orchard.roots.entity.FruitEntity;
@@ -39,19 +39,19 @@ public class BeeService {
     private final GroveRepository groveRepository;
     private final CredentialResolver credentialResolver;
     private final ApplicationEventPublisher eventPublisher;
-    private final ProviderRegistry providerRegistry;
+    private final ProviderInstanceRegistry registry;
     private final FruitRepository fruitRepository;
 
     public BeeService(BeeKeeperRegistry beeKeeperRegistry, BeeRepository beeRepository,
             GroveRepository groveRepository, CredentialResolver credentialResolver,
-            ApplicationEventPublisher eventPublisher, ProviderRegistry providerRegistry,
+            ApplicationEventPublisher eventPublisher, ProviderInstanceRegistry registry,
             FruitRepository fruitRepository) {
         this.beeKeeperRegistry = beeKeeperRegistry;
         this.beeRepository = beeRepository;
         this.groveRepository = groveRepository;
         this.credentialResolver = credentialResolver;
         this.eventPublisher = eventPublisher;
-        this.providerRegistry = providerRegistry;
+        this.registry = registry;
         this.fruitRepository = fruitRepository;
     }
 
@@ -74,7 +74,6 @@ public class BeeService {
         Map<String, String> mergedConfig = new HashMap<>(configOverrides);
         mergedConfig.putAll(credentials);
 
-        String workspaceRoot = workspaceRootFor(groveEntity);
         BeeSpec spec = new BeeSpec(request.beeType(), request.version(), mergedConfig);
         Bee bee = Bee.hatching(groveId, spec);
 
@@ -85,11 +84,10 @@ public class BeeService {
 
         final Bee beeToProvision = bee;
         final BeeKeeper keeper = beeKeeper;
-        final CommandRunner runner = commandRunnerFor(groveEntity.plot());
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                CompletableFuture.runAsync(() -> provisionBee(beeToProvision, keeper, runner, workspaceRoot));
+                CompletableFuture.runAsync(() -> provisionBee(beeToProvision, keeper, groveEntity));
             }
         });
 
@@ -128,17 +126,20 @@ public class BeeService {
                 log.warn("Grove {} not found for bee {}, cannot wake", bee.groveId(), beeId);
                 return bee;
             }
-            CommandRunner runner = reachableRunnerFor(groveEntity);
-            if (runner == null) {
+            if (!isReachable(groveEntity)) {
                 log.warn("Grove {} is not reachable for bee {}, cannot wake", bee.groveId(), beeId);
                 return bee;
             }
 
-            String workspaceRoot = workspaceRootFor(groveEntity);
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    CompletableFuture.runAsync(() -> releaseBee(bee, keeper, runner, workspaceRoot));
+                    CompletableFuture.runAsync(() -> releaseBee(bee, keeper,
+                            commandRunnerFor(groveEntity.plot()), workspaceRootFor(groveEntity)).join())
+                        .exceptionally(ex -> {
+                            log.error("Waking bee {} failed", beeId, ex);
+                            return null;
+                        });
                 }
             });
 
@@ -239,10 +240,14 @@ public class BeeService {
                 + "removal was attempted; state now: " + entity.getState());
     }
 
-    private void provisionBee(Bee bee, BeeKeeper keeper, CommandRunner runner, String workspaceRoot) {
-        BeeSpec spec = bee.spec();
-        installBee(bee, keeper, spec, runner, workspaceRoot)
-            .thenCompose(releasedBee -> releaseBee(releasedBee, keeper, runner, workspaceRoot))
+    private void provisionBee(Bee bee, BeeKeeper keeper, GroveEntity groveEntity) {
+        CompletableFuture.completedFuture(groveEntity)
+            .thenCompose(grove -> {
+                CommandRunner runner = commandRunnerFor(grove.plot());
+                String workspaceRoot = workspaceRootFor(grove);
+                return installBee(bee, keeper, bee.spec(), runner, workspaceRoot)
+                    .thenCompose(installedBee -> releaseBee(installedBee, keeper, runner, workspaceRoot));
+            })
             .exceptionally(ex -> {
                 log.error("Bee provisioning failed for bee {}", bee.id(), ex);
                 updateBeeState(bee.id(), BeeState.SMOKED, bee.state());
@@ -333,20 +338,18 @@ public class BeeService {
         }
     }
 
+    private static boolean isReachable(GroveEntity groveEntity) {
+        return groveEntity.getState() == GroveState.FLOURISHING
+            && groveEntity.plot().state() == PlotState.ROOTED;
+    }
+
     private CommandRunner reachableRunnerFor(GroveEntity groveEntity) {
-        if (groveEntity.getState() != GroveState.FLOURISHING) {
-            return null;
-        }
-        Plot plot = groveEntity.plot();
-        if (plot.state() != PlotState.ROOTED) {
-            return null;
-        }
-        return commandRunnerFor(plot);
+        return isReachable(groveEntity) ? commandRunnerFor(groveEntity.plot()) : null;
     }
 
     private String workspaceRootFor(GroveEntity groveEntity) {
         return switch (groveEntity.plot()) {
-            case VmPlot vm -> providerRegistry.require(vm.providerId()).workspacePath(vm);
+            case VmPlot vm -> registry.provider(vm.providerId()).workspacePath(vm);
             case ContainerPlot container -> fruitRepository.findByGroveId(groveEntity.getId()).stream()
                 .findFirst()
                 .map(FruitEntity::toModel)
@@ -356,7 +359,7 @@ public class BeeService {
     }
 
     private CommandRunner commandRunnerFor(Plot plot) {
-        GroveProvider provider = providerRegistry.require(plot.providerId());
+        GroveProvider provider = registry.provider(plot.providerId());
         return provider.vine(plot).commands();
     }
 }

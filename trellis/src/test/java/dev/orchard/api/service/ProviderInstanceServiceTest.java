@@ -236,20 +236,6 @@ class ProviderInstanceServiceTest {
             .containsExactly("alpha", "mid", "zeta");
     }
 
-    @Test
-    void onReady_putsEveryRow() {
-        ProviderInstance first = stored("first");
-        ProviderInstance second = stored("second");
-        when(repository.findAll()).thenReturn(List.of(
-            ProviderInstanceEntity.fromModel(first), ProviderInstanceEntity.fromModel(second)));
-
-        service.onReady();
-
-        verify(registry).put(first);
-        verify(registry).put(second);
-        verifyNoMoreInteractions(registry);
-    }
-
     private static AtomicReference<TransactionSynchronization> captureSynchronization(
             MockedStatic<TransactionSynchronizationManager> tsm) {
         AtomicReference<TransactionSynchronization> captured = new AtomicReference<>();

@@ -65,7 +65,7 @@ class QemuGroveProviderTest {
             .build();
 
         DevcontainerCliConfig cliConfig = new DevcontainerCliConfig("0.75.0", 600, 60);
-        provider = new QemuGroveProvider(config, cliConfig, new FruitGrower());
+        provider = new QemuGroveProvider(UUID.randomUUID(), "test", config, cliConfig, new FruitGrower());
     }
 
     @AfterEach
@@ -89,9 +89,8 @@ class QemuGroveProviderTest {
     }
 
     @Test
-    void type_isQemuLocal_andTheProviderIdDerivesFromIt() {
+    void type_isQemuLocal() {
         assertThat(provider.type()).isEqualTo(ProviderType.QEMU_LOCAL);
-        assertThat(provider.getProviderId()).isEqualTo("qemu-local");
     }
 
     @Test
@@ -107,14 +106,14 @@ class QemuGroveProviderTest {
             .sshKeyPath(tempDir.resolve("orchard_ed25519"))
             .build();
         QemuGroveProvider p = new QemuGroveProvider(
-            config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower());
+            UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower());
 
         p.reattachSurvivingVms(); // must not throw
     }
 
     @Test
     void runtime_vmPlot_isDocker() {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
 
         assertThat(provider.execTarget(plot).runtime()).isEqualTo(ContainerRuntime.DOCKER);
     }
@@ -122,7 +121,7 @@ class QemuGroveProviderTest {
     @Test
     void reattachSurvivingVms_alivePidMatchingVm_seedlingBecomesInspectable() throws IOException {
         // Directory must be named after plot.id(), matching what plantSubstrate() writes
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Path vmDir = tempDir.resolve(plot.id().toString());
         Files.createDirectories(vmDir);
         // A live process whose command line identifies it as this plot's VM (as QEMU's would,
@@ -141,7 +140,7 @@ class QemuGroveProviderTest {
         // PID reuse: the recorded PID is alive but now belongs to an unrelated process, not this
         // plot's QEMU VM. It must NOT be adopted — otherwise inspect()/uproot() would act on,
         // and uproot() would destroyForcibly(), a process that isn't ours.
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Path vmDir = tempDir.resolve(plot.id().toString());
         Files.createDirectories(vmDir);
         Process unrelated = startAliveProcessTaggedWith("some-other-unrelated-process");
@@ -155,7 +154,7 @@ class QemuGroveProviderTest {
 
     @Test
     void reattachSurvivingVms_deadPid_seedlingRemainsWithered() throws IOException, InterruptedException {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Path vmDir = tempDir.resolve(plot.id().toString());
         Files.createDirectories(vmDir);
 
@@ -173,7 +172,7 @@ class QemuGroveProviderTest {
 
     @Test
     void reattachSurvivingVms_malformedPidFile_skipsEntry() throws IOException {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Path vmDir = tempDir.resolve(plot.id().toString());
         Files.createDirectories(vmDir);
         Files.writeString(vmDir.resolve("qemu.pid"), "not-a-number");
@@ -186,7 +185,7 @@ class QemuGroveProviderTest {
 
     @Test
     void reattachSurvivingVms_dirWithoutPidFile_skipsEntry() throws IOException {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Files.createDirectories(tempDir.resolve(plot.id().toString()));
 
         provider.reattachSurvivingVms(); // must not throw
@@ -197,8 +196,8 @@ class QemuGroveProviderTest {
 
     @Test
     void reattachSurvivingVms_multipleVms_reattachesOnlyAlive() throws IOException, InterruptedException {
-        VmPlot alivePlot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
-        VmPlot deadPlot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot alivePlot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
+        VmPlot deadPlot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
 
         Path aliveDir = tempDir.resolve(alivePlot.id().toString());
         Path deadDir = tempDir.resolve(deadPlot.id().toString());
@@ -224,7 +223,7 @@ class QemuGroveProviderTest {
 
     @Test
     void inspect_noEntryInMap_returnsWithered() {
-        VmPlot germinated = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot germinated = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         VmPlot plot = germinated.withEndpoint(
             new VmEndpoint(new ProviderHandle("some-id"), new Host("127.0.0.1"), germinated.sshPort()));
 
@@ -236,7 +235,7 @@ class QemuGroveProviderTest {
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"water", "dormant", "uproot", "inspect"})
     void ownedMethod_containerPlot_isRefusedOnTheCallingThread(String method) {
-        ContainerPlot container = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "docker-local",
+        ContainerPlot container = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             "c-1", PlotState.ROOTED, Instant.now(), null, Path.of("/tmp/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
         Runnable call = switch (method) {
@@ -249,7 +248,7 @@ class QemuGroveProviderTest {
 
         assertThatThrownBy(call::run)
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("qemu-local")
+            .hasMessageContaining(provider.name())
             .hasMessageContaining(container.id().toString());
     }
 
@@ -320,7 +319,7 @@ class QemuGroveProviderTest {
 
     private QemuGroveProvider providerWith(QemuCommands commands, Duration poweroffTimeout) {
         QemuConfig config = QemuConfig.builder().vmStoragePath(tempDir).build();
-        return new QemuGroveProvider(config, new DevcontainerCliConfig("0.75.0", 600, 60),
+        return new QemuGroveProvider(UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60),
             new FruitGrower(), commands, poweroffTimeout, new CountingInitializer());
     }
 
@@ -344,7 +343,7 @@ class QemuGroveProviderTest {
     }
 
     private QemuGroveProvider providerWith(QemuConfig config, QemuCommands commands, QemuEnvironmentInitializer init) {
-        return new QemuGroveProvider(config, new DevcontainerCliConfig("0.75.0", 600, 60),
+        return new QemuGroveProvider(UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60),
             new FruitGrower(), commands, Duration.ofSeconds(5), init);
     }
 
@@ -499,7 +498,7 @@ class QemuGroveProviderTest {
     }
 
     private static VmPlot newPlot() {
-        return VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        return VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
     }
 
     /** A one-minute poweroff timeout makes the forced-kill fallback unable to finish within the bound. */
@@ -695,7 +694,7 @@ class QemuGroveProviderTest {
      */
     @Test
     void uproot_noHandleRecorded_completesSuccessfully() {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
 
         assertThatCode(() -> provider.uproot(plot).join()).doesNotThrowAnyException();
     }
@@ -737,9 +736,9 @@ class QemuGroveProviderTest {
         };
         QemuConfig config = QemuConfig.builder().vmStoragePath(tempDir).build();
         QemuGroveProvider p = new QemuGroveProvider(
-            config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower(), neverExits,
-            Duration.ofSeconds(60), new CountingInitializer());
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+            UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower(),
+            neverExits, Duration.ofSeconds(60), new CountingInitializer());
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         p.plantSubstrate(plot).join();
 
         CompletableFuture<Void> result = p.uproot(plot);

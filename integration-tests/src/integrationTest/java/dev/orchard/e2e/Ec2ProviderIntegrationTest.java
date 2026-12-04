@@ -107,8 +107,8 @@ class Ec2ProviderIntegrationTest {
             keyPath
         );
 
-        provider = new Ec2GroveProvider(config, ops, waiter, new DevcontainerCliConfig("0.87.0", 0, 0),
-            new FruitGrower());
+        provider = new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter,
+            new DevcontainerCliConfig("0.87.0", 0, 0), new FruitGrower());
     }
 
     @AfterAll

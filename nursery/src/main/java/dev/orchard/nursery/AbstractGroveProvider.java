@@ -44,14 +44,31 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
 
     protected final ExecutorService executor;
 
+    private final UUID id;
+
+    private final String name;
+
     private final Class<P> plotType;
 
     private final FruitGrower fruitGrower;
 
-    protected AbstractGroveProvider(Class<P> plotType, ExecutorService executor, FruitGrower fruitGrower) {
+    protected AbstractGroveProvider(UUID id, String name, Class<P> plotType, ExecutorService executor,
+                                    FruitGrower fruitGrower) {
+        this.id = id;
+        this.name = name;
         this.plotType = plotType;
         this.executor = executor;
         this.fruitGrower = fruitGrower;
+    }
+
+    @Override
+    public final UUID id() {
+        return id;
+    }
+
+    @Override
+    public final String name() {
+        return name;
     }
 
     /** Stops accepting work and lets in-flight work finish. */
@@ -69,20 +86,20 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
         if (resource == null) {
             return;
         }
-        Thread.ofVirtual().name(getProviderId() + "-close").start(() -> {
+        Thread.ofVirtual().name(name() + "-close").start(() -> {
             try {
                 if (!executor.awaitTermination(limit.toMillis(), TimeUnit.MILLISECONDS)) {
                     log.warn("{}: in-flight work did not finish within {}; releasing resources anyway",
-                        getProviderId(), limit);
+                        name(), limit);
                 }
             } catch (InterruptedException e) {
-                log.warn("{}: interrupted while draining; releasing resources now", getProviderId());
+                log.warn("{}: interrupted while draining; releasing resources now", name());
                 Thread.currentThread().interrupt();
             }
             try {
                 resource.close();
             } catch (Exception e) {
-                log.warn("{}: failed to release resources", getProviderId(), e);
+                log.warn("{}: failed to release resources", name(), e);
             }
         });
     }
@@ -100,7 +117,7 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
     protected final P narrow(Plot plot) {
         if (!plotType.isInstance(plot)) {
             throw new IllegalArgumentException(
-                getProviderId() + " cannot operate on " + plot.getClass().getSimpleName() + " " + plot.id());
+                name() + " cannot operate on " + plot.getClass().getSimpleName() + " " + plot.id());
         }
         return plotType.cast(plot);
     }
@@ -125,7 +142,7 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
                 return ready(plot, launched).withState(PlotState.ROOTED);
             } catch (Exception e) {
                 log.error("Failed to plant plot {} via {}{}",
-                    plot.id(), getProviderId(), failureContext(launched), e);
+                    plot.id(), name(), failureContext(launched), e);
                 return plot.withState(PlotState.BLIGHTED);
             }
         }, executor);

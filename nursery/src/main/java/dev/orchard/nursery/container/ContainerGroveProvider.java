@@ -44,10 +44,16 @@ public class ContainerGroveProvider extends AbstractGroveProvider<ContainerPlot,
     private final ContainerConfig config;
     private final ContainerCommandRunner engine;
 
-    public ContainerGroveProvider(ContainerConfig config, FruitGrower fruitGrower, ContainerCommandRunner engine) {
-        super(ContainerPlot.class, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
+    public ContainerGroveProvider(UUID id, String name, ContainerConfig config, FruitGrower fruitGrower,
+                                  ContainerCommandRunner engine) {
+        super(id, name, ContainerPlot.class, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.engine = engine;
+    }
+
+    /** The engine endpoint this provider's container CLI talks to; null for the environment's engine. */
+    public String engineUrl() {
+        return config.engineUrl();
     }
 
     @Override
@@ -70,7 +76,7 @@ public class ContainerGroveProvider extends AbstractGroveProvider<ContainerPlot,
     @Override
     protected ContainerPlot draft(UUID groveId, SeedlingSpec spec) {
         UUID id = UUID.randomUUID();
-        return new ContainerPlot(id, groveId, getProviderId(), null, PlotState.GERMINATING,
+        return new ContainerPlot(id, groveId, id(), null, PlotState.GERMINATING,
             Instant.now(), null, plotRoot(id).resolve(id.toString()), null,
             new ContainerSpec(spec.cpuCores(), spec.memoryMb()), null);
     }

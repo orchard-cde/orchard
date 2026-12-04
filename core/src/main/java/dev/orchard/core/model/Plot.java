@@ -24,13 +24,11 @@ public sealed interface Plot permits VmPlot, ContainerPlot {
 
     UUID groveId();
 
-    /**
-     * The id of the provider this plot was handed to; never null.
-     */
-    String providerId();
+    /** The id of the provider instance that owns this plot; never null. */
+    UUID providerId();
 
     /** The provider's own handle: an EC2 instance id, a container id. */
-    String providerInstanceId();
+    String providerHandle();
 
     PlotState state();
 

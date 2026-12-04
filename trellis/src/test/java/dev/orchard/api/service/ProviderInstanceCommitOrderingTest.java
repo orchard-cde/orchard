@@ -27,7 +27,6 @@ class ProviderInstanceCommitOrderingTest {
         registry.add("spring.datasource.url",
                 () -> "jdbc:h2:mem:orchard-provider-instance-ordering-" + System.nanoTime());
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
-        registry.add("orchard.nursery.provider", () -> "none");
         registry.add("orchard.security.oauth2.enabled", () -> "false");
     }
 

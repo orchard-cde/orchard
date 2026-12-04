@@ -8,9 +8,10 @@ import dev.orchard.api.service.SecretService;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Grove;
+import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.Seed;
 import dev.orchard.core.model.VmPlot;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -28,21 +29,22 @@ public class GroveController {
     private final GroveService groveService;
     private final GatewayGroveService gatewayGroveService;
     private final SecretService secretService;
-    private final ProviderRegistry providerRegistry;
+    private final ProviderInstanceRegistry registry;
 
     public GroveController(GroveService groveService, GatewayGroveService gatewayGroveService,
-                           SecretService secretService, ProviderRegistry providerRegistry) {
+                           SecretService secretService, ProviderInstanceRegistry registry) {
         this.groveService = groveService;
         this.gatewayGroveService = gatewayGroveService;
         this.secretService = secretService;
-        this.providerRegistry = providerRegistry;
+        this.registry = registry;
     }
 
     private GroveResponse toResponse(Grove grove) {
         return GroveResponse.fromModel(
             grove,
             gatewayGroveService.connectionString(grove).orElse(null),
-            secretService.missingFor(grove.cultivatorId(), primarySeed(grove)));
+            secretService.missingFor(grove.cultivatorId(), primarySeed(grove)),
+            id -> registry.get(id).map(ProviderInstance::name));
     }
 
     private static Seed primarySeed(Grove grove) {
@@ -110,7 +112,7 @@ public class GroveController {
                 }
 
                 String hostName = "orchard-" + grove.name().replaceAll("[^a-zA-Z0-9-]", "-");
-                String identityFileLine = providerRegistry.require(vm.providerId()).sshKeyPath()
+                String identityFileLine = registry.provider(vm.providerId()).sshKeyPath()
                     .map(key -> "  IdentityFile " + key + "\n")
                     .orElse("");
                 String sshConfig = String.format("""

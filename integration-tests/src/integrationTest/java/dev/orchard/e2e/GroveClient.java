@@ -11,7 +11,7 @@ import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.DevcontainerCli;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.ShellQuote;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -192,11 +192,11 @@ final class GroveClient {
     /** A grove's primary fruit as persisted, with the provider and plot that host it. */
     record PrimaryFruit(GroveProvider provider, Plot plot, UUID fruitId, String containerId) {
 
-        static PrimaryFruit of(GroveService groveService, ProviderRegistry providers, UUID groveId) {
+        static PrimaryFruit of(GroveService groveService, ProviderInstanceRegistry providers, UUID groveId) {
             Grove grove = groveService.getGrove(groveId).orElseThrow();
             Fruit fruit = grove.fruits().getFirst();
             assertThat(fruit.remoteUser()).as("fruit remote user").isNotBlank();
-            return new PrimaryFruit(providers.require(grove.plot().providerId()), grove.plot(), fruit.id(),
+            return new PrimaryFruit(providers.provider(grove.plot().providerId()), grove.plot(), fruit.id(),
                 fruit.containerId());
         }
     }

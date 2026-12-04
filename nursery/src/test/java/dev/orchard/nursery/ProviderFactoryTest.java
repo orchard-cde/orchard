@@ -23,4 +23,16 @@ class ProviderFactoryTest {
         assertThat(built).isInstanceOf(AutoCloseable.class);
         ((AutoCloseable) built).close();
     }
+
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void build_eachType_carriesTheInstanceIdAndName(ProviderType type) throws Exception {
+        ProviderInstance instance = ProviderInstance.create("p", type, TestProviderConfigs.full(type));
+
+        GroveProvider built = factory.build(instance);
+
+        assertThat(built.id()).isEqualTo(instance.id());
+        assertThat(built.name()).isEqualTo("p");
+        ((AutoCloseable) built).close();
+    }
 }

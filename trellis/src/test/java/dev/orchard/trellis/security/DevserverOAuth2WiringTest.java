@@ -28,10 +28,6 @@ class DevserverOAuth2WiringTest {
         registry.add("spring.datasource.url",
                 () -> "jdbc:h2:mem:orchard-devserver-test-" + System.nanoTime());
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
-        // This test only exercises OAuth2 wiring, not VM lifecycle. Disabling the
-        // qemu provider skips QemuStartupRunner, which otherwise fails startup on
-        // machines/CI runners without qemu binaries installed.
-        registry.add("orchard.nursery.provider", () -> "none");
         registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> "http://localhost:7779");
     }
 

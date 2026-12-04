@@ -4,7 +4,7 @@ import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.repository.GroveRepository;
 import org.slf4j.Logger;
@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 @Component
@@ -27,15 +28,15 @@ public class GroveReconciler implements ApplicationRunner {
     private static final int DORMANT_TIMEOUT_MULTIPLIER = 6;
 
     private final GroveRepository groveRepository;
-    private final ProviderRegistry registry;
+    private final ProviderInstanceRegistry registry;
     private final Duration inspectTimeout;
 
     @Autowired
-    public GroveReconciler(GroveRepository groveRepository, ProviderRegistry registry) {
+    public GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry) {
         this(groveRepository, registry, Duration.ofSeconds(10));
     }
 
-    GroveReconciler(GroveRepository groveRepository, ProviderRegistry registry, Duration inspectTimeout) {
+    GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry, Duration inspectTimeout) {
         this.groveRepository = groveRepository;
         this.registry = registry;
         this.inspectTimeout = inspectTimeout;
@@ -122,11 +123,11 @@ public class GroveReconciler implements ApplicationRunner {
     }
 
     private boolean reconcileDormant(GroveEntity grove) {
-        String providerId = null;
+        UUID providerId = null;
         try {
             Plot plot = grove.plot();
             providerId = plot.providerId();
-            GroveProvider provider = registry.require(providerId);
+            GroveProvider provider = registry.provider(providerId);
             Plot inspected = provider.inspect(plot)
                 .orTimeout(inspectTimeout.toMillis(), TimeUnit.MILLISECONDS).join();
             Plot dormant = inspected;
@@ -151,11 +152,11 @@ public class GroveReconciler implements ApplicationRunner {
     }
 
     private Plot inspect(GroveEntity grove) {
-        String providerId = null;
+        UUID providerId = null;
         try {
             Plot plot = grove.plot();
             providerId = plot.providerId();
-            return registry.require(providerId).inspect(plot)
+            return registry.provider(providerId).inspect(plot)
                 .orTimeout(inspectTimeout.toMillis(), TimeUnit.MILLISECONDS).join();
         } catch (Exception e) {
             log.error("Grove '{}' [{}] liveness inspection failed (provider '{}') — treating as unreachable",

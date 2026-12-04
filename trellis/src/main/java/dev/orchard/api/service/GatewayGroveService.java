@@ -11,7 +11,8 @@ import dev.orchard.core.model.FruitState;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.VmPlot;
-import dev.orchard.nursery.container.ContainerConfig;
+import dev.orchard.nursery.ProviderInstanceRegistry;
+import dev.orchard.nursery.container.ContainerGroveProvider;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -30,13 +31,13 @@ public class GatewayGroveService {
     private final SshPublicKeyService sshPublicKeyService;
     private final CultivatorService cultivatorService;
     private final GatewayAddress gatewayAddress;
-    private final ContainerConfig containerConfig;
+    private final ProviderInstanceRegistry registry;
 
     public GatewayGroveService(GroveService groveService, SshPublicKeyService sshPublicKeyService,
                                CultivatorService cultivatorService, GatewayAddress gatewayAddress,
-                               ContainerConfig containerConfig) {
+                               ProviderInstanceRegistry registry) {
         this.gatewayAddress = gatewayAddress;
-        this.containerConfig = containerConfig;
+        this.registry = registry;
         this.groveService = groveService;
         this.sshPublicKeyService = sshPublicKeyService;
         this.cultivatorService = cultivatorService;
@@ -106,9 +107,10 @@ public class GatewayGroveService {
             || fruit.state() != FruitState.RIPE || fruit.containerId() == null) {
             return Optional.empty();
         }
+        String engineUrl = ((ContainerGroveProvider) registry.provider(container.providerId())).engineUrl();
         return Optional.of(new GatewayGroveResponse(
             grove.id(), grove.cultivatorId(), grove.state().name(), "container",
             null, null, container.runtime(), fruit.containerId(),
-            fruit.remoteUser(), fruit.workspaceFolder(), containerConfig.engineUrl()));
+            fruit.remoteUser(), fruit.workspaceFolder(), engineUrl));
     }
 }

@@ -12,7 +12,9 @@ import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.core.model.ProviderInstance;
+import dev.orchard.core.model.ProviderType;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -54,7 +56,9 @@ class GroveControllerTest {
     private SecretService secretService;
 
     @MockitoBean
-    private ProviderRegistry providerRegistry;
+    private ProviderInstanceRegistry registry;
+
+    private static final UUID QEMU_ID = UUID.fromString("7ea09182-b324-45d6-8f02-6d7e8f900112");
 
     @Test
     void getGrove_includesMissingSecrets() throws Exception {
@@ -83,10 +87,35 @@ class GroveControllerTest {
     }
 
     @Test
+    void getGrove_plotCarriesTheOwningInstancesName() throws Exception {
+        Grove grove = grove().withPlot(vmPlot(UUID.randomUUID(), "10.0.0.5"));
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
+        when(registry.get(QEMU_ID)).thenReturn(Optional.of(new ProviderInstance(QEMU_ID, "qemu-local",
+            ProviderType.QEMU_LOCAL, java.util.Map.of(), true, 1, Instant.EPOCH, Instant.EPOCH)));
+
+        mockMvc.perform(get("/api/groves/{groveId}", grove.id()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.plot.providerId").value(QEMU_ID.toString()))
+            .andExpect(jsonPath("$.plot.providerName").value("qemu-local"));
+    }
+
+    @Test
+    void getGrove_deletedInstance_providerNameIsNull() throws Exception {
+        Grove grove = grove().withPlot(vmPlot(UUID.randomUUID(), "10.0.0.5"));
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
+        when(registry.get(QEMU_ID)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/groves/{groveId}", grove.id()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.plot.providerId").value(QEMU_ID.toString()))
+            .andExpect(jsonPath("$.plot.providerName").doesNotExist());
+    }
+
+    @Test
     void sshConfig_containerPlot_returns409() throws Exception {
         Grove grove = grove();
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove.withPlot(
-            new ContainerPlot(UUID.randomUUID(), grove.id(), "docker", "c-1", PlotState.ROOTED,
+            new ContainerPlot(UUID.randomUUID(), grove.id(), UUID.randomUUID(), "c-1", PlotState.ROOTED,
                 Instant.now(), Instant.now(), Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN,
                 new ContainerSpec(2, 4096), null))));
 
@@ -120,7 +149,7 @@ class GroveControllerTest {
     private void stubProviderKey(Optional<Path> key) {
         GroveProvider provider = org.mockito.Mockito.mock(GroveProvider.class);
         when(provider.sshKeyPath()).thenReturn(key);
-        when(providerRegistry.require("qemu")).thenReturn(provider);
+        when(registry.provider(QEMU_ID)).thenReturn(provider);
     }
 
     @Test
@@ -169,7 +198,7 @@ class GroveControllerTest {
     }
 
     private static VmPlot vmPlot(UUID groveId, String host) {
-        return new VmPlot(UUID.randomUUID(), groveId, "qemu", "vm-1", PlotState.ROOTED,
+        return new VmPlot(UUID.randomUUID(), groveId, QEMU_ID, "vm-1", PlotState.ROOTED,
             Instant.now(), Instant.now(), host, 2222, List.of(), VmSpec.small());
     }
 }

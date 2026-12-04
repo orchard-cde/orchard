@@ -14,7 +14,7 @@ import dev.orchard.core.model.VmSpec;
 import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ExecTarget;
 import dev.orchard.trellis.OrchardApplication;
@@ -65,7 +65,7 @@ class FruitGrowerIT {
     private static final String FEATURE_USERNAME = "orchard";
 
     @Autowired
-    private ProviderRegistry providerRegistry;
+    private ProviderInstanceRegistry providerRegistry;
 
     @Autowired
     private FruitGrower fruitGrower;
@@ -78,8 +78,8 @@ class FruitGrowerIT {
 
     @BeforeAll
     void plantSeedling() {
-        provider = providerRegistry.getDefault();
-        assertThat(provider.getProviderId())
+        provider = providerRegistry.provider(providerRegistry.defaultInstance().orElseThrow().id());
+        assertThat(provider.name())
             .as("Default provider must be qemu-local for this IT")
             .isEqualTo("qemu-local");
 

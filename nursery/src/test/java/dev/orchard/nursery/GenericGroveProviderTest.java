@@ -69,7 +69,7 @@ class GenericGroveProviderTest {
 
         assertThatThrownBy(() -> provider.plantSubstrate(vmPlot))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("container-test")
+            .hasMessageContaining(provider.name())
             .hasMessageContaining(vmPlot.id().toString());
     }
 
@@ -131,7 +131,7 @@ class GenericGroveProviderTest {
         for (Plot plot : new Plot[] {first, second}) {
             assertThat(plot).isInstanceOf(ContainerPlot.class);
             assertThat(plot.state()).isEqualTo(PlotState.GERMINATING);
-            assertThat(plot.providerId()).isEqualTo("container-test");
+            assertThat(plot.providerId()).isEqualTo(provider.id());
             assertThat(plot.groveId()).isEqualTo(groveId);
             assertThat(plot.id()).isNotNull();
         }
@@ -165,17 +165,12 @@ class GenericGroveProviderTest {
         final AtomicReference<String> failureContextArgument = new AtomicReference<>();
 
         ContainerTestProvider(ExecutorService executor, FruitGrower fruitGrower) {
-            super(ContainerPlot.class, executor, fruitGrower);
+            super(UUID.randomUUID(), "test", ContainerPlot.class, executor, fruitGrower);
         }
 
         @Override
         public ProviderType type() {
             return ProviderType.QEMU_LOCAL;
-        }
-
-        @Override
-        public String getProviderId() {
-            return "container-test";
         }
 
         @Override
@@ -205,7 +200,7 @@ class GenericGroveProviderTest {
 
         @Override
         protected ContainerPlot draft(UUID groveId, SeedlingSpec seedlingSpec) {
-            return new ContainerPlot(UUID.randomUUID(), groveId, getProviderId(), null,
+            return new ContainerPlot(UUID.randomUUID(), groveId, id(), null,
                 PlotState.GERMINATING, Instant.now(), null, Path.of("/tmp/orchard-ws"),
                 ContainerRuntime.PODMAN, new ContainerSpec(seedlingSpec.cpuCores(), seedlingSpec.memoryMb()), null);
         }

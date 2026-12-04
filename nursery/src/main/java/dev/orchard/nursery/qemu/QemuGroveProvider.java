@@ -59,18 +59,18 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
      */
     public record QemuLaunch(int sshPort) {}
 
-    public QemuGroveProvider(QemuConfig config, DevcontainerCliConfig devcontainerCliConfig,
-                                FruitGrower fruitGrower) {
-        this(config, devcontainerCliConfig, fruitGrower,
+    public QemuGroveProvider(UUID id, String name, QemuConfig config,
+                             DevcontainerCliConfig devcontainerCliConfig, FruitGrower fruitGrower) {
+        this(id, name, config, devcontainerCliConfig, fruitGrower,
             new DefaultQemuCommands(config, devcontainerCliConfig), Duration.ofSeconds(60),
             new QemuEnvironmentInitializer());
     }
 
-    /** Test seam. Production callers use the three-arg constructor. */
-    QemuGroveProvider(QemuConfig config, DevcontainerCliConfig devcontainerCliConfig,
-                         FruitGrower fruitGrower, QemuCommands commands, Duration poweroffTimeout,
-                         QemuEnvironmentInitializer initializer) {
-        super(Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
+    /** Test seam. Production callers use the five-arg constructor. */
+    QemuGroveProvider(UUID id, String name, QemuConfig config, DevcontainerCliConfig devcontainerCliConfig,
+                      FruitGrower fruitGrower, QemuCommands commands, Duration poweroffTimeout,
+                      QemuEnvironmentInitializer initializer) {
+        super(id, name, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.runningVms = new ConcurrentHashMap<>();
         this.commands = commands;

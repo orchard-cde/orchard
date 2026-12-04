@@ -31,11 +31,13 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface GroveProvider {
 
-    ProviderType type();
+    /** The id of the provider instance this provider was built from. */
+    UUID id();
 
-    default String getProviderId() {
-        return type().id();
-    }
+    /** The provider instance's name. */
+    String name();
+
+    ProviderType type();
 
     boolean isAvailable();
 

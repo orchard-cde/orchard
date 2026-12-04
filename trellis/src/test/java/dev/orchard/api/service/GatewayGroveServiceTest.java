@@ -19,27 +19,28 @@ import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.SshPublicKey;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
-import dev.orchard.nursery.container.ContainerConfig;
+import dev.orchard.nursery.ProviderInstanceRegistry;
+import dev.orchard.nursery.container.ContainerGroveProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class GatewayGroveServiceTest {
 
-    private static final ContainerConfig CONTAINER_CONFIG =
-        new ContainerConfig(Path.of("/tmp/plots"), "unix:///run/podman/podman.sock", null);
+    private static final UUID CONTAINER_ID = UUID.fromString("5d1e7c0a-9b2f-4c3d-8e4f-6a7b8c9d0e1f");
 
     private static final String KEY =
         "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINu3uCEBEcYqqjErEWRewbGZw8qrfWt/0inp+HfZR7MR test@orchard.dev";
@@ -47,18 +48,27 @@ class GatewayGroveServiceTest {
     @Mock private GroveService groveService;
     @Mock private SshPublicKeyService sshPublicKeyService;
     @Mock private CultivatorService cultivatorService;
+    @Mock private ProviderInstanceRegistry registry;
 
     private GatewayGroveService service;
 
     @BeforeEach
     void setUp() {
+        ContainerGroveProvider container = containerProvider("unix:///run/podman/podman.sock");
+        lenient().when(registry.provider(CONTAINER_ID)).thenReturn(container);
         service = new GatewayGroveService(groveService, sshPublicKeyService, cultivatorService,
-            new GatewayAddress("localhost", 2222), CONTAINER_CONFIG);
+            new GatewayAddress("localhost", 2222), registry);
+    }
+
+    private static ContainerGroveProvider containerProvider(String engineUrl) {
+        ContainerGroveProvider provider = mock(ContainerGroveProvider.class);
+        lenient().when(provider.engineUrl()).thenReturn(engineUrl);
+        return provider;
     }
 
     private static Grove routableGrove(UUID groveId, UUID cultivatorId) {
         VmPlot plot = new VmPlot(
-            UUID.randomUUID(), groveId, "qemu", "inst-1", PlotState.ROOTED, Instant.now(), Instant.now(),
+            UUID.randomUUID(), groveId, UUID.randomUUID(), "inst-1", PlotState.ROOTED, Instant.now(), Instant.now(),
             "127.0.0.1", 22, List.of(), VmSpec.small()
         );
         // Grove.plant() always mints its own random id, which would leave this grove's id
@@ -111,14 +121,14 @@ class GatewayGroveServiceTest {
 
     private static VmPlot vmPlot(PlotState state, String host) {
         return new VmPlot(
-            UUID.randomUUID(), UUID.randomUUID(), "qemu", "inst-1", state, Instant.now(), Instant.now(),
+            UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "inst-1", state, Instant.now(), Instant.now(),
             host, 22, List.of(), VmSpec.small()
         );
     }
 
     private static ContainerPlot containerPlot(PlotState state) {
         return new ContainerPlot(
-            UUID.randomUUID(), UUID.randomUUID(), "docker", "c-1", state, Instant.now(), Instant.now(),
+            UUID.randomUUID(), UUID.randomUUID(), CONTAINER_ID, "c-1", state, Instant.now(), Instant.now(),
             null, ContainerRuntime.PODMAN, new ContainerSpec(2, 2048)
         , null);
     }
@@ -163,6 +173,26 @@ class GatewayGroveServiceTest {
         assertThat(service.resolveRoute(container.id()).orElseThrow().engineUrl())
             .isEqualTo("unix:///run/podman/podman.sock");
         assertThat(service.resolveRoute(vmGroveId).orElseThrow().engineUrl()).isNull();
+    }
+
+    @Test
+    void containerRoute_engineUrlComesFromThePlotsInstance() {
+        UUID otherId = UUID.randomUUID();
+        ContainerGroveProvider other = containerProvider("tcp://other-engine:2375");
+        when(registry.provider(otherId)).thenReturn(other);
+        Fruit ripe = fruit(FruitState.RIPE, "abc123", "vscode", "/w");
+        Grove onDefault = containerGrove(GroveState.FLOURISHING, PlotState.ROOTED, ripe);
+        ContainerPlot otherPlot = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), otherId, "c-2",
+            PlotState.ROOTED, Instant.now(), Instant.now(), null, ContainerRuntime.DOCKER,
+            new ContainerSpec(2, 2048), null);
+        Grove onOther = groveWith(GroveState.FLOURISHING, otherPlot).withFruits(List.of(ripe));
+        when(groveService.getGrove(onDefault.id())).thenReturn(Optional.of(onDefault));
+        when(groveService.getGrove(onOther.id())).thenReturn(Optional.of(onOther));
+
+        assertThat(service.resolveRoute(onDefault.id()).orElseThrow().engineUrl())
+            .isEqualTo("unix:///run/podman/podman.sock");
+        assertThat(service.resolveRoute(onOther.id()).orElseThrow().engineUrl())
+            .isEqualTo("tcp://other-engine:2375");
     }
 
     @Test
@@ -221,7 +251,7 @@ class GatewayGroveServiceTest {
     @Test
     void connectionString_followsConfiguredGatewayAddress() {
         var custom = new GatewayGroveService(groveService, sshPublicKeyService, cultivatorService,
-            new GatewayAddress("gw.example.com", 12222), CONTAINER_CONFIG);
+            new GatewayAddress("gw.example.com", 12222), registry);
         Grove vm = groveWith(GroveState.FLOURISHING, vmPlot(PlotState.ROOTED, "127.0.0.1"));
 
         assertThat(custom.connectionString(vm)).contains("ssh -p 12222 " + vm.id() + "@gw.example.com");
@@ -299,7 +329,7 @@ class GatewayGroveServiceTest {
     void resolveRoute_emptyWhenPlotNotRooted() {
         UUID groveId = UUID.randomUUID();
         UUID cultivatorId = UUID.randomUUID();
-        VmPlot germinating = VmPlot.germinate(groveId, "qemu", SeedlingSpec.from(VmSpec.small()));
+        VmPlot germinating = VmPlot.germinate(groveId, UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Grove grove = Grove.plant(cultivatorId, "demo", "https://github.com/org/demo", "main")
             .withPlot(germinating)
             .withState(GroveState.GROWING);

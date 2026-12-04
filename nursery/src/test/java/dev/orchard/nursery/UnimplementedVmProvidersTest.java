@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import java.util.UUID;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -17,9 +18,9 @@ class UnimplementedVmProvidersTest {
 
     static Stream<Arguments> providers() {
         return Stream.of(
-            Arguments.of(new AzureVmGroveProvider(null, new FruitGrower()),
+            Arguments.of(new AzureVmGroveProvider(UUID.randomUUID(), "test", null, new FruitGrower()),
                 "Azure VM provider not yet implemented"),
-            Arguments.of(new GoogleComputeGroveProvider(null, new FruitGrower()),
+            Arguments.of(new GoogleComputeGroveProvider(UUID.randomUUID(), "test", null, new FruitGrower()),
                 "GCP Compute provider not yet implemented"));
     }
 

@@ -86,12 +86,12 @@ class QemuPlantTest {
     }
 
     private static VmPlot germinated() {
-        return VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        return VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
     }
 
     private QemuGroveProvider provider(QemuCommands commands) {
         QemuConfig config = QemuConfig.builder().vmStoragePath(vmStorage).build();
-        return new QemuGroveProvider(config, new DevcontainerCliConfig("0.80.0", 600, 60),
+        return new QemuGroveProvider(UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.80.0", 600, 60),
             new FruitGrower(), commands, java.time.Duration.ofSeconds(60),
             new QemuEnvironmentInitializer() {
                 @Override
@@ -198,7 +198,7 @@ class QemuPlantTest {
 
             assertThat(planted.id()).isEqualTo(reserved.id());
             assertThat(vmStorage.resolve(reserved.id().toString())).isDirectory();
-            assertThat(planted.providerInstanceId()).isEqualTo(reserved.id().toString());
+            assertThat(planted.providerHandle()).isEqualTo(reserved.id().toString());
             assertThat(provider.inspect(planted).join().state())
                 .as("inspect finds the live process only if runningVms is keyed on the plot id")
                 .isEqualTo(PlotState.ROOTED);

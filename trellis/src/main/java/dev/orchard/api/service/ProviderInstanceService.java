@@ -6,8 +6,6 @@ import dev.orchard.nursery.ProviderConfigurations;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.roots.entity.ProviderInstanceEntity;
 import dev.orchard.roots.repository.ProviderInstanceRepository;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,13 +67,6 @@ public class ProviderInstanceService {
     public void delete(UUID id) {
         repository.delete(find(id));
         afterCommit(() -> registry.remove(id));
-    }
-
-    @EventListener(ApplicationReadyEvent.class)
-    public void onReady() {
-        for (ProviderInstanceEntity entity : repository.findAll()) {
-            registry.put(entity.toModel());
-        }
     }
 
     private ProviderInstance saveAndRegister(ProviderInstance instance) {

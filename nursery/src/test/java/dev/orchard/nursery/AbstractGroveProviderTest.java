@@ -68,7 +68,7 @@ class AbstractGroveProviderTest {
     }
 
     private static VmPlot germinated() {
-        return VmPlot.germinate(UUID.randomUUID(), "test", SeedlingSpec.from(VmSpec.small()));
+        return VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
     }
 
     private record FakeLaunch(String instanceId, int port) {}
@@ -85,7 +85,11 @@ class AbstractGroveProviderTest {
         }
 
         RecordingProvider(ExecutorService executor, FruitGrower fruitGrower) {
-            super(executor, fruitGrower);
+            this(UUID.randomUUID(), executor, fruitGrower);
+        }
+
+        RecordingProvider(UUID id, ExecutorService executor, FruitGrower fruitGrower) {
+            super(id, "fake", executor, fruitGrower);
         }
 
         @Override
@@ -138,11 +142,6 @@ class AbstractGroveProviderTest {
         }
 
         @Override
-        public String getProviderId() {
-            return "fake";
-        }
-
-        @Override
         public boolean isAvailable() {
             return true;
         }
@@ -176,7 +175,7 @@ class AbstractGroveProviderTest {
         }
 
         NoHookProvider(ExecutorService executor, FruitGrower fruitGrower) {
-            super(executor, fruitGrower);
+            super(UUID.randomUUID(), "no-hook", executor, fruitGrower);
         }
 
         @Override
@@ -201,11 +200,6 @@ class AbstractGroveProviderTest {
         @Override
         public ProviderType type() {
             return ProviderType.QEMU_LOCAL;
-        }
-
-        @Override
-        public String getProviderId() {
-            return "no-hook";
         }
 
         @Override
@@ -256,6 +250,16 @@ class AbstractGroveProviderTest {
     }
 
     @Test
+    void reserve_stampsTheProviderIdOnThePlot() {
+        UUID id = UUID.randomUUID();
+        RecordingProvider provider = new RecordingProvider(id, executor, new FruitGrower());
+
+        Plot plot = provider.reserve(UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
+
+        assertThat(plot.providerId()).isEqualTo(id);
+    }
+
+    @Test
     void plantSubstrate_happyPath_runsStepsInOrder() {
         RecordingProvider provider = new RecordingProvider(executor);
 
@@ -272,7 +276,7 @@ class AbstractGroveProviderTest {
         VmPlot result = (VmPlot) provider.plantSubstrate(germinated()).join();
 
         assertThat(result.state()).isEqualTo(PlotState.ROOTED);
-        assertThat(result.providerInstanceId()).isEqualTo("fake-instance-1");
+        assertThat(result.providerHandle()).isEqualTo("fake-instance-1");
         assertThat(result.host()).isEqualTo("192.168.1.50");
         assertThat(result.sshPort()).isEqualTo(2200);
         assertThat(result.readyAt()).isNotNull();
@@ -309,7 +313,7 @@ class AbstractGroveProviderTest {
         VmPlot result = (VmPlot) provider.plantSubstrate(germinated()).join();
 
         assertThat(result.state()).isEqualTo(PlotState.ROOTED);
-        assertThat(result.providerInstanceId()).isEqualTo("no-hook-instance");
+        assertThat(result.providerHandle()).isEqualTo("no-hook-instance");
         assertThat(result.host()).isEqualTo("172.16.0.9");
         assertThat(result.sshPort()).isEqualTo(22);
     }
@@ -516,7 +520,7 @@ class AbstractGroveProviderTest {
     void vine_isAvailableBeforeTheSubstrateIsRoutable() {
         // A GERMINATING seedling has no endpoint yet. Obtaining a vine must not require one:
         // provisioning and diagnostic exec both run before the grove is routable (#215).
-        VmPlot germinating = VmPlot.germinate(UUID.randomUUID(), "test", SeedlingSpec.from(VmSpec.small()));
+        VmPlot germinating = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
 
         assertThat(germinating.state()).isEqualTo(PlotState.GERMINATING);
         assertThat(germinating.host()).isNull();
@@ -555,7 +559,7 @@ class AbstractGroveProviderTest {
         volatile String capturedThreadName;
 
         ThreadNameCapturingProvider(ExecutorService executor) {
-            super(executor, new FruitGrower());
+            super(UUID.randomUUID(), "test", executor, new FruitGrower());
         }
 
         @Override
@@ -581,11 +585,6 @@ class AbstractGroveProviderTest {
         @Override
         public ProviderType type() {
             return ProviderType.QEMU_LOCAL;
-        }
-
-        @Override
-        public String getProviderId() {
-            return "thread-name-capture";
         }
 
         @Override
@@ -643,7 +642,7 @@ class AbstractGroveProviderTest {
         volatile FakeLaunch capturedFailureContextArg = NOT_CAPTURED;
 
         PostLaunchFailureProvider(ExecutorService executor) {
-            super(executor, new FruitGrower());
+            super(UUID.randomUUID(), "test", executor, new FruitGrower());
         }
 
         @Override
@@ -674,11 +673,6 @@ class AbstractGroveProviderTest {
         @Override
         public ProviderType type() {
             return ProviderType.QEMU_LOCAL;
-        }
-
-        @Override
-        public String getProviderId() {
-            return "post-launch-failure";
         }
 
         @Override
@@ -722,7 +716,7 @@ class AbstractGroveProviderTest {
     }
 
     private static ContainerPlot containerPlot() {
-        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "docker-local", "c-1",
+        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "c-1",
             PlotState.ROOTED, Instant.now(), null, Path.of("/tmp/ws"), ContainerRuntime.DOCKER,
             new ContainerSpec(2, 2048), null);
     }
@@ -789,13 +783,13 @@ class AbstractGroveProviderTest {
 
         assertThat(reserved).isInstanceOf(VmPlot.class);
         VmPlot vm = (VmPlot) reserved;
-        assertThat(vm.providerId()).isEqualTo("no-hook");
+        assertThat(vm.providerId()).isEqualTo(provider.id());
         assertThat(vm.state()).isEqualTo(PlotState.GERMINATING);
         assertThat(vm.spec()).isEqualTo(new VmSpec(3, 5000, 77, "sentinel-type", "sentinel-serial"));
         assertThat(vm.groveId()).isEqualTo(groveId);
         assertThat(vm.authorizedKeys()).isEmpty();
         assertThat(vm.host()).isNull();
-        assertThat(vm.providerInstanceId()).isNull();
+        assertThat(vm.providerHandle()).isNull();
 
         Plot second = provider.reserve(groveId, sentinel);
 

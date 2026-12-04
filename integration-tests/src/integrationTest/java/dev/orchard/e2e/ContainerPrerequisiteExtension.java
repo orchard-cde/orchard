@@ -2,7 +2,7 @@ package dev.orchard.e2e;
 
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.DevcontainerCliConfig;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.LocalCommandRunner;
 import org.junit.jupiter.api.extension.ConditionEvaluationResult;
 import org.junit.jupiter.api.extension.ExecutionCondition;
@@ -33,8 +33,12 @@ public class ContainerPrerequisiteExtension implements ExecutionCondition {
         String pinned = applicationContext.getBean(DevcontainerCliConfig.class).version();
 
         try {
-            boolean engineAvailable = applicationContext.getBean(ProviderRegistry.class)
-                .require(ProviderType.CONTAINER.id()).isAvailable();
+            ProviderInstanceRegistry registry = applicationContext.getBean(ProviderInstanceRegistry.class);
+            boolean engineAvailable = registry.all().stream()
+                .filter(instance -> instance.type() == ProviderType.CONTAINER)
+                .findFirst()
+                .map(instance -> registry.provider(instance.id()).isAvailable())
+                .orElse(false);
             if (!engineAvailable) {
                 missing.add("No reachable container engine: both `docker info` and `podman info` failed");
             }

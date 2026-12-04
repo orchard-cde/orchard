@@ -47,7 +47,7 @@ class ContainerGroveProviderTest {
     @BeforeEach
     void setUp() {
         local = new ScriptedRunner();
-        provider = new ContainerGroveProvider(new ContainerConfig(root, null, null), mock(FruitGrower.class), local);
+        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(root, null, null), mock(FruitGrower.class), local);
     }
 
     @AfterEach
@@ -77,7 +77,7 @@ class ContainerGroveProviderTest {
         assertThat(plot.runtime()).isNull();
         assertThat(plot.spec().cpuCores()).isEqualTo(2);
         assertThat(plot.spec().memoryMb()).isEqualTo(2048);
-        assertThat(plot.providerId()).isEqualTo("container");
+        assertThat(plot.providerId()).isEqualTo(provider.id());
     }
 
     @Test
@@ -118,7 +118,7 @@ class ContainerGroveProviderTest {
     void launch_workspaceRootWithSpace_quotesMkdir() throws Exception {
         Path spaced = root.resolve("with space");
         provider.close();
-        provider = new ContainerGroveProvider(new ContainerConfig(spaced, null, null), mock(FruitGrower.class), local);
+        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(spaced, null, null), mock(FruitGrower.class), local);
         ContainerPlot plot = draft();
 
         provider.plantSubstrate(plot).get();
@@ -133,7 +133,7 @@ class ContainerGroveProviderTest {
         ContainerPlot ready = (ContainerPlot) provider.plantSubstrate(plot).get();
 
         assertThat(ready.runtime()).isEqualTo(ContainerRuntime.DOCKER);
-        assertThat(ready.providerInstanceId()).isEqualTo(plot.id().toString());
+        assertThat(ready.providerHandle()).isEqualTo(plot.id().toString());
     }
 
     @Test
@@ -426,7 +426,7 @@ class ContainerGroveProviderTest {
     @Test
     void hostChannel_carriesConfiguredEngineEnv() throws Exception {
         provider.close();
-        provider = new ContainerGroveProvider(new ContainerConfig(root, "unix:///tmp/x.sock", null),
+        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(root, "unix:///tmp/x.sock", null),
             mock(FruitGrower.class), new ContainerCommandRunner("unix:///tmp/x.sock"));
 
         assertThat(provider.host(planted(PlotState.ROOTED)).execute("printenv DOCKER_HOST").trim())
@@ -449,7 +449,6 @@ class ContainerGroveProviderTest {
     @Test
     void type_isContainer() {
         assertThat(provider.type()).isEqualTo(ProviderType.CONTAINER);
-        assertThat(provider.getProviderId()).isEqualTo("container");
     }
 
     private static final class ScriptedRunner extends ContainerCommandRunner {

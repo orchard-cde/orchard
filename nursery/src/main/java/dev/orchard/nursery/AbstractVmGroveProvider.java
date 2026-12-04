@@ -21,13 +21,13 @@ import java.util.concurrent.ExecutorService;
  */
 public abstract class AbstractVmGroveProvider<L> extends AbstractGroveProvider<VmPlot, L> {
 
-    protected AbstractVmGroveProvider(ExecutorService executor, FruitGrower fruitGrower) {
-        super(VmPlot.class, executor, fruitGrower);
+    protected AbstractVmGroveProvider(UUID id, String name, ExecutorService executor, FruitGrower fruitGrower) {
+        super(id, name, VmPlot.class, executor, fruitGrower);
     }
 
     @Override
     protected final VmPlot draft(UUID groveId, SeedlingSpec seedlingSpec) {
-        return VmPlot.germinate(groveId, getProviderId(), seedlingSpec);
+        return VmPlot.germinate(groveId, id(), seedlingSpec);
     }
 
     @Override

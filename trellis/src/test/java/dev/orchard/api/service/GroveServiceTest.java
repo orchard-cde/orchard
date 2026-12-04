@@ -6,7 +6,7 @@ import dev.orchard.core.model.*;
 import dev.orchard.harvest.PlotSerializer;
 import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.Vine;
 import dev.orchard.roots.entity.FruitEntity;
@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -34,7 +35,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.NoSuchElementException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -46,7 +50,7 @@ class GroveServiceTest {
 
     @Mock private GroveRepository groveRepository;
     @Mock private FruitRepository fruitRepository;
-    @Mock private ProviderRegistry providerRegistry;
+    @Mock private ProviderInstanceRegistry registry;
     @Mock private CultivatorService cultivatorService;
     @Mock private ApplicationEventPublisher eventPublisher;
     @Mock private SshPublicKeyService sshPublicKeyService;
@@ -56,23 +60,30 @@ class GroveServiceTest {
     @Mock private PlatformTransactionManager transactionManager;
     @Mock private SecretInjector secretInjector;
 
+    private static final UUID DEFAULT_ID = UUID.fromString("0d3f2a1b-4c5d-4e6f-8a7b-9c0d1e2f3a4b");
+    private static final UUID OWNER_ID = UUID.fromString("1e4a3b2c-5d6e-4f70-8b9c-0d1e2f3a4b5c");
+    private static final UUID P_ID = UUID.fromString("2f5b4c3d-6e7f-4081-9cad-1e2f3a4b5c6d");
+    private static final UUID GONE_ID = UUID.fromString("3a6c5d4e-7f80-4192-adbe-2f3a4b5c6d7e");
+    private static final ProviderInstance DEFAULT_INSTANCE = new ProviderInstance(DEFAULT_ID, "test-default",
+        ProviderType.QEMU_LOCAL, java.util.Map.of(), true, 1, Instant.EPOCH, Instant.EPOCH);
+
     private GroveService groveService;
 
     @BeforeEach
     void setUp() {
         groveService = new GroveService(
-            groveRepository, fruitRepository, providerRegistry,
+            groveRepository, fruitRepository, registry,
             new DevcontainerCliConfig("0.87.0", 0, 0),
             cultivatorService, eventPublisher, sshPublicKeyService,
             beeService, new TransactionTemplate(transactionManager), secretInjector
         );
-        lenient().when(providerRegistry.getDefault()).thenReturn(defaultProvider);
-        lenient().when(providerRegistry.require("test-default")).thenReturn(defaultProvider);
-        lenient().when(providerRegistry.require("owner")).thenReturn(ownerProvider);
-        lenient().when(defaultProvider.getProviderId()).thenReturn("test-default");
+        lenient().when(registry.defaultInstance()).thenReturn(Optional.of(DEFAULT_INSTANCE));
+        lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE));
+        lenient().when(registry.provider(DEFAULT_ID)).thenReturn(defaultProvider);
+        lenient().when(registry.provider(OWNER_ID)).thenReturn(ownerProvider);
         lenient().when(defaultProvider.sizes()).thenReturn(PlotSizes.DEFAULT);
         lenient().when(defaultProvider.reserve(any(), any())).thenAnswer(inv ->
-            VmPlot.germinate(inv.getArgument(0), "test-default", inv.getArgument(1)));
+            VmPlot.germinate(inv.getArgument(0), DEFAULT_ID, inv.getArgument(1)));
         lenient().when(ownerProvider.inspect(any())).thenAnswer(inv ->
             CompletableFuture.completedFuture(inv.getArgument(0)));
     }
@@ -392,17 +403,17 @@ class GroveServiceTest {
             Grove result = groveService.plantGrove(UUID.randomUUID(), request);
 
             verify(defaultProvider).reserve(any(), any());
-            assertThat(result.plot().providerId()).isEqualTo("test-default");
+            assertThat(result.plot().providerId()).isEqualTo(DEFAULT_ID);
             ArgumentCaptor<GroveEntity> saved = ArgumentCaptor.forClass(GroveEntity.class);
             verify(groveRepository).save(saved.capture());
-            assertThat(saved.getValue().plot().providerId()).isEqualTo("test-default");
+            assertThat(saved.getValue().plot().providerId()).isEqualTo(DEFAULT_ID);
         }
     }
 
     @Test
     void provisionGrove_dispatchesToPlotOwner() throws Exception {
         Grove grove = Grove.plant(UUID.randomUUID(), "test", "https://github.com/user/repo", "main")
-            .withPlot(VmPlot.germinate(UUID.randomUUID(), "owner", SeedlingSpec.from(VmSpec.small())));
+            .withPlot(VmPlot.germinate(UUID.randomUUID(), OWNER_ID, SeedlingSpec.from(VmSpec.small())));
         when(sshPublicKeyService.listForCultivator(any())).thenReturn(List.of());
         CommandRunner runner = mock(CommandRunner.class);
         when(ownerProvider.host(any())).thenReturn(runner);
@@ -454,13 +465,13 @@ class GroveServiceTest {
     }
 
     private static Plot containerPlot() {
-        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "owner", null,
+        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), OWNER_ID, null,
             PlotState.GERMINATING, Instant.now(), null, java.nio.file.Path.of("/h/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
     }
 
     private static Plot vmPlot() {
-        return VmPlot.germinate(UUID.randomUUID(), "owner", SeedlingSpec.from(VmSpec.small()));
+        return VmPlot.germinate(UUID.randomUUID(), OWNER_ID, SeedlingSpec.from(VmSpec.small()));
     }
 
     @Test
@@ -605,14 +616,14 @@ class GroveServiceTest {
     void provisionGrove_attachesRegisteredKeysToPlotBeforePlanting() {
         UUID cultivatorId = UUID.randomUUID();
         Grove grove = Grove.plant(cultivatorId, "test", "https://github.com/user/repo", "main")
-            .withPlot(VmPlot.germinate(UUID.randomUUID(), "p", SeedlingSpec.from(VmSpec.small())));
+            .withPlot(VmPlot.germinate(UUID.randomUUID(), P_ID, SeedlingSpec.from(VmSpec.small())));
 
         SshPublicKey registered = SshPublicKey.register(cultivatorId, "laptop",
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINu3uCEBEcYqqjErEWRewbGZw8qrfWt/0inp+HfZR7MR test@orchard.dev");
         when(sshPublicKeyService.listForCultivator(cultivatorId)).thenReturn(List.of(registered));
 
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("p")).thenReturn(provider);
+        when(registry.provider(P_ID)).thenReturn(provider);
         ArgumentCaptor<Plot> plotCaptor = ArgumentCaptor.forClass(Plot.class);
         when(provider.plantSubstrate(plotCaptor.capture()))
             .thenReturn(CompletableFuture.completedFuture(
@@ -628,12 +639,12 @@ class GroveServiceTest {
     void provisionGrove_withNoRegisteredKeys_plantsPlotWithoutKeys() {
         UUID cultivatorId = UUID.randomUUID();
         Grove grove = Grove.plant(cultivatorId, "test", "https://github.com/user/repo", "main")
-            .withPlot(VmPlot.germinate(UUID.randomUUID(), "p", SeedlingSpec.from(VmSpec.small())));
+            .withPlot(VmPlot.germinate(UUID.randomUUID(), P_ID, SeedlingSpec.from(VmSpec.small())));
 
         when(sshPublicKeyService.listForCultivator(cultivatorId)).thenReturn(List.of());
 
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("p")).thenReturn(provider);
+        when(registry.provider(P_ID)).thenReturn(provider);
         ArgumentCaptor<Plot> plotCaptor = ArgumentCaptor.forClass(Plot.class);
         when(provider.plantSubstrate(plotCaptor.capture()))
             .thenReturn(CompletableFuture.completedFuture(
@@ -644,18 +655,112 @@ class GroveServiceTest {
         assertThat(((VmPlot) plotCaptor.getValue()).authorizedKeys()).isEmpty();
     }
 
-    @Test
-    void plantGrove_noDefaultProvider_throwsAndSavesNothing() {
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            when(providerRegistry.getDefault())
-                .thenThrow(new IllegalStateException("No default grove provider configured"));
-            var request = new CreateGroveRequest("https://github.com/user/my-repo", "main", null, null, null);
+    private static CreateGroveRequest plantOn(String provider) {
+        return new CreateGroveRequest("https://github.com/user/my-repo", "main", null, null, null, null, provider);
+    }
 
-            assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), request))
+    private GroveProvider registerOther() {
+        GroveProvider other = mock(GroveProvider.class);
+        ProviderInstance instance = new ProviderInstance(P_ID, "other", ProviderType.CONTAINER,
+            java.util.Map.of(), false, 1, Instant.EPOCH, Instant.EPOCH);
+        lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE, instance));
+        lenient().when(registry.get(P_ID)).thenReturn(Optional.of(instance));
+        lenient().when(registry.provider(P_ID)).thenReturn(other);
+        lenient().when(other.sizes()).thenReturn(PlotSizes.DEFAULT);
+        lenient().when(other.reserve(any(), any())).thenAnswer(inv ->
+            VmPlot.germinate(inv.getArgument(0), P_ID, inv.getArgument(1)));
+        return other;
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "  "})
+    void plant_withoutProvider_usesTheDefaultInstance(String provider) {
+        GroveProvider other = registerOther();
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            Grove result = groveService.plantGrove(UUID.randomUUID(), plantOn(provider));
+
+            assertThat(result.plot().providerId()).isEqualTo(DEFAULT_ID);
+            verify(defaultProvider).reserve(any(), any());
+            verifyNoInteractions(other);
+        }
+    }
+
+    @Test
+    void plant_withoutProvider_andNoDefault_throwsIllegalState() {
+        when(registry.defaultInstance()).thenReturn(Optional.empty());
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn(null)))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessage("No default grove provider configured");
+                .hasMessage("no default provider instance");
+            verify(groveRepository, never()).save(any());
+            verify(defaultProvider, never()).reserve(any(), any());
+        }
+    }
+
+    @Test
+    void plant_byName_resolvesThatInstance() {
+        GroveProvider other = registerOther();
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            Grove result = groveService.plantGrove(UUID.randomUUID(), plantOn("other"));
+
+            assertThat(result.plot().providerId()).isEqualTo(P_ID);
+            verify(other).reserve(any(), any());
+            verify(defaultProvider, never()).reserve(any(), any());
+        }
+    }
+
+    @Test
+    void plant_byCanonicalId_resolvesThatInstance() {
+        GroveProvider other = registerOther();
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            Grove result = groveService.plantGrove(UUID.randomUUID(), plantOn(P_ID.toString()));
+
+            assertThat(result.plot().providerId()).isEqualTo(P_ID);
+            verify(other).reserve(any(), any());
+            verify(defaultProvider, never()).reserve(any(), any());
+        }
+    }
+
+    @Test
+    void plant_byNonCanonicalUuidShapedName_isLookedUpAsAName() {
+        UUID parsed = UUID.fromString("1-2-3-4-5");
+        ProviderInstance shadow = new ProviderInstance(parsed, "shadow", ProviderType.CONTAINER,
+            java.util.Map.of(), false, 1, Instant.EPOCH, Instant.EPOCH);
+        lenient().when(registry.get(parsed)).thenReturn(Optional.of(shadow));
+        lenient().when(registry.provider(parsed)).thenReturn(defaultProvider);
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn("1-2-3-4-5")))
+                .isInstanceOf(NoSuchElementException.class)
+                .hasMessage("provider instance '1-2-3-4-5' not found");
             verify(groveRepository, never()).save(any());
         }
+    }
+
+    @Test
+    void plant_unknownProvider_throwsNoSuchElement() {
+        registerOther();
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), plantOn("nope")))
+                .isInstanceOf(NoSuchElementException.class)
+                .hasMessage("provider instance 'nope' not found");
+            verify(groveRepository, never()).save(any());
+        }
+    }
+
+    @Test
+    void provisionGrove_onAClosedProvider_marksBlighted() {
+        Grove grove = Grove.plant(UUID.randomUUID(), "test", "https://github.com/user/repo", "main")
+            .withPlot(vmPlot());
+        when(sshPublicKeyService.listForCultivator(any())).thenReturn(List.of());
+        when(ownerProvider.plantSubstrate(any())).thenThrow(new RejectedExecutionException("closed"));
+
+        groveService.provisionGrove(grove, SeedSpec.AUTO);
+
+        ArgumentCaptor<GroveEntity> saved = ArgumentCaptor.forClass(GroveEntity.class);
+        verify(groveRepository, atLeastOnce()).save(saved.capture());
+        assertThat(saved.getAllValues().getLast().getState()).isEqualTo(GroveState.BLIGHTED);
+        verify(ownerProvider, never()).growFruit(any(), any());
     }
 
     private static final PlotSerializer PLOTS = new PlotSerializer();
@@ -681,7 +786,7 @@ class GroveServiceTest {
     }
 
     private static VmPlot ownerPlot(PlotState state, String host) {
-        return new VmPlot(UUID.randomUUID(), null, "owner", "vm-1", state,
+        return new VmPlot(UUID.randomUUID(), null, OWNER_ID, "vm-1", state,
             Instant.now(), null, host, 22, List.of(), VmSpec.small());
     }
 
@@ -716,19 +821,93 @@ class GroveServiceTest {
     }
 
     @Test
-    void startGrove_unregisteredOwner_throwsIllegalState() {
+    void completeStart_unregisteredOwner_blightsKeepingTheDormantPlot() {
         Grove grove = Grove.plant(UUID.randomUUID(), "test", "https://github.com/user/repo", "main")
             .withState(GroveState.DORMANT)
-            .withPlot(new VmPlot(UUID.randomUUID(), null, "gone", null, PlotState.DORMANT,
+            .withPlot(new VmPlot(UUID.randomUUID(), null, GONE_ID, null, PlotState.DORMANT,
                 null, null, null, 22, List.of(), VmSpec.small()));
         stubStored(grove);
-        when(providerRegistry.require("gone"))
-            .thenThrow(new IllegalStateException("Provider 'gone' is not registered"));
+        List<Transition> transitions = recordTransitions(1);
+        when(registry.provider(GONE_ID))
+            .thenThrow(new IllegalStateException("Provider instance '" + GONE_ID + "' is not registered"));
 
-        assertThatThrownBy(() -> groveService.startGrove(grove.id()))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessage("Provider 'gone' is not registered");
-        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
+        Grove accepted;
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            accepted = groveService.startGrove(grove.id()).orElseThrow();
+        }
+        groveService.completeStart(accepted);
+
+        Transition last = transitions.getLast();
+        assertThat(last.next()).isEqualTo(GroveState.BLIGHTED);
+        assertThat(last.plot().state()).isEqualTo(PlotState.DORMANT);
+    }
+
+    @Test
+    void completeStop_resolvesTheProviderWhenItRuns() {
+        Grove grove = ownerGrove(GroveState.FLOURISHING, PlotState.ROOTED, FruitState.RIPE);
+        stubStored(grove);
+        recordTransitions(1);
+        Grove accepted;
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            accepted = groveService.stopGrove(grove.id()).orElseThrow();
+        }
+        GroveProvider rebuilt = mock(GroveProvider.class);
+        when(registry.provider(OWNER_ID)).thenReturn(rebuilt);
+        when(rebuilt.inspect(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Plot) inv.getArgument(0)).withState(PlotState.DORMANT)));
+
+        groveService.completeStop(accepted);
+
+        verify(rebuilt).inspect(any());
+        verifyNoInteractions(ownerProvider);
+    }
+
+    @Test
+    void completeStop_keepsOneProviderAcrossItsPhases() {
+        Grove grove = ownerGrove(GroveState.FLOURISHING, PlotState.ROOTED, FruitState.RIPE);
+        stubStored(grove);
+        List<Transition> transitions = recordTransitions(1);
+        GroveProvider rebuilt = mock(GroveProvider.class);
+        AtomicReference<GroveProvider> current = new AtomicReference<>(ownerProvider);
+        when(registry.provider(OWNER_ID)).thenAnswer(inv -> current.get());
+        when(ownerProvider.inspect(any())).thenAnswer(inv -> {
+            current.set(rebuilt);
+            return CompletableFuture.completedFuture(inv.getArgument(0));
+        });
+        when(ownerProvider.pickFruit(any(), any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Fruit) inv.getArgument(1)).withState(FruitState.PICKED)));
+        when(ownerProvider.dormant(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Plot) inv.getArgument(0)).withState(PlotState.DORMANT)));
+        Grove accepted;
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            accepted = groveService.stopGrove(grove.id()).orElseThrow();
+        }
+
+        groveService.completeStop(accepted);
+
+        verify(ownerProvider).pickFruit(any(), any());
+        verify(ownerProvider).dormant(any());
+        verifyNoInteractions(rebuilt);
+        assertThat(transitions.getLast().plot().state()).isEqualTo(PlotState.DORMANT);
+    }
+
+    @Test
+    void completeStart_onAProviderWhoseExecutorIsClosed_marksBlighted() {
+        Grove grove = ownerGrove(GroveState.DORMANT, PlotState.DORMANT, FruitState.PICKED);
+        stubStored(grove);
+        List<Transition> transitions = recordTransitions(1);
+        when(ownerProvider.water(any())).thenThrow(new RejectedExecutionException("closed"));
+        Grove accepted;
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            accepted = groveService.startGrove(grove.id()).orElseThrow();
+        }
+
+        groveService.completeStart(accepted);
+
+        Transition last = transitions.getLast();
+        assertThat(last.next()).isEqualTo(GroveState.BLIGHTED);
+        assertThat(last.plot()).isEqualTo(accepted.plot());
+        verify(ownerProvider, never()).ripenFruit(any(), any());
     }
 
     /** A WITHERED plot has no disk to power on: start is refused and nothing is re-planted. */
@@ -812,7 +991,7 @@ class GroveServiceTest {
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             accepted = groveService.stopGrove(grove.id()).orElseThrow();
         }
-        groveService.completeStop(accepted, ownerProvider);
+        groveService.completeStop(accepted);
 
         InOrder order = inOrder(ownerProvider);
         order.verify(ownerProvider).pickFruit(any(), any());
@@ -903,7 +1082,7 @@ class GroveServiceTest {
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             accepted = groveService.stopGrove(grove.id()).orElseThrow();
         }
-        groveService.completeStop(accepted, ownerProvider);
+        groveService.completeStop(accepted);
 
         Transition last = transitions.getLast();
         assertThat(last.expected()).isEqualTo(GroveState.DORMANT);
@@ -932,7 +1111,7 @@ class GroveServiceTest {
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             accepted = groveService.stopGrove(grove.id()).orElseThrow();
         }
-        groveService.completeStop(accepted, ownerProvider);
+        groveService.completeStop(accepted);
 
         verify(ownerProvider, never()).pickFruit(any(), any());
         verify(ownerProvider, never()).dormant(any());
@@ -1025,7 +1204,7 @@ class GroveServiceTest {
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             accepted = groveService.startGrove(grove.id()).orElseThrow();
         }
-        groveService.completeStart(accepted, ownerProvider);
+        groveService.completeStart(accepted);
 
         verifyNoInteractions(beeService);
         InOrder order = inOrder(ownerProvider);
@@ -1065,7 +1244,7 @@ class GroveServiceTest {
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             accepted = groveService.startGrove(grove.id()).orElseThrow();
         }
-        groveService.completeStart(accepted, ownerProvider);
+        groveService.completeStart(accepted);
 
         assertThat(transitions).extracting(Transition::expected, Transition::next).containsExactly(
             org.assertj.core.groups.Tuple.tuple(GroveState.BLIGHTED, GroveState.PLANTING),
@@ -1103,7 +1282,7 @@ class GroveServiceTest {
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             accepted = groveService.startGrove(grove.id()).orElseThrow();
         }
-        groveService.completeStart(accepted, ownerProvider);
+        groveService.completeStart(accepted);
 
         Transition last = transitions.getLast();
         assertThat(last.expected()).isEqualTo(GroveState.GROWING);
@@ -1129,7 +1308,7 @@ class GroveServiceTest {
         try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
             accepted = groveService.startGrove(grove.id()).orElseThrow();
         }
-        groveService.completeStart(accepted, ownerProvider);
+        groveService.completeStart(accepted);
 
         Transition last = transitions.getLast();
         assertThat(last.expected()).isEqualTo(GroveState.PLANTING);
@@ -1151,7 +1330,7 @@ class GroveServiceTest {
         when(ownerProvider.water(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
             ((VmPlot) inv.getArgument(0)).withState(PlotState.ROOTED)));
 
-        groveService.completeStart(grove, ownerProvider);
+        groveService.completeStart(grove);
 
         assertThat(transitions).extracting(Transition::next)
             .containsExactly(GroveState.GROWING, GroveState.BLIGHTED);
@@ -1172,7 +1351,7 @@ class GroveServiceTest {
         lenient().when(ownerProvider.ripenFruit(any(), any())).thenAnswer(inv -> CompletableFuture.completedFuture(
             ((Fruit) inv.getArgument(1)).withState(FruitState.RIPE)));
 
-        groveService.completeStart(grove, ownerProvider);
+        groveService.completeStart(grove);
 
         assertThat(transitions).extracting(Transition::next)
             .containsExactly(GroveState.GROWING, GroveState.BLIGHTED);
@@ -1190,7 +1369,7 @@ class GroveServiceTest {
         when(ownerProvider.water(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
             ((VmPlot) inv.getArgument(0)).withState(PlotState.ROOTED)));
 
-        groveService.completeStart(grove, ownerProvider);
+        groveService.completeStart(grove);
 
         assertThat(transitions).singleElement().extracting(Transition::next).isEqualTo(GroveState.GROWING);
         verify(fruitRepository, never()).saveAll(any());
@@ -1260,7 +1439,7 @@ class GroveServiceTest {
         List<Transition> transitions = recordTransitions(1);
         ripenSucceeds();
 
-        groveService.completeStart(grove, ownerProvider);
+        groveService.completeStart(grove);
 
         InOrder order = inOrder(ownerProvider, secretInjector, groveRepository);
         order.verify(ownerProvider).ripenFruit(any(), any());
@@ -1281,7 +1460,7 @@ class GroveServiceTest {
         doThrow(new SecretDeliveryException("declared secrets cannot be delivered", null))
             .when(secretInjector).inject(any(), any(), any());
 
-        groveService.completeStart(grove, ownerProvider);
+        groveService.completeStart(grove);
 
         assertThat(transitions).extracting(Transition::next)
             .containsExactly(GroveState.GROWING, GroveState.GROWING, GroveState.BLIGHTED);
@@ -1294,7 +1473,7 @@ class GroveServiceTest {
         Grove grove = startingGrove();
         recordTransitions(0);
 
-        groveService.completeStart(grove, ownerProvider);
+        groveService.completeStart(grove);
 
         verify(secretInjector, never()).inject(any(), any(), any());
         verify(ownerProvider, never()).ripenFruit(any(), any());
@@ -1308,7 +1487,7 @@ class GroveServiceTest {
         doReturn(0).when(groveRepository)
             .transitionIfState(any(), eq(GroveState.GROWING), eq(GroveState.GROWING), any());
 
-        groveService.completeStart(grove, ownerProvider);
+        groveService.completeStart(grove);
 
         verify(secretInjector, never()).inject(any(), any(), any());
         assertThat(transitions).extracting(Transition::next).containsExactly(GroveState.GROWING);
@@ -1322,7 +1501,7 @@ class GroveServiceTest {
         when(ownerProvider.pickFruit(any(), any())).thenAnswer(inv -> CompletableFuture.completedFuture(
             ((Fruit) inv.getArgument(1)).withState(FruitState.PICKED)));
 
-        groveService.completeStop(grove, ownerProvider);
+        groveService.completeStop(grove);
 
         assertThat(transitions).singleElement().extracting(Transition::next).isEqualTo(GroveState.DORMANT);
         verify(fruitRepository, never()).saveAll(any());
@@ -1376,7 +1555,7 @@ class GroveServiceTest {
         groveService.clearGrove(grove.id());
 
         verify(groveRepository, never()).save(any());
-        verifyNoInteractions(providerRegistry);
+        verifyNoInteractions(registry);
     }
 
     @Test
@@ -1388,7 +1567,7 @@ class GroveServiceTest {
         groveService.clearGrove(grove.id());
 
         verify(groveRepository, never()).save(any());
-        verifyNoInteractions(providerRegistry);
+        verifyNoInteractions(registry);
     }
 
     @Test
@@ -1411,12 +1590,12 @@ class GroveServiceTest {
     private Grove groveWithPlot() {
         Grove grove = Grove.plant(
             UUID.randomUUID(), "g", "https://example.invalid/r.git", "main");
-        return grove.withPlot(VmPlot.germinate(grove.id(), "test-default",
+        return grove.withPlot(VmPlot.germinate(grove.id(), DEFAULT_ID,
             SeedlingSpec.from(new VmSpec(2, 4096, 20, "small", null))));
     }
 
     private static Grove withGerminatingPlot(Grove grove) {
-        return grove.withPlot(VmPlot.germinate(grove.id(), "test-default", SeedlingSpec.from(VmSpec.small())));
+        return grove.withPlot(VmPlot.germinate(grove.id(), DEFAULT_ID, SeedlingSpec.from(VmSpec.small())));
     }
 
     private GroveEntity entityFor(Grove grove, GroveState state) {
@@ -1424,11 +1603,25 @@ class GroveServiceTest {
     }
 
     @Test
+    void tearDownAndRecord_onAClosedProvider_marksOrphaned() {
+        Grove grove = groveWithPlot();
+        GroveEntity entity = entityFor(grove, GroveState.CLEARING);
+        GroveProvider provider = mock(GroveProvider.class);
+        when(registry.provider(DEFAULT_ID)).thenReturn(provider);
+        when(provider.uproot(any())).thenThrow(new RejectedExecutionException("closed"));
+
+        groveService.tearDownAndRecord(grove.id(), grove, entity);
+
+        assertThat(entity.getState()).isEqualTo(GroveState.ORPHANED);
+        verify(fruitRepository, never()).deleteAllById(any());
+    }
+
+    @Test
     void tearDownAndRecord_marksOrphanedWhenUprootFails() {
         Grove grove = groveWithPlot();
         GroveEntity entity = entityFor(grove, GroveState.CLEARING);
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("test-default")).thenReturn(provider);
+        when(registry.provider(DEFAULT_ID)).thenReturn(provider);
         when(provider.uproot(any())).thenReturn(
             CompletableFuture.failedFuture(new IllegalStateException("provider gone")));
 
@@ -1451,7 +1644,7 @@ class GroveServiceTest {
         Grove grove = groveWithPlot();
         GroveEntity entity = entityFor(grove, GroveState.CLEARING);
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("test-default")).thenReturn(provider);
+        when(registry.provider(DEFAULT_ID)).thenReturn(provider);
         when(provider.uproot(any())).thenReturn(
             CompletableFuture.failedFuture(new IllegalStateException("provider gone")));
 
@@ -1479,7 +1672,7 @@ class GroveServiceTest {
         Grove grove = groveWithPlot();
         GroveEntity entity = entityFor(grove, GroveState.CLEARING);
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("test-default")).thenReturn(provider);
+        when(registry.provider(DEFAULT_ID)).thenReturn(provider);
         when(provider.uproot(any())).thenReturn(
             CompletableFuture.failedFuture(new IllegalStateException("provider gone")));
 
@@ -1494,7 +1687,7 @@ class GroveServiceTest {
         Grove grove = groveWithPlot();
         GroveEntity entity = entityFor(grove, GroveState.CLEARING);
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("test-default")).thenReturn(provider);
+        when(registry.provider(DEFAULT_ID)).thenReturn(provider);
         when(provider.uproot(any())).thenReturn(CompletableFuture.completedFuture(null));
 
         groveService.tearDownAndRecord(grove.id(), grove, entity);
@@ -1518,7 +1711,7 @@ class GroveServiceTest {
         grove = grove.withFruit(fruit);
         GroveEntity entity = entityFor(grove, GroveState.CLEARING);
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("test-default")).thenReturn(provider);
+        when(registry.provider(DEFAULT_ID)).thenReturn(provider);
         when(provider.uproot(any())).thenReturn(CompletableFuture.completedFuture(null));
 
         groveService.tearDownAndRecord(grove.id(), grove, entity);
@@ -1539,7 +1732,7 @@ class GroveServiceTest {
         Grove grove = groveWithPlot();
         GroveEntity entity = entityFor(grove, GroveState.CLEARING);
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("test-default")).thenReturn(provider);
+        when(registry.provider(DEFAULT_ID)).thenReturn(provider);
         when(provider.uproot(any())).thenReturn(CompletableFuture.completedFuture(null));
         when(groveRepository.save(any())).thenThrow(new RuntimeException("db down"));
 
@@ -1558,7 +1751,7 @@ class GroveServiceTest {
         Grove grove = groveWithPlot();
         GroveEntity entity = entityFor(grove, GroveState.CLEARING);
         GroveProvider provider = mock(GroveProvider.class);
-        when(providerRegistry.require("test-default")).thenReturn(provider);
+        when(registry.provider(DEFAULT_ID)).thenReturn(provider);
         when(provider.uproot(any())).thenReturn(CompletableFuture.completedFuture(null));
 
         groveService.tearDownAndRecord(grove.id(), grove, entity);
@@ -1570,7 +1763,7 @@ class GroveServiceTest {
 
     private Grove ownerGroveWithContainerFruits(String... containerIds) {
         Grove grove = Grove.plant(UUID.randomUUID(), "g", "https://example.invalid/r.git", "main");
-        grove = grove.withPlot(VmPlot.germinate(grove.id(), "owner", SeedlingSpec.from(VmSpec.small())));
+        grove = grove.withPlot(VmPlot.germinate(grove.id(), OWNER_ID, SeedlingSpec.from(VmSpec.small())));
         Seed seed = Seed.devcontainer().name("test").image("ubuntu").build();
         for (String containerId : containerIds) {
             grove = grove.withFruit(Fruit.bud(grove.id(), grove.plot().id(), seed)
@@ -1628,7 +1821,7 @@ class GroveServiceTest {
     void tearDown_unregisteredOwner_marksOrphanedAndKeepsRow() {
         Grove grove = ownerGroveWithContainerFruits("c1");
         GroveEntity entity = entityFor(grove, GroveState.CLEARING);
-        when(providerRegistry.require("owner")).thenThrow(new IllegalStateException("no provider"));
+        when(registry.provider(OWNER_ID)).thenThrow(new IllegalStateException("no provider"));
 
         groveService.tearDownAndRecord(grove.id(), grove, entity);
 

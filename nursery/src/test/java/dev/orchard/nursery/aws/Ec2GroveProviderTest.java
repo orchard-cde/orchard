@@ -76,7 +76,7 @@ class Ec2GroveProviderTest {
         Files.writeString(keyPath, "private-fake");
         Files.writeString(Path.of(keyPath + ".pub"), "ssh-ed25519 AAAA testkey orchard@test");
 
-        germinated = VmPlot.germinate(UUID.randomUUID(), "aws-ec2", SeedlingSpec.from(VmSpec.small()));
+        germinated = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
     }
 
     private Ec2Config configWith(Ec2Config.IpMode mode) {
@@ -89,13 +89,7 @@ class Ec2GroveProviderTest {
     }
 
     private Ec2GroveProvider providerWith(Ec2Config config) {
-        return new Ec2GroveProvider(config, ops, waiter, CLI_CONFIG, new FruitGrower());
-    }
-
-    @Test
-    void getProviderId_returnsAwsEc2() {
-        assertThat(providerWith(configWith(Ec2Config.IpMode.AUTO)).getProviderId())
-            .isEqualTo("aws-ec2");
+        return new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower());
     }
 
     @Test
@@ -105,7 +99,7 @@ class Ec2GroveProviderTest {
         CountDownLatch release = new CountDownLatch(1);
         blockTerminate(closeable, started, release);
         Ec2GroveProvider provider =
-            new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
+            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
         CompletableFuture<Void> uprooting = provider.uproot(planted());
         assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
 
@@ -124,7 +118,7 @@ class Ec2GroveProviderTest {
         CountDownLatch release = new CountDownLatch(1);
         blockTerminate(closeable, started, release);
         Ec2GroveProvider provider =
-            new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower()) {
+            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower()) {
                 @Override
                 public void close() {
                     closeAfterDrain((AutoCloseable) closeable, Duration.ofMillis(100));
@@ -159,7 +153,7 @@ class Ec2GroveProviderTest {
         Ec2Operations closeable = mock(Ec2Operations.class, withSettings().extraInterfaces(AutoCloseable.class));
         doThrow(new RuntimeException("boom")).when((AutoCloseable) closeable).close();
         Ec2GroveProvider provider =
-            new Ec2GroveProvider(configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
+            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
         BlockingQueue<Throwable> uncaught = new LinkedBlockingQueue<>();
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> uncaught.add(e));
@@ -188,7 +182,7 @@ class Ec2GroveProviderTest {
             .plantSubstrate(germinated).join();
 
         assertThat(result.state()).isEqualTo(PlotState.ROOTED);
-        assertThat(result.providerInstanceId()).isEqualTo("i-abc");
+        assertThat(result.providerHandle()).isEqualTo("i-abc");
         assertThat(result.host()).isEqualTo("1.2.3.4");  // AUTO prefers public
         assertThat(result.sshPort()).isEqualTo(22);
         verify(waiter).awaitRunning("i-abc");
@@ -347,7 +341,7 @@ class Ec2GroveProviderTest {
     @ValueSource(strings = {"water", "dormant", "uproot", "inspect"})
     void ownedMethod_containerPlot_isRefusedOnTheCallingThread(String method) {
         Ec2GroveProvider provider = providerWith(configWith(Ec2Config.IpMode.AUTO));
-        ContainerPlot container = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "docker-local",
+        ContainerPlot container = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             "c-1", PlotState.ROOTED, Instant.now(), null, Path.of("/tmp/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
         Runnable call = switch (method) {
@@ -360,7 +354,7 @@ class Ec2GroveProviderTest {
 
         assertThatThrownBy(call::run)
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("aws-ec2")
+            .hasMessageContaining(provider.name())
             .hasMessageContaining(container.id().toString());
     }
 
@@ -501,7 +495,7 @@ class Ec2GroveProviderTest {
             tempDir.resolve("nonexistent-key")
         );
 
-        assertThat(new Ec2GroveProvider(config, ops, waiter, CLI_CONFIG, new FruitGrower())
+        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())
             .isAvailable()).isFalse();
         verifyNoInteractions(ops);
     }
@@ -515,7 +509,7 @@ class Ec2GroveProviderTest {
             (Path) null  // explicitly null sshKeyPath
         );
 
-        assertThat(new Ec2GroveProvider(config, ops, waiter, CLI_CONFIG, new FruitGrower())
+        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())
             .isAvailable()).isFalse();
         verifyNoInteractions(ops);
     }
@@ -529,7 +523,7 @@ class Ec2GroveProviderTest {
             keyPath
         );
 
-        assertThat(new Ec2GroveProvider(config, ops, waiter, CLI_CONFIG, new FruitGrower())
+        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())
             .isAvailable()).isFalse();
         verifyNoInteractions(ops);
     }

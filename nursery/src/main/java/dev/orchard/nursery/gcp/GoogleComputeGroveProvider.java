@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 
@@ -33,8 +34,8 @@ public class GoogleComputeGroveProvider extends AbstractVmGroveProvider<Void> {
     /** Unread until this provider is implemented — kept so the wiring is already correct then. */
     private final GoogleComputeConfig config;
 
-    public GoogleComputeGroveProvider(GoogleComputeConfig config, FruitGrower fruitGrower) {
-        super(Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
+    public GoogleComputeGroveProvider(UUID id, String name, GoogleComputeConfig config, FruitGrower fruitGrower) {
+        super(id, name, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
     }
 

@@ -72,7 +72,7 @@ class DefaultQemuCommands implements QemuCommands {
             String sshBlock = QemuGroveProvider.buildSshAuthorizedKeysBlock(sshPubKey, plot.authorizedKeys());
             if (sshBlock.isEmpty()) {
                 log.warn("No SSH public key configured - VM will not be accessible via SSH key auth. " +
-                    "Set orchard.qemu.ssh-public-key or place key at {}.pub", config.sshKeyPath());
+                    "Set the instance's sshPublicKey or place key at {}.pub", config.sshKeyPath());
             }
             String userData = CloudInitTemplate.render("/cloud-init/qemu.yaml.tpl", Map.of(
                 "ssh_authorized_keys_block", sshBlock,

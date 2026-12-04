@@ -3,7 +3,7 @@ package dev.orchard.e2e;
 import dev.orchard.api.dto.GroveResponse;
 import dev.orchard.api.service.GroveService;
 import dev.orchard.nursery.DevcontainerCli;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.OrchardApplication;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -54,7 +54,7 @@ class GroveLifecycleE2ETest {
     private GroveService groveService;
 
     @Autowired
-    private ProviderRegistry providers;
+    private ProviderInstanceRegistry providers;
 
     @Autowired
     private DevcontainerCli devcontainerCli;

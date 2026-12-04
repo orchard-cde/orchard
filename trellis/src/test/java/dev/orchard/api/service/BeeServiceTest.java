@@ -8,7 +8,7 @@ import dev.orchard.apiary.BeeKeeper;
 import dev.orchard.apiary.BeeKeeperRegistry;
 import dev.orchard.core.model.*;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.Vine;
 import dev.orchard.roots.entity.BeeEntity;
@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.RejectedExecutionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNoException;
@@ -51,7 +52,7 @@ class BeeServiceTest {
     @Mock private GroveRepository groveRepository;
     @Mock private CredentialResolver credentialResolver;
     @Mock private ApplicationEventPublisher eventPublisher;
-    @Mock private ProviderRegistry providerRegistry;
+    @Mock private ProviderInstanceRegistry registry;
     @Mock private FruitRepository fruitRepository;
 
     private BeeService beeService;
@@ -60,21 +61,29 @@ class BeeServiceTest {
     private final UUID cultivatorId = UUID.randomUUID();
 
     private static final String VM_WORKSPACE = "/vm/provider-workspace";
+    private static final UUID P = UUID.fromString("a1d3c4b5-e657-4809-b235-901122334455");
+    private static final UUID OWNER = UUID.fromString("b2e4d5c6-f768-491a-8346-a12233445566");
 
     @BeforeEach
     void setUp() {
         beeService = new BeeService(beeKeeperRegistry, beeRepository, groveRepository,
-            credentialResolver, eventPublisher, providerRegistry, fruitRepository);
+            credentialResolver, eventPublisher, registry, fruitRepository);
     }
 
-    /** Stubs the registry -> default provider -> vine -> commands chain that {@code commandRunnerFor} walks. */
-    private void stubCommandRunner() {
+    /**
+     * Stubs the registry -> provider -> vine -> commands chain that {@code commandRunnerFor} walks.
+     * Lenient: attach and wake resolve it on the after-commit thread, which a test that never
+     * commits does not reach.
+     */
+    private CommandRunner stubCommandRunner() {
         GroveProvider provider = mock(GroveProvider.class);
         Vine vine = mock(Vine.class);
-        when(providerRegistry.require(any())).thenReturn(provider);
-        when(provider.vine(any())).thenReturn(vine);
+        CommandRunner runner = mock(CommandRunner.class);
+        lenient().when(registry.provider(any())).thenReturn(provider);
+        lenient().when(provider.vine(any())).thenReturn(vine);
         lenient().when(provider.workspacePath(any())).thenReturn(VM_WORKSPACE);
-        when(vine.commands()).thenReturn(mock(CommandRunner.class));
+        lenient().when(vine.commands()).thenReturn(runner);
+        return runner;
     }
 
     @Test
@@ -130,24 +139,21 @@ class BeeServiceTest {
         GroveEntity groveEntity = mock(GroveEntity.class);
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
         when(groveEntity.getState()).thenReturn(GroveState.FLOURISHING);
-        VmPlot persisted = new VmPlot(UUID.randomUUID(), groveId, "owner", "vm-1", PlotState.ROOTED,
+        VmPlot persisted = new VmPlot(UUID.randomUUID(), groveId, OWNER, "vm-1", PlotState.ROOTED,
             Instant.now(), Instant.now(), "10.0.0.5", 2222, List.of(), VmSpec.small());
         when(groveEntity.plot()).thenReturn(persisted);
-        setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        lenient().when(keeper.install(any(), any(), any(), any())).thenReturn(new CompletableFuture<>());
         GroveProvider provider = mock(GroveProvider.class);
         Vine vine = mock(Vine.class);
-        when(providerRegistry.require("owner")).thenReturn(provider);
+        when(registry.provider(OWNER)).thenReturn(provider);
         when(provider.vine(any())).thenReturn(vine);
         when(vine.commands()).thenReturn(mock(CommandRunner.class));
 
-        try (MockedStatic<TransactionSynchronizationManager> tsm =
-                mockStatic(TransactionSynchronizationManager.class)) {
-            beeService.attachBee(groveId, cultivatorId,
-                new CreateBeeRequest(BeeType.CLAUDE_CODE, "1.0", null));
-        }
+        attachRunningCallbacks();
 
         ArgumentCaptor<Plot> plotCaptor = ArgumentCaptor.forClass(Plot.class);
-        verify(provider).vine(plotCaptor.capture());
+        verify(provider, timeout(500)).vine(plotCaptor.capture());
         assertThat(plotCaptor.getValue()).isEqualTo(persisted);
         assertThat(((VmPlot) plotCaptor.getValue()).sshPort()).isEqualTo(2222);
     }
@@ -271,7 +277,7 @@ class BeeServiceTest {
 
         BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
         GroveEntity groveEntity = mock(GroveEntity.class);
-        lenient().when(groveEntity.plot()).thenReturn(plotOwnedBy("p"));
+        lenient().when(groveEntity.plot()).thenReturn(plotOwnedBy(P));
         when(groveEntity.getState()).thenReturn(GroveState.FLOURISHING);
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
         when(keeper.release(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(bee));
@@ -329,7 +335,7 @@ class BeeServiceTest {
 
         BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
         GroveEntity groveEntity = mock(GroveEntity.class);
-        lenient().when(groveEntity.plot()).thenReturn(plotOwnedBy("p"));
+        lenient().when(groveEntity.plot()).thenReturn(plotOwnedBy(P));
         when(groveEntity.getState()).thenReturn(GroveState.FLOURISHING);
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
         when(keeper.smoke(any(), any())).thenReturn(CompletableFuture.completedFuture(bee));
@@ -353,7 +359,7 @@ class BeeServiceTest {
     private void dormantGroveWithWitheredPlot() {
         GroveEntity groveEntity = mock(GroveEntity.class);
         lenient().when(groveEntity.getState()).thenReturn(GroveState.DORMANT);
-        lenient().when(groveEntity.plot()).thenReturn(new VmPlot(UUID.randomUUID(), groveId, "p", "vm-1",
+        lenient().when(groveEntity.plot()).thenReturn(new VmPlot(UUID.randomUUID(), groveId, P, "vm-1",
             PlotState.WITHERED, Instant.now(), Instant.now(), "10.0.0.5", 22, List.of(), VmSpec.small()));
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
     }
@@ -375,7 +381,7 @@ class BeeServiceTest {
             tsm.verify(() -> TransactionSynchronizationManager.registerSynchronization(any()), never());
         }
 
-        verifyNoInteractions(providerRegistry);
+        verifyNoInteractions(registry);
         verify(keeper, never()).release(any(), any(), any());
     }
 
@@ -402,7 +408,7 @@ class BeeServiceTest {
             assertThat(result.orElseThrow().state()).isEqualTo(BeeState.SMOKED);
         }
 
-        verifyNoInteractions(providerRegistry);
+        verifyNoInteractions(registry);
         verify(keeper, never()).smoke(any(), any());
     }
 
@@ -625,7 +631,7 @@ class BeeServiceTest {
 
         BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
         GroveEntity groveEntity = mock(GroveEntity.class);
-        lenient().when(groveEntity.plot()).thenReturn(plotOwnedBy("p"));
+        lenient().when(groveEntity.plot()).thenReturn(plotOwnedBy(P));
         when(groveEntity.getState()).thenReturn(GroveState.FLOURISHING);
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
         when(keeper.release(any(), any(), any())).thenReturn(CompletableFuture.completedFuture(bee));
@@ -772,23 +778,60 @@ class BeeServiceTest {
         GroveEntity groveEntity = mock(GroveEntity.class);
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
         when(groveEntity.getState()).thenReturn(GroveState.FLOURISHING);
-        when(groveEntity.plot()).thenReturn(new VmPlot(UUID.randomUUID(), groveId, "owner", "vm-1",
+        when(groveEntity.plot()).thenReturn(new VmPlot(UUID.randomUUID(), groveId, OWNER, "vm-1",
             PlotState.ROOTED, Instant.now(), Instant.now(), "10.0.0.5", 2222, List.of(), VmSpec.small()));
-        setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        lenient().when(keeper.install(any(), any(), any(), any())).thenReturn(new CompletableFuture<>());
         GroveProvider owner = mock(GroveProvider.class);
         Vine vine = mock(Vine.class);
-        when(providerRegistry.require("owner")).thenReturn(owner);
+        when(registry.provider(OWNER)).thenReturn(owner);
         when(owner.vine(any())).thenReturn(vine);
         when(vine.commands()).thenReturn(mock(CommandRunner.class));
 
+        attachRunningCallbacks();
+
+        verify(owner, timeout(500)).vine(any());
+        verify(registry, never()).defaultInstance();
+    }
+
+    @Test
+    void attach_resolvesTheCommandRunnerAfterCommit() {
+        setupFlourishingGrove();
+        BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        lenient().when(keeper.install(any(), any(), any(), any())).thenReturn(new CompletableFuture<>());
+        CommandRunner before = stubCommandRunner();
+        List<TransactionSynchronization> registered = newSynchronizationSink();
+
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
-            beeService.attachBee(groveId, cultivatorId,
-                new CreateBeeRequest(BeeType.CLAUDE_CODE, "1.0", null));
-        }
+            stubActiveTransaction(tsm, registered);
+            beeService.attachBee(groveId, cultivatorId, new CreateBeeRequest(BeeType.CLAUDE_CODE, null, null));
+            CommandRunner after = stubCommandRunner();
 
-        verify(owner).vine(any());
-        verify(providerRegistry, never()).getDefault();
+            registered.forEach(TransactionSynchronization::afterCommit);
+
+            verify(keeper, timeout(500)).install(any(), any(), same(after), eq(VM_WORKSPACE));
+            verify(keeper, never()).install(any(), any(), same(before), any());
+        }
+    }
+
+    @Test
+    void provisionBee_onAClosedProvider_reportsTheBeeFailed() throws Exception {
+        setupFlourishingGrove();
+        BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        CommandRunner runner = stubCommandRunner();
+        when(runner.execute(any())).thenThrow(new RejectedExecutionException("closed"));
+        when(keeper.install(any(), any(), any(), any())).thenAnswer(inv -> {
+            inv.<CommandRunner>getArgument(2).execute("install");
+            return CompletableFuture.completedFuture(inv.getArgument(0));
+        });
+        BeeEntity stored = mock(BeeEntity.class);
+        when(beeRepository.findById(any())).thenReturn(Optional.of(stored));
+
+        attachRunningCallbacks();
+
+        verify(stored, timeout(500)).setState(BeeState.SMOKED);
+        verify(keeper, never()).release(any(), any(), any());
     }
 
     @Test
@@ -824,7 +867,7 @@ class BeeServiceTest {
         GroveProvider provider = mock(GroveProvider.class);
         Vine vine = mock(Vine.class);
         CommandRunner vineRunner = mock(CommandRunner.class);
-        when(providerRegistry.require(any())).thenReturn(provider);
+        when(registry.provider(any())).thenReturn(provider);
         when(provider.vine(plot)).thenReturn(vine);
         when(vine.commands()).thenReturn(vineRunner);
         Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE));
@@ -839,7 +882,7 @@ class BeeServiceTest {
     }
 
     @Test
-    void containerPlot_withoutFruitWorkspace_throws() {
+    void containerPlot_withoutFruitWorkspace_smokesTheBee() {
         ContainerPlot plot = containerPlot();
         GroveEntity groveEntity = mock(GroveEntity.class);
         when(groveEntity.plot()).thenReturn(plot);
@@ -847,12 +890,15 @@ class BeeServiceTest {
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
         when(groveEntity.getState()).thenReturn(GroveState.FLOURISHING);
         when(fruitRepository.findByGroveId(groveId)).thenReturn(List.of());
-        setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        stubCommandRunner();
+        BeeEntity stored = mock(BeeEntity.class);
+        when(beeRepository.findById(any())).thenReturn(Optional.of(stored));
 
-        assertThatThrownBy(() -> beeService.attachBee(groveId, cultivatorId,
-            new CreateBeeRequest(BeeType.CLAUDE_CODE, null, null)))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessage("container grove has no fruit workspace yet");
+        attachRunningCallbacks();
+
+        verify(stored, timeout(500)).setState(BeeState.SMOKED);
+        verify(keeper, never()).install(any(), any(), any(), any());
     }
 
     private void attachRunningCallbacks() {
@@ -868,19 +914,19 @@ class BeeServiceTest {
     }
 
     private ContainerPlot containerPlot() {
-        return new ContainerPlot(UUID.randomUUID(), groveId, "p", "c-1", PlotState.ROOTED,
+        return new ContainerPlot(UUID.randomUUID(), groveId, P, "c-1", PlotState.ROOTED,
             Instant.now(), Instant.now(), java.nio.file.Path.of("/tmp/ws"), ContainerRuntime.DOCKER,
             new ContainerSpec(2, 2048), null);
     }
 
-    private VmPlot plotOwnedBy(String providerId) {
+    private VmPlot plotOwnedBy(UUID providerId) {
         return new VmPlot(UUID.randomUUID(), groveId, providerId, "vm-1", PlotState.ROOTED,
             Instant.now(), Instant.now(), "10.0.0.5", 22, List.of(), VmSpec.small());
     }
 
     private void setupFlourishingGrove() {
         GroveEntity groveEntity = mock(GroveEntity.class);
-        lenient().when(groveEntity.plot()).thenReturn(plotOwnedBy("p"));
+        lenient().when(groveEntity.plot()).thenReturn(plotOwnedBy(P));
         when(groveRepository.findById(groveId)).thenReturn(Optional.of(groveEntity));
         when(groveEntity.getState()).thenReturn(GroveState.FLOURISHING);
     }

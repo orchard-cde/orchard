@@ -78,13 +78,13 @@ class SecretInjectorTest {
     }
 
     private static Plot containerPlot() {
-        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "owner", null,
+        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null,
             PlotState.ROOTED, Instant.now(), null, Path.of("/h/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
     }
 
     private static Plot vmPlot() {
-        return new VmPlot(UUID.randomUUID(), null, "owner", "vm-1", PlotState.ROOTED,
+        return new VmPlot(UUID.randomUUID(), null, UUID.randomUUID(), "vm-1", PlotState.ROOTED,
             Instant.now(), null, "127.0.0.1", 22, List.of(), VmSpec.small());
     }
 

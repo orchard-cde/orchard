@@ -5,6 +5,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
@@ -848,23 +850,15 @@ class DevServerCommandTest {
         }
     }
 
-    @Test
-    void buildCommand_defaultProviderQemu() {
+    @ParameterizedTest
+    @ValueSource(strings = {"qemu", "container"})
+    void buildCommand_passesNoProviderProperty(String provider) {
         DevServerCommand.Start start = new DevServerCommand.Start();
         start.setCultivatorIdForTest(null);
+        new CommandLine(start).parseArgs("--provider", provider);
 
         assertThat(start.buildCommand(Path.of("/bin/orchard-server")))
-            .contains("--orchard.nursery.provider=qemu");
-    }
-
-    @Test
-    void buildCommand_providerContainer() {
-        DevServerCommand.Start start = new DevServerCommand.Start();
-        new CommandLine(start).parseArgs("--provider", "container");
-
-        assertThat(start.buildCommand(Path.of("/bin/orchard-server")))
-            .contains("--orchard.nursery.provider=container")
-            .doesNotContain("--orchard.nursery.provider=qemu");
+            .noneMatch(arg -> arg.startsWith("--orchard.nursery.provider"));
     }
 
     @Test

@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ContainerPlotTest {
 
     private static ContainerPlot plot(Instant readyAt) {
-        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "docker-local", "c-1",
+        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "c-1",
             PlotState.GERMINATING, Instant.now(), readyAt, Path.of("/tmp/ws"),
             ContainerRuntime.PODMAN, new ContainerSpec(2, 2048), "vscode");
     }

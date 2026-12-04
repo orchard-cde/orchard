@@ -10,8 +10,8 @@ import java.util.UUID;
 public record VmPlot(
     UUID id,
     UUID groveId,
-    String providerId,
-    String providerInstanceId,
+    UUID providerId,
+    String providerHandle,
     PlotState state,
     Instant plantedAt,
     Instant readyAt,
@@ -27,7 +27,7 @@ public record VmPlot(
     }
 
     /** A {@code GERMINATING} plot with nothing acquired. */
-    public static VmPlot germinate(UUID groveId, String providerId, SeedlingSpec seedlingSpec) {
+    public static VmPlot germinate(UUID groveId, UUID providerId, SeedlingSpec seedlingSpec) {
         return new VmPlot(
             UUID.randomUUID(),
             groveId,
@@ -46,13 +46,13 @@ public record VmPlot(
 
     @Override
     public VmPlot withState(PlotState newState) {
-        return new VmPlot(id, groveId, providerId, providerInstanceId, newState, plantedAt,
+        return new VmPlot(id, groveId, providerId, providerHandle, newState, plantedAt,
             newState == PlotState.ROOTED ? Instant.now() : readyAt,
             host, sshPort, authorizedKeys, spec);
     }
 
     public VmPlot withAuthorizedKeys(List<String> keys) {
-        return new VmPlot(id, groveId, providerId, providerInstanceId, state, plantedAt, readyAt,
+        return new VmPlot(id, groveId, providerId, providerHandle, state, plantedAt, readyAt,
             host, sshPort, keys, spec);
     }
 
