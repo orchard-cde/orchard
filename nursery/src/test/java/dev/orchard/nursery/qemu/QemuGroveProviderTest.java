@@ -497,6 +497,22 @@ class QemuGroveProviderTest {
         assertThat(tempDir.resolve(plot.id().toString()).resolve("qemu.pid")).doesNotExist();
     }
 
+    @Test
+    void dormant_leavesAnUnprovenProcessAlone() throws Exception {
+        VmPlot plot = newPlot();
+        StubCommands stub = new StubCommands();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            stub, new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), false);
+        stub.poweroffTarget = fake;
+        assertThat(fake.isAlive()).isTrue();
+
+        Plot result = p.dormant(plot).get(10, TimeUnit.SECONDS);
+
+        assertThat(fake.isAlive()).isTrue();
+        assertThat(result.state()).isEqualTo(PlotState.DORMANT);
+    }
+
     private static VmPlot newPlot() {
         return VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
     }
