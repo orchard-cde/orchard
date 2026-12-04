@@ -272,6 +272,21 @@ class ProviderConfigurationsTest {
     }
 
     @Test
+    void toConfig_pathLeavesArePlainPaths() {
+        Map<String, Object> qemu = ProviderConfigurations.toConfig(QemuConfig.platformDefaults());
+        Map<String, Object> container = ProviderConfigurations.toConfig(ContainerConfig.defaults());
+        Map<String, Object> spaced = ProviderConfigurations.toConfig(
+            QemuConfig.builder().baseImagePath(Path.of("/tmp/x y/base.qcow2")).build());
+
+        assertThat(qemu).containsEntry("baseImagePath", "/tmp/orchard/images/base.qcow2");
+        assertThat(qemu).containsEntry("vmStoragePath",
+            Path.of(System.getProperty("user.home"), ".orchard", "data", "vms").toString());
+        assertThat(container).containsEntry("workspaceRoot",
+            Path.of(System.getProperty("user.home"), ".orchard", "plots").toString());
+        assertThat(spaced).containsEntry("baseImagePath", "/tmp/x y/base.qcow2");
+    }
+
+    @Test
     void toConfig_preservesNullLeaf() {
         Map<String, Object> config = ProviderConfigurations.toConfig(ContainerConfig.defaults());
 

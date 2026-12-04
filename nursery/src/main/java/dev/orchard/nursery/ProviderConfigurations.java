@@ -10,7 +10,10 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
+import tools.jackson.databind.ser.std.ToStringSerializer;
 
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -23,6 +26,10 @@ public final class ProviderConfigurations {
             DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
             DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES,
             DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+        .build();
+
+    private static final JsonMapper TO_CONFIG_MAPPER = JsonMapper.builder()
+        .addModule(new SimpleModule().addSerializer(Path.class, ToStringSerializer.instance))
         .build();
 
     private ProviderConfigurations() {
@@ -50,7 +57,7 @@ public final class ProviderConfigurations {
 
     /** The inverse of {@link #bind}: the nested string map that binds back to an equal record. */
     public static Map<String, Object> toConfig(ProviderConfiguration<?> record) {
-        Map<String, Object> raw = MAPPER.convertValue(record, new TypeReference<Map<String, Object>>() { });
+        Map<String, Object> raw = TO_CONFIG_MAPPER.convertValue(record, new TypeReference<Map<String, Object>>() { });
         return stringLeaves(raw);
     }
 
