@@ -60,7 +60,7 @@ class ProviderInstanceRepositoryTest {
         config.put("absent", null);
         Instant nanos = Instant.parse("2026-01-01T00:00:00.123456400Z");
         ProviderInstance saved = new ProviderInstance(
-            UUID.randomUUID(), uniqueName(), ProviderType.AWS_EC2, config, nanos, nanos);
+            UUID.randomUUID(), uniqueName(), ProviderType.AWS_EC2, config, false, 0L, nanos, nanos);
 
         repository.saveAndFlush(ProviderInstanceEntity.fromModel(saved));
 
@@ -70,6 +70,30 @@ class ProviderInstanceRepositoryTest {
         assertThat(loaded.config()).isEqualTo(saved.config());
         assertThat(loaded.createdAt()).isEqualTo(saved.createdAt().truncatedTo(ChronoUnit.MICROS));
         assertThat(loaded.updatedAt()).isEqualTo(saved.updatedAt().truncatedTo(ChronoUnit.MICROS));
+    }
+
+    @Test
+    void save_thenLoad_carriesIsDefaultAndVersion() {
+        ProviderInstance created = ProviderInstance.create(uniqueName(), ProviderType.CONTAINER, Map.of())
+            .withDefault(true);
+
+        repository.saveAndFlush(ProviderInstanceEntity.fromModel(created));
+
+        ProviderInstance loaded = repository.findById(created.id()).orElseThrow().toModel();
+        assertThat(loaded.isDefault()).isTrue();
+        assertThat(loaded.version()).isZero();
+    }
+
+    @Test
+    void saveAndFlush_incrementsVersion() {
+        ProviderInstance created = ProviderInstance.create(uniqueName(), ProviderType.CONTAINER, Map.of());
+        ProviderInstanceEntity first = repository.saveAndFlush(ProviderInstanceEntity.fromModel(created));
+
+        ProviderInstance renamed = first.toModel().withNameAndConfig(uniqueName(), Map.of("k", "v"));
+        ProviderInstanceEntity second = repository.saveAndFlush(ProviderInstanceEntity.fromModel(renamed));
+
+        assertThat(second.getVersion()).isEqualTo(first.getVersion() + 1);
+        assertThat(repository.findById(created.id()).orElseThrow().toModel().version()).isEqualTo(1L);
     }
 
     @Test

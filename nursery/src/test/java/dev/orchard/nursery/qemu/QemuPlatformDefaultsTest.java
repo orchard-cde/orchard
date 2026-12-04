@@ -58,6 +58,13 @@ class QemuPlatformDefaultsTest {
     }
 
     @Test
+    void baseImageDirAndVmStorageAreTheSameOnEveryPlatform() {
+        assertThat(QemuPlatformDefaults.defaultBaseImageDir()).isEqualTo(Path.of("/tmp/orchard/images"));
+        assertThat(QemuPlatformDefaults.defaultVmStoragePath())
+            .isEqualTo(Path.of(System.getProperty("user.home"), ".orchard", "data", "vms"));
+    }
+
+    @Test
     void defaultEnableKvm_falseOnMacOS() {
         if (QemuPlatformDefaults.isMacOS()) {
             assertThat(QemuPlatformDefaults.defaultEnableKvm()).isFalse();

@@ -40,6 +40,10 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
         }
     }
 
+    public static ContainerConfig defaults() {
+        return new ContainerConfig(null, null, null);
+    }
+
     @Override
     public MachineShape defaultMachineType() {
         return DEFAULT_MACHINE_TYPES.get(PlotSizes.DEFAULT.small().cpuCores());

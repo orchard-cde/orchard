@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -97,7 +98,7 @@ class ProviderConfigurationsTest {
         container.put("machineTypeMapping", null);
 
         assertThat(((QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, qemu)).machineTypeMapping())
-            .isEqualTo(QemuConfig.defaults().machineTypeMapping());
+            .isEqualTo(QemuConfig.platformDefaults().machineTypeMapping());
         assertThat(((ContainerConfig) ProviderConfigurations.bind(ProviderType.CONTAINER, container)).machineTypeMapping())
             .isEqualTo(new ContainerConfig(null, null, null).machineTypeMapping());
     }
@@ -241,6 +242,52 @@ class ProviderConfigurationsTest {
         assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
             .isInstanceOf(ProviderConfigurationException.class)
             .hasMessageContaining("region");
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void toConfig_thenBind_roundTrips(ProviderType type) {
+        ProviderConfiguration<?> first = ProviderConfigurations.bind(type, TestProviderConfigs.full(type));
+
+        ProviderConfiguration<?> second = ProviderConfigurations.bind(type, ProviderConfigurations.toConfig(first));
+
+        assertThat(second).isEqualTo(first);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void toConfig_emitsOnlyStringLeavesAndNulls(ProviderType type) {
+        Map<String, Object> config = ProviderConfigurations.toConfig(
+            ProviderConfigurations.bind(type, TestProviderConfigs.full(type)));
+
+        assertOnlyStringLeaves(config);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void toConfig_qemuMachineTypeMappingKeysBecomeStrings() {
+        Map<String, Object> config = ProviderConfigurations.toConfig(QemuConfig.platformDefaults());
+
+        assertThat(((Map<String, ?>) config.get("machineTypeMapping")).keySet()).containsExactlyInAnyOrder("2", "4", "8");
+    }
+
+    @Test
+    void toConfig_preservesNullLeaf() {
+        Map<String, Object> config = ProviderConfigurations.toConfig(ContainerConfig.defaults());
+
+        assertThat(config).containsEntry("engineUrl", null);
+    }
+
+    private static void assertOnlyStringLeaves(Map<?, ?> map) {
+        map.forEach((key, value) -> {
+            assertThat(key).isInstanceOf(String.class);
+            if (value instanceof Map<?, ?> nested) {
+                assertOnlyStringLeaves(nested);
+            } else {
+                assertThat(value == null || value instanceof String)
+                    .as("leaf '%s' is %s", key, Objects.toString(value, "null")).isTrue();
+            }
+        });
     }
 
     @ParameterizedTest

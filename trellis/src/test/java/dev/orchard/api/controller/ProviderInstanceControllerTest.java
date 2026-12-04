@@ -52,7 +52,7 @@ class ProviderInstanceControllerTest {
 
     private ProviderInstance instance(String name) {
         Instant now = Instant.parse("2026-12-01T00:00:00Z");
-        return new ProviderInstance(id, name, ProviderType.CONTAINER, Map.of("k", "v"), now, now);
+        return new ProviderInstance(id, name, ProviderType.CONTAINER, Map.of("k", "v"), false, 0L, now, now);
     }
 
     @Test
@@ -75,7 +75,7 @@ class ProviderInstanceControllerTest {
         config.put("engineUrl", null);
         Instant now = Instant.parse("2026-12-01T00:00:00Z");
         when(service.get(id))
-            .thenReturn(new ProviderInstance(id, "a", ProviderType.CONTAINER, config, now, now));
+            .thenReturn(new ProviderInstance(id, "a", ProviderType.CONTAINER, config, false, 0L, now, now));
 
         mockMvc.perform(get(BASE + "/" + id))
             .andExpect(status().isOk())

@@ -5,21 +5,27 @@ import dev.orchard.core.model.ProviderType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.withSettings;
@@ -28,13 +34,20 @@ class ProviderInstanceRegistryTest {
 
     private final List<GroveProvider> built = new CopyOnWriteArrayList<>();
     private ProviderFactory factory;
+    private final List<Runnable> scheduledCloses = new CopyOnWriteArrayList<>();
+    private ScheduledExecutorService closer;
     private ProviderInstanceRegistry registry;
 
     @BeforeEach
     void setUp() {
         factory = mock(ProviderFactory.class);
         when(factory.build(any())).thenAnswer(invocation -> newProvider());
-        registry = new ProviderInstanceRegistry(factory);
+        closer = mock(ScheduledExecutorService.class);
+        when(closer.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class))).thenAnswer(invocation -> {
+            scheduledCloses.add(invocation.getArgument(0));
+            return null;
+        });
+        registry = new ProviderInstanceRegistry(factory, Duration.ofMinutes(10), closer);
     }
 
     @Test
@@ -99,8 +112,9 @@ class ProviderInstanceRegistryTest {
             return null;
         }).when((AutoCloseable) original).close();
 
-        ProviderInstance renamed = instance.withNameAndConfig("renamed", instance.config());
+        ProviderInstance renamed = instance.withNameAndConfig("renamed", instance.config()).withVersion(1);
         registry.put(renamed);
+        runScheduledCloses();
 
         verify((AutoCloseable) original).close();
         assertThat(builtDuringClose.get())
@@ -120,6 +134,7 @@ class ProviderInstanceRegistryTest {
         GroveProvider provider = registry.provider(instance.id());
 
         assertThat(registry.remove(instance.id())).isTrue();
+        runScheduledCloses();
 
         verify((AutoCloseable) provider).close();
         assertThat(registry.get(instance.id())).isEmpty();
@@ -165,6 +180,180 @@ class ProviderInstanceRegistryTest {
         registry.put(second);
 
         assertThat(registry.all()).containsExactlyInAnyOrder(first, second);
+    }
+
+    @Test
+    void put_marksDefault_andDefaultInstanceReturnsIt() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true);
+        ProviderInstance b = instance("b", ProviderType.CONTAINER);
+
+        registry.put(a);
+        registry.put(b);
+
+        assertThat(registry.defaultInstance()).contains(a);
+    }
+
+    @Test
+    void defaultInstance_emptyWhenNoneFlagged() {
+        registry.put(instance("a", ProviderType.QEMU_LOCAL));
+
+        assertThat(registry.defaultInstance()).isEmpty();
+    }
+
+    @Test
+    void put_demotesPreviousDefault_whenAnotherIsPutAsDefault() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true);
+        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true);
+
+        registry.put(a);
+        registry.put(b);
+
+        assertThat(registry.defaultInstance()).contains(b);
+        assertThat(registry.get(a.id()).orElseThrow().isDefault()).isFalse();
+    }
+
+    @Test
+    void put_demotionKeepsBuiltProviderOfPreviousDefault() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true);
+        registry.put(a);
+        GroveProvider built = registry.provider(a.id());
+
+        registry.put(instance("b", ProviderType.CONTAINER).withDefault(true));
+
+        assertThat(registry.provider(a.id())).isSameAs(built);
+        assertThat(scheduledCloses).isEmpty();
+    }
+
+    @Test
+    void put_demotedPreviousDefaultThenArrivesLate_leavesNewDefault() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(1);
+        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(2);
+        registry.put(a);
+        registry.put(b);
+
+        registry.put(a.withDefault(false).withVersion(3));
+
+        assertThat(registry.defaultInstance()).contains(b);
+    }
+
+    @Test
+    void put_withLowerOrEqualVersion_isIgnored() {
+        ProviderInstance v2 = instance("a", ProviderType.QEMU_LOCAL).withVersion(2);
+        registry.put(v2);
+        GroveProvider built = registry.provider(v2.id());
+
+        registry.put(v2.withNameAndConfig("older", v2.config()).withVersion(1));
+        registry.put(v2.withNameAndConfig("same", v2.config()));
+
+        assertThat(registry.get(v2.id()).orElseThrow().version()).isEqualTo(2);
+        assertThat(registry.get(v2.id()).orElseThrow().name()).isEqualTo("a");
+        assertThat(registry.provider(v2.id())).isSameAs(built);
+        assertThat(scheduledCloses).isEmpty();
+    }
+
+    @Test
+    void put_firstRegistration_acceptedWhateverItsVersion() {
+        ProviderInstance instance = instance("a", ProviderType.QEMU_LOCAL).withVersion(0);
+
+        registry.put(instance);
+
+        assertThat(registry.get(instance.id())).contains(instance);
+    }
+
+    @Test
+    void put_displacedProvider_closesOnlyAfterGrace() throws Exception {
+        ProviderInstance v1 = instance("a", ProviderType.QEMU_LOCAL);
+        registry.put(v1);
+        GroveProvider displaced = registry.provider(v1.id());
+
+        registry.put(v1.withNameAndConfig("a", v1.config()).withVersion(2));
+
+        verify(closer).schedule(any(Runnable.class), eq(Duration.ofMinutes(10).toMillis()), eq(TimeUnit.MILLISECONDS));
+        verify((AutoCloseable) displaced, never()).close();
+        runScheduledCloses();
+        verify((AutoCloseable) displaced).close();
+    }
+
+    @Test
+    void put_overUnbuiltEntry_schedulesNothing() {
+        ProviderInstance v1 = instance("a", ProviderType.QEMU_LOCAL);
+        registry.put(v1);
+
+        registry.put(v1.withVersion(1));
+
+        assertThat(scheduledCloses).isEmpty();
+    }
+
+    @Test
+    void remove_displacedProvider_closesOnlyAfterGrace() throws Exception {
+        ProviderInstance instance = instance("a", ProviderType.QEMU_LOCAL);
+        registry.put(instance);
+        GroveProvider provider = registry.provider(instance.id());
+
+        registry.remove(instance.id());
+
+        verify((AutoCloseable) provider, never()).close();
+        runScheduledCloses();
+        verify((AutoCloseable) provider).close();
+    }
+
+    @Test
+    void remove_defaultClearsDefault() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true);
+        registry.put(a);
+
+        registry.remove(a.id());
+
+        assertThat(registry.defaultInstance()).isEmpty();
+    }
+
+    @Test
+    void close_closesDisplacedAndLiveProvidersImmediately() throws Exception {
+        ProviderInstance v1 = instance("a", ProviderType.QEMU_LOCAL);
+        ProviderInstance other = instance("b", ProviderType.CONTAINER);
+        registry.put(v1);
+        registry.put(other);
+        GroveProvider displaced = registry.provider(v1.id());
+        GroveProvider live = registry.provider(other.id());
+        registry.put(v1.withVersion(1));
+
+        registry.close();
+
+        verify((AutoCloseable) displaced).close();
+        verify((AutoCloseable) live).close();
+        verify(closer).shutdownNow();
+    }
+
+    @Test
+    void closeAfterClose_doesNotCloseDisplacedTwice() throws Exception {
+        ProviderInstance v1 = instance("a", ProviderType.QEMU_LOCAL);
+        registry.put(v1);
+        GroveProvider displaced = registry.provider(v1.id());
+        registry.put(v1.withVersion(1));
+
+        registry.close();
+        runScheduledCloses();
+
+        verify((AutoCloseable) displaced, times(1)).close();
+    }
+
+    @Test
+    void load_withTwoDefaults_highestVersionWins() {
+        ProviderInstance a = instance("a", ProviderType.QEMU_LOCAL).withDefault(true).withVersion(1);
+        ProviderInstance b = instance("b", ProviderType.CONTAINER).withDefault(true).withVersion(3);
+
+        registry.put(a);
+        registry.put(b);
+        assertThat(registry.defaultInstance()).contains(b);
+
+        ProviderInstanceRegistry reversed = new ProviderInstanceRegistry(factory, Duration.ofMinutes(10), closer);
+        reversed.put(b);
+        reversed.put(a);
+        assertThat(reversed.defaultInstance()).contains(b);
+    }
+
+    private void runScheduledCloses() {
+        scheduledCloses.forEach(Runnable::run);
     }
 
     private GroveProvider newProvider() {

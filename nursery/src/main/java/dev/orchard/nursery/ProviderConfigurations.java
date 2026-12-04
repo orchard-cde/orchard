@@ -6,10 +6,12 @@ import dev.orchard.nursery.azure.AzureConfig;
 import dev.orchard.nursery.container.ContainerConfig;
 import dev.orchard.nursery.gcp.GoogleComputeConfig;
 import dev.orchard.nursery.qemu.QemuConfig;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DatabindException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -44,6 +46,22 @@ public final class ProviderConfigurations {
         } catch (DatabindException e) {
             throw new ProviderConfigurationException(type.id(), describe(e), e);
         }
+    }
+
+    /** The inverse of {@link #bind}: the nested string map that binds back to an equal record. */
+    public static Map<String, Object> toConfig(ProviderConfiguration<?> record) {
+        Map<String, Object> raw = MAPPER.convertValue(record, new TypeReference<Map<String, Object>>() { });
+        return stringLeaves(raw);
+    }
+
+    private static Map<String, Object> stringLeaves(Map<?, ?> map) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        map.forEach((key, value) -> result.put(String.valueOf(key), switch (value) {
+            case null -> null;
+            case Map<?, ?> nested -> stringLeaves(nested);
+            default -> String.valueOf(value);
+        }));
+        return result;
     }
 
     private static String describe(DatabindException e) {

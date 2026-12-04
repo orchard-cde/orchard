@@ -31,6 +31,8 @@ class ProviderInstanceTest {
         assertThat(instance.type()).isEqualTo(ProviderType.AWS_EC2);
         assertThat(instance.createdAt()).isBetween(before, Instant.now());
         assertThat(instance.updatedAt()).isEqualTo(instance.createdAt());
+        assertThat(instance.isDefault()).isFalse();
+        assertThat(instance.version()).isZero();
     }
 
     @Test
@@ -70,7 +72,7 @@ class ProviderInstanceTest {
     @Test
     void withNameAndConfig_bumpsUpdatedAtKeepsIdAndCreatedAt() {
         ProviderInstance original = new ProviderInstance(UUID.randomUUID(), "prod", ProviderType.AWS_EC2,
-            Map.of("region", "us-east-1"), Instant.EPOCH, Instant.EPOCH);
+            Map.of("region", "us-east-1"), true, 7L, Instant.EPOCH, Instant.EPOCH);
 
         ProviderInstance updated = original.withNameAndConfig("prod-2", Map.of("region", "eu-west-1"));
 
@@ -80,6 +82,21 @@ class ProviderInstanceTest {
         assertThat(updated.updatedAt()).isAfter(original.updatedAt());
         assertThat(updated.name()).isEqualTo("prod-2");
         assertThat(updated.config()).containsEntry("region", "eu-west-1");
+        assertThat(updated.isDefault()).isTrue();
+        assertThat(updated.version()).isEqualTo(7L);
+    }
+
+    @Test
+    void withDefaultAndWithVersion_changeOnlyTheirFieldAndKeepUpdatedAt() {
+        ProviderInstance original = ProviderInstance.create("prod", ProviderType.AWS_EC2, Map.of("region", "r"));
+
+        ProviderInstance flagged = original.withDefault(true);
+        ProviderInstance versioned = original.withVersion(5L);
+
+        assertThat(flagged).isEqualTo(new ProviderInstance(original.id(), "prod", ProviderType.AWS_EC2,
+            Map.of("region", "r"), true, 0L, original.createdAt(), original.updatedAt()));
+        assertThat(versioned).isEqualTo(new ProviderInstance(original.id(), "prod", ProviderType.AWS_EC2,
+            Map.of("region", "r"), false, 5L, original.createdAt(), original.updatedAt()));
     }
 
     @Test
@@ -88,13 +105,13 @@ class ProviderInstanceTest {
         Instant now = Instant.now();
         Map<String, Object> config = Map.of();
 
-        assertThatThrownBy(() -> new ProviderInstance(null, "n", ProviderType.CONTAINER, config, now, now))
+        assertThatThrownBy(() -> new ProviderInstance(null, "n", ProviderType.CONTAINER, config, false, 0L, now, now))
             .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new ProviderInstance(id, null, ProviderType.CONTAINER, config, now, now))
+        assertThatThrownBy(() -> new ProviderInstance(id, null, ProviderType.CONTAINER, config, false, 0L, now, now))
             .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new ProviderInstance(id, "n", null, config, now, now))
+        assertThatThrownBy(() -> new ProviderInstance(id, "n", null, config, false, 0L, now, now))
             .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new ProviderInstance(id, "n", ProviderType.CONTAINER, null, now, now))
+        assertThatThrownBy(() -> new ProviderInstance(id, "n", ProviderType.CONTAINER, null, false, 0L, now, now))
             .isInstanceOf(NullPointerException.class);
     }
 }

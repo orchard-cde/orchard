@@ -49,20 +49,20 @@ public record QemuConfig(
         return DEFAULT_MACHINE_TYPES.get(PlotSizes.DEFAULT.small().cpuCores());
     }
 
-    public static QemuConfig defaults() {
+    public static QemuConfig platformDefaults() {
         return new QemuConfig(
-            Path.of("/usr/bin/qemu-system-x86_64"),
-            Path.of("/usr/bin/qemu-img"),
-            Path.of("/var/lib/orchard/images/base.qcow2"),
-            Path.of("/var/lib/orchard/vms"),
-            Path.of("/etc/orchard/cloud-init"),
+            QemuPlatformDefaults.defaultQemuBinary(),
+            QemuPlatformDefaults.defaultQemuImgBinary(),
+            QemuPlatformDefaults.defaultBaseImagePath(),
+            QemuPlatformDefaults.defaultVmStoragePath(),
+            Path.of("/tmp/orchard/cloud-init"),
             49152,
             49999,
             5900,
             DEFAULT_MACHINE_TYPES,
-            true,
+            QemuPlatformDefaults.defaultEnableKvm(),
             "",
-            "stdio",
+            QemuPlatformDefaults.defaultSerialOutput(),
             true,
             QemuPlatformDefaults.defaultSshKeyPath()
         );

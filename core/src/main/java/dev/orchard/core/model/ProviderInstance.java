@@ -16,6 +16,8 @@ public record ProviderInstance(
     String name,
     ProviderType type,
     Map<String, Object> config,
+    boolean isDefault,
+    long version,
     Instant createdAt,
     Instant updatedAt
 ) {
@@ -30,11 +32,19 @@ public record ProviderInstance(
 
     public static ProviderInstance create(String name, ProviderType type, Map<String, Object> config) {
         Instant now = Instant.now();
-        return new ProviderInstance(UUID.randomUUID(), name, type, config, now, now);
+        return new ProviderInstance(UUID.randomUUID(), name, type, config, false, 0L, now, now);
     }
 
     public ProviderInstance withNameAndConfig(String name, Map<String, Object> config) {
-        return new ProviderInstance(id, name, type, config, createdAt, Instant.now());
+        return new ProviderInstance(id, name, type, config, isDefault, version, createdAt, Instant.now());
+    }
+
+    public ProviderInstance withDefault(boolean isDefault) {
+        return new ProviderInstance(id, name, type, config, isDefault, version, createdAt, updatedAt);
+    }
+
+    public ProviderInstance withVersion(long version) {
+        return new ProviderInstance(id, name, type, config, isDefault, version, createdAt, updatedAt);
     }
 
     private static Map<String, Object> deepCopy(Map<String, Object> source) {
