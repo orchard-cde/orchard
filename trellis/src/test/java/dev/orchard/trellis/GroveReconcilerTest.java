@@ -1,5 +1,6 @@
 package dev.orchard.trellis;
 
+import dev.orchard.api.event.ProviderInstanceChanged;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.PlotState;
@@ -16,14 +17,22 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.UUID;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -254,5 +263,145 @@ class GroveReconcilerTest {
         verify(groveRepository).save(saved.capture());
         assertThat(saved.getValue().getState()).isEqualTo(GroveState.BLIGHTED);
         assertThat(saved.getValue().plot().state()).isEqualTo(PlotState.DORMANT);
+    }
+
+    private static final UUID OTHER = UUID.fromString("7ea09182-b324-45d6-8f02-6d7e8f900112");
+
+    private GroveEntity dormantOn(VmPlot plot) {
+        Grove grove = Grove
+            .plant(UUID.randomUUID(), "d", "https://example.invalid/r.git", "main")
+            .withState(GroveState.DORMANT)
+            .withPlot(plot);
+        return GroveEntity.fromModel(grove);
+    }
+
+    private GroveReconciler reconciler(ExecutorService executor) {
+        return new GroveReconciler(groveRepository, registry, Duration.ofSeconds(1), executor);
+    }
+
+    @Test
+    void reconcileInstance_inspectsOnlyThatInstancesFlourishingAndDormantGroves() {
+        VmPlot mine = closedPortPlot(OWNER);
+        VmPlot theirs = closedPortPlot(OTHER);
+        GroveEntity flourishingMine = flourishing(mine);
+        GroveEntity flourishingTheirs = flourishing(theirs);
+        VmPlot dormantPlot = closedPortPlot(OWNER).withState(PlotState.DORMANT);
+        GroveEntity dormantMine = dormantOn(dormantPlot);
+        GroveEntity dormantTheirs = dormantOn(closedPortPlot(OTHER).withState(PlotState.DORMANT));
+        when(groveRepository.findByState(GroveState.FLOURISHING))
+            .thenReturn(List.of(flourishingMine, flourishingTheirs));
+        when(groveRepository.findByState(GroveState.DORMANT)).thenReturn(List.of(dormantMine, dormantTheirs));
+        when(registry.provider(OWNER)).thenReturn(provider);
+        when(provider.inspect(any())).thenReturn(CompletableFuture.completedFuture(mine));
+        when(provider.inspect(dormantPlot)).thenReturn(CompletableFuture.completedFuture(dormantPlot));
+
+        reconciler(Executors.newVirtualThreadPerTaskExecutor()).reconcileInstance(OWNER);
+
+        verify(registry, never()).provider(OTHER);
+        verify(provider).inspect(mine);
+        verify(provider).inspect(dormantPlot);
+        assertThat(flourishingMine.getState()).isEqualTo(GroveState.FLOURISHING);
+        assertThat(dormantMine.getState()).isEqualTo(GroveState.DORMANT);
+        verify(groveRepository).save(dormantMine);
+    }
+
+    @Test
+    void reconcileInstance_leavesInFlightStatesAlone() {
+        GroveEntity planting = GroveEntity.fromModel(Grove
+            .plant(UUID.randomUUID(), "p", "https://example.invalid/r.git", "main")
+            .withState(GroveState.PLANTING)
+            .withPlot(closedPortPlot(OWNER)));
+        when(groveRepository.findByState(GroveState.FLOURISHING)).thenReturn(List.of());
+        when(groveRepository.findByState(GroveState.DORMANT)).thenReturn(List.of());
+
+        reconciler(Executors.newVirtualThreadPerTaskExecutor()).reconcileInstance(OWNER);
+
+        assertThat(planting.getState()).isEqualTo(GroveState.PLANTING);
+        verify(groveRepository, never()).findByState(GroveState.PLANTING);
+        verify(groveRepository, never()).findByState(GroveState.PREPARING);
+        verify(groveRepository, never()).findByState(GroveState.CLEARING);
+        verify(groveRepository, never()).findActiveGroves();
+        verify(groveRepository, never()).save(any());
+        verifyNoInteractions(registry, provider);
+    }
+
+    @Test
+    void reconcileInstance_marksAnUnreachableFlourishingGroveBlighted() {
+        GroveEntity entity = flourishing(closedPortPlot(OWNER));
+        when(groveRepository.findByState(GroveState.FLOURISHING)).thenReturn(List.of(entity));
+        when(groveRepository.findByState(GroveState.DORMANT)).thenReturn(List.of());
+        when(registry.provider(OWNER)).thenThrow(new IllegalStateException("not registered"));
+
+        reconciler(Executors.newVirtualThreadPerTaskExecutor()).reconcileInstance(OWNER);
+
+        assertThat(entity.getState()).isEqualTo(GroveState.BLIGHTED);
+        verify(groveRepository).save(entity);
+    }
+
+    @Test
+    void reconcileInstance_runsUnderTheSameLockAsStartupReconciliation() throws Exception {
+        CountDownLatch runInside = new CountDownLatch(1);
+        CountDownLatch releaseRun = new CountDownLatch(1);
+        CountDownLatch instanceLoaded = new CountDownLatch(1);
+        when(groveRepository.findActiveGroves()).thenAnswer(inv -> {
+            runInside.countDown();
+            assertThat(releaseRun.await(10, TimeUnit.SECONDS)).isTrue();
+            return List.of();
+        });
+        when(groveRepository.findByState(any())).thenAnswer(inv -> {
+            if (inv.getArgument(0) == GroveState.FLOURISHING) {
+                instanceLoaded.countDown();
+            }
+            return List.of();
+        });
+        GroveReconciler reconciler = reconciler(Executors.newVirtualThreadPerTaskExecutor());
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> startup = threads.submit(() -> reconciler.run(null));
+            assertThat(runInside.await(10, TimeUnit.SECONDS)).isTrue();
+            Future<?> instance = threads.submit(() -> reconciler.reconcileInstance(OWNER));
+
+            assertThat(instanceLoaded.await(300, TimeUnit.MILLISECONDS)).isFalse();
+            releaseRun.countDown();
+            startup.get(10, TimeUnit.SECONDS);
+            instance.get(10, TimeUnit.SECONDS);
+            assertThat(instanceLoaded.getCount()).isZero();
+        } finally {
+            releaseRun.countDown();
+            threads.shutdownNow();
+        }
+    }
+
+    @Test
+    void onProviderInstanceChanged_submitsReconcileInstanceToTheExecutor() {
+        List<Runnable> submitted = new ArrayList<>();
+        ExecutorService recording = new AbstractExecutorService() {
+            public void execute(Runnable command) { submitted.add(command); }
+            public void shutdown() { }
+            public List<Runnable> shutdownNow() { return List.of(); }
+            public boolean isShutdown() { return false; }
+            public boolean isTerminated() { return false; }
+            public boolean awaitTermination(long timeout, TimeUnit unit) { return true; }
+        };
+        GroveEntity entity = flourishing(closedPortPlot(OWNER));
+        when(groveRepository.findByState(GroveState.FLOURISHING)).thenReturn(List.of(entity));
+        when(groveRepository.findByState(GroveState.DORMANT)).thenReturn(List.of());
+        when(registry.provider(OWNER)).thenThrow(new IllegalStateException("not registered"));
+
+        reconciler(recording).onProviderInstanceChanged(new ProviderInstanceChanged(OWNER));
+
+        assertThat(submitted).hasSize(1);
+        verifyNoInteractions(groveRepository);
+        submitted.get(0).run();
+        assertThat(entity.getState()).isEqualTo(GroveState.BLIGHTED);
+    }
+
+    @Test
+    void close_shutsTheExecutorDown() {
+        ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+
+        reconciler(executor).close();
+
+        assertThat(executor.isShutdown()).isTrue();
     }
 }

@@ -1,5 +1,6 @@
 package dev.orchard.trellis;
 
+import dev.orchard.api.event.ProviderInstanceChanged;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
@@ -12,16 +13,20 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Component
-public class GroveReconciler implements ApplicationRunner {
+public class GroveReconciler implements ApplicationRunner, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(GroveReconciler.class);
 
@@ -30,6 +35,8 @@ public class GroveReconciler implements ApplicationRunner {
     private final GroveRepository groveRepository;
     private final ProviderInstanceRegistry registry;
     private final Duration inspectTimeout;
+    private final ExecutorService executor;
+    private final ReentrantLock lock = new ReentrantLock();
 
     @Autowired
     public GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry) {
@@ -37,13 +44,75 @@ public class GroveReconciler implements ApplicationRunner {
     }
 
     GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry, Duration inspectTimeout) {
+        this(groveRepository, registry, inspectTimeout, Executors.newVirtualThreadPerTaskExecutor());
+    }
+
+    GroveReconciler(GroveRepository groveRepository, ProviderInstanceRegistry registry, Duration inspectTimeout,
+                    ExecutorService executor) {
         this.groveRepository = groveRepository;
         this.registry = registry;
         this.inspectTimeout = inspectTimeout;
+        this.executor = executor;
     }
 
     @Override
     public void run(ApplicationArguments args) {
+        lock.lock();
+        try {
+            reconcileAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @EventListener
+    public void onProviderInstanceChanged(ProviderInstanceChanged event) {
+        UUID instanceId = event.instanceId();
+        executor.submit(() -> {
+            try {
+                reconcileInstance(instanceId);
+            } catch (Exception e) {
+                log.error("Reconciliation after a change to provider instance '{}' failed", instanceId, e);
+            }
+        });
+    }
+
+    void reconcileInstance(UUID instanceId) {
+        lock.lock();
+        try {
+            List<GroveEntity> groves = new ArrayList<>(groveRepository.findByState(GroveState.FLOURISHING));
+            groves.addAll(groveRepository.findByState(GroveState.DORMANT));
+            int alive = 0;
+            int blighted = 0;
+            int total = 0;
+            for (GroveEntity grove : groves) {
+                Plot plot = grove.plot();
+                if (plot == null || !instanceId.equals(plot.providerId())) {
+                    continue;
+                }
+                total++;
+                boolean ok = grove.getState() == GroveState.FLOURISHING
+                    ? reconcileFlourishing(grove)
+                    : reconcileDormant(grove);
+                if (ok) {
+                    alive++;
+                } else {
+                    blighted++;
+                }
+            }
+            log.info("Provider instance '{}' reconciliation complete: {} alive, {} blighted (of {} total)",
+                    instanceId, alive, blighted, total);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public void close() {
+        executor.shutdownNow();
+    }
+
+    private void reconcileAll() {
         log.info("Starting grove reconciliation...");
 
         List<GroveEntity> activeGroves = groveRepository.findActiveGroves();
@@ -68,27 +137,10 @@ public class GroveReconciler implements ApplicationRunner {
         for (GroveEntity grove : allGroves) {
             switch (grove.getState()) {
                 case FLOURISHING -> {
-                    Plot inspected = inspect(grove);
-                    if (inspected != null && inspected.state() == PlotState.ROOTED) {
+                    if (reconcileFlourishing(grove)) {
                         alive++;
-                        log.info("Grove '{}' [{}] is still reachable — leaving FLOURISHING",
-                                grove.getName(), grove.getId());
                     } else {
-                        boolean poweredOff = inspected != null && inspected.state() == PlotState.DORMANT;
-                        if (poweredOff) {
-                            grove.setPlot(inspected);
-                        }
-                        grove.setState(GroveState.BLIGHTED);
-                        groveRepository.save(grove);
                         blighted++;
-                        if (poweredOff) {
-                            log.warn("Grove '{}' [{}] plot was powered off outside Orchard — marked BLIGHTED "
-                                    + "with a DORMANT plot; start can resume it",
-                                    grove.getName(), grove.getId());
-                        } else {
-                            log.warn("Grove '{}' [{}] is unreachable — marked BLIGHTED",
-                                    grove.getName(), grove.getId());
-                        }
                     }
                 }
                 case PREPARING, PLANTING, GROWING -> {
@@ -120,6 +172,30 @@ public class GroveReconciler implements ApplicationRunner {
 
         log.info("Grove reconciliation complete: {} alive, {} blighted, {} orphaned "
                 + "(of {} total)", alive, blighted, orphaned, allGroves.size());
+    }
+
+    private boolean reconcileFlourishing(GroveEntity grove) {
+        Plot inspected = inspect(grove);
+        if (inspected != null && inspected.state() == PlotState.ROOTED) {
+            log.info("Grove '{}' [{}] is still reachable — leaving FLOURISHING",
+                    grove.getName(), grove.getId());
+            return true;
+        }
+        boolean poweredOff = inspected != null && inspected.state() == PlotState.DORMANT;
+        if (poweredOff) {
+            grove.setPlot(inspected);
+        }
+        grove.setState(GroveState.BLIGHTED);
+        groveRepository.save(grove);
+        if (poweredOff) {
+            log.warn("Grove '{}' [{}] plot was powered off outside Orchard — marked BLIGHTED "
+                    + "with a DORMANT plot; start can resume it",
+                    grove.getName(), grove.getId());
+        } else {
+            log.warn("Grove '{}' [{}] is unreachable — marked BLIGHTED",
+                    grove.getName(), grove.getId());
+        }
+        return false;
     }
 
     private boolean reconcileDormant(GroveEntity grove) {
