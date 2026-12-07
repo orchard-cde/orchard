@@ -361,9 +361,23 @@ class QemuGroveProviderTest {
         }
         Process p = new ProcessBuilder(fake.toString(), "30").start();
         spawnedProcesses.add(p);
+        awaitExec(p, carryPlotId ? plotId.toString() : "qemu-system-fake");
         Files.writeString(vmDir.resolve("qemu.pid"), String.valueOf(p.pid()));
         Files.createFile(vmDir.resolve("disk.qcow2"));
         return p;
+    }
+
+    private static void awaitExec(Process p, String expected) throws InterruptedException {
+        String seen = null;
+        for (int i = 0; i < 250; i++) {
+            seen = ProcessHandle.of(p.pid()).flatMap(h -> h.info().commandLine()).orElse(null);
+            if (seen != null && seen.contains(expected)) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("fake QEMU never exec'd: expected its command line to contain " + expected
+            + " but saw " + seen);
     }
 
     @Test
