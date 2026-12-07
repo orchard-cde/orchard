@@ -376,9 +376,13 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         }
         Optional<ProcessHandle> proven = ProcessHandle.of(pid)
             .filter(ProcessHandle::isAlive)
-            .filter(h -> h.info().commandLine().map(cmd -> cmd.contains(plotId.toString())).orElse(false));
+            .filter(h -> provenToBe(h.info(), plotId));
         proven.ifPresent(h -> runningVms.put(plotId, h));
         return proven;
+    }
+
+    static boolean provenToBe(ProcessHandle.Info info, UUID plotId) {
+        return info.commandLine().map(cmd -> cmd.contains(plotId.toString())).orElse(false);
     }
 
     private Path vmDir(UUID id) {

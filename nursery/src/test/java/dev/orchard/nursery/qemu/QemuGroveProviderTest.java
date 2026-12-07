@@ -42,6 +42,8 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class QemuGroveProviderTest {
 
@@ -525,6 +527,32 @@ class QemuGroveProviderTest {
 
         assertThat(p.inspect(plot).join().state()).isEqualTo(PlotState.DORMANT);
         assertThat(fake.isAlive()).isTrue();
+    }
+
+    @Test
+    void provenToBe_acceptsACommandLineCarryingThePlotId() {
+        UUID id = UUID.randomUUID();
+        ProcessHandle.Info info = mock(ProcessHandle.Info.class);
+        when(info.commandLine()).thenReturn(Optional.of("/usr/bin/qemu-system-x86_64 -drive file=/vms/" + id + "/disk.qcow2"));
+
+        assertThat(QemuGroveProvider.provenToBe(info, id)).isTrue();
+    }
+
+    @Test
+    void provenToBe_rejectsACommandLineWithoutThePlotId() {
+        ProcessHandle.Info info = mock(ProcessHandle.Info.class);
+        when(info.commandLine()).thenReturn(Optional.of("/usr/bin/qemu-system-x86_64 -drive file=/vms/other/disk.qcow2"));
+
+        assertThat(QemuGroveProvider.provenToBe(info, UUID.randomUUID())).isFalse();
+    }
+
+    @Test
+    void provenToBe_rejectsAQemuNamedCommandWhenTheCommandLineIsUnreadable() {
+        ProcessHandle.Info info = mock(ProcessHandle.Info.class);
+        when(info.commandLine()).thenReturn(Optional.empty());
+        when(info.command()).thenReturn(Optional.of("/usr/bin/qemu-system-aarch64"));
+
+        assertThat(QemuGroveProvider.provenToBe(info, UUID.randomUUID())).isFalse();
     }
 
     @Test
