@@ -1,6 +1,5 @@
 package dev.orchard.fence.security;
 
-import org.springframework.security.oauth2.core.oidc.StandardClaimNames;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 
 public record UpstreamIdentityClaims(
