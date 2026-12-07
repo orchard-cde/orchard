@@ -354,32 +354,46 @@ class QemuGroveProviderTest {
         Files.createDirectories(vmDir);
         Path fake = (carryPlotId ? vmDir : tempDir).resolve("qemu-system-fake");
         if (!Files.exists(fake)) {
-            Files.copy(Path.of("/bin/sleep"), fake);
+            Files.writeString(fake, "#!/bin/sh\nsleep \"$1\"\n");
             assertThat(fake.toFile().setExecutable(true)).isTrue();
-            if (System.getProperty("os.name").toLowerCase().contains("mac")) {
-                Process sign = new ProcessBuilder("codesign", "--force", "-s", "-", fake.toString()).start();
-                assertThat(sign.waitFor()).isZero();
-            }
         }
-        Process p = new ProcessBuilder(fake.toString(), "30").start();
+        Path log = vmDir.resolve("fixture.log");
+        Process p = new ProcessBuilder(fake.toString(), "30")
+            .redirectErrorStream(true)
+            .redirectOutput(log.toFile())
+            .start();
         spawnedProcesses.add(p);
-        awaitExec(p, carryPlotId ? plotId.toString() : "qemu-system-fake");
+        awaitExec(p, carryPlotId ? plotId.toString() : "qemu-system-fake", log);
         Files.writeString(vmDir.resolve("qemu.pid"), String.valueOf(p.pid()));
         Files.createFile(vmDir.resolve("disk.qcow2"));
         return p;
     }
 
-    private static void awaitExec(Process p, String expected) throws InterruptedException {
-        for (int i = 0; i < 250; i++) {
-            if (commandLineContains(p.toHandle(), expected)
-                || commandLineContains(ProcessHandle.of(p.pid()).orElse(null), expected)) {
-                LOG.info("fake QEMU exec detected; {}", describeProcess(p));
+    private static void awaitExec(Process p, String expected, Path log) throws InterruptedException {
+        boolean linux = System.getProperty("os.name").toLowerCase().contains("linux");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        boolean previousMatched = false;
+        while (System.nanoTime() < deadline) {
+            boolean matched = commandLineContains(p.toHandle(), expected)
+                || commandLineContains(ProcessHandle.of(p.pid()).orElse(null), expected);
+            boolean settled = !linux || readProc(p.pid(), "status", 5).contains("State:\tS");
+            if (matched && previousMatched && settled) {
+                LOG.info("fake QEMU settled; {}", describeProcess(p));
                 return;
             }
-            Thread.sleep(20);
+            previousMatched = matched;
+            Thread.sleep(50);
         }
-        throw new AssertionError("fake QEMU never exec'd: expected its command line to contain " + expected
-            + "; " + describeProcess(p));
+        throw new AssertionError("fake QEMU never settled: expected its command line to contain " + expected
+            + "; " + describeProcess(p) + "; fixture.log=[" + readLog(log) + "]");
+    }
+
+    private static String readLog(Path log) {
+        try {
+            return Files.readString(log);
+        } catch (Exception e) {
+            return "unreadable: " + e;
+        }
     }
 
     private static boolean commandLineContains(ProcessHandle handle, String expected) {
