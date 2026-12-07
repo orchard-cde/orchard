@@ -45,6 +45,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class QemuGroveProviderTest {
 
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(QemuGroveProviderTest.class);
+
     @TempDir
     Path tempDir;
 
@@ -368,16 +370,60 @@ class QemuGroveProviderTest {
     }
 
     private static void awaitExec(Process p, String expected) throws InterruptedException {
-        String seen = null;
         for (int i = 0; i < 250; i++) {
-            seen = ProcessHandle.of(p.pid()).flatMap(h -> h.info().commandLine()).orElse(null);
-            if (seen != null && seen.contains(expected)) {
+            if (commandLineContains(p.toHandle(), expected)
+                || commandLineContains(ProcessHandle.of(p.pid()).orElse(null), expected)) {
+                LOG.info("fake QEMU exec detected; {}", describeProcess(p));
                 return;
             }
             Thread.sleep(20);
         }
         throw new AssertionError("fake QEMU never exec'd: expected its command line to contain " + expected
-            + " but saw " + seen);
+            + "; " + describeProcess(p));
+    }
+
+    private static boolean commandLineContains(ProcessHandle handle, String expected) {
+        return handle != null && handle.info().commandLine().map(c -> c.contains(expected)).orElse(false);
+    }
+
+    private static String describeProcess(Process p) {
+        ProcessHandle viaPid = ProcessHandle.of(p.pid()).orElse(null);
+        StringBuilder sb = new StringBuilder("pid=").append(p.pid())
+            .append(" isAlive=").append(p.isAlive())
+            .append(" exitValue=").append(p.isAlive() ? "n/a" : String.valueOf(p.exitValue()))
+            .append(" toHandle.info{").append(describeInfo(p.toHandle().info())).append('}')
+            .append(" ProcessHandle.of.info{")
+            .append(viaPid == null ? "no such process" : describeInfo(viaPid.info())).append('}')
+            .append(" java.version=").append(System.getProperty("java.version"))
+            .append(" java.vendor=").append(System.getProperty("java.vendor"))
+            .append(" os.name=").append(System.getProperty("os.name"));
+        if (System.getProperty("os.name").toLowerCase().contains("linux")) {
+            sb.append(" /proc/cmdline=[").append(readProc(p.pid(), "cmdline", -1).replace('\0', ' ')).append(']')
+                .append(" /proc/status=[").append(readProc(p.pid(), "status", 3)).append(']');
+        }
+        return sb.toString();
+    }
+
+    private static String describeInfo(ProcessHandle.Info info) {
+        return "command=" + info.command().orElse(null)
+            + " commandLine=" + info.commandLine().orElse(null)
+            + " arguments=" + info.arguments().map(java.util.Arrays::asList).orElse(null)
+            + " user=" + info.user().orElse(null)
+            + " startInstant=" + info.startInstant().orElse(null);
+    }
+
+    private static String readProc(long pid, String name, int maxLines) {
+        Path path = Path.of("/proc/" + pid + "/" + name);
+        try {
+            if (maxLines < 0) {
+                return new String(Files.readAllBytes(path), java.nio.charset.StandardCharsets.ISO_8859_1);
+            }
+            try (Stream<String> lines = Files.lines(path)) {
+                return String.join(" | ", lines.limit(maxLines).toList());
+            }
+        } catch (Exception e) {
+            return "unreadable: " + e;
+        }
     }
 
     @Test
