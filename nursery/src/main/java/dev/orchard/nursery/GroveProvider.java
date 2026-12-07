@@ -18,7 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * One provider per substrate, owning every interaction with it: acquiring it, growing fruit on it,
+ * One provider per configured instance of a substrate, owning every interaction with it: acquiring it, growing fruit on it,
  * tearing it down, and reaching into it.
  *
  * <p>Deliberately granular rather than a single end-to-end {@code plant(Grove, Seed)}. Grove-level

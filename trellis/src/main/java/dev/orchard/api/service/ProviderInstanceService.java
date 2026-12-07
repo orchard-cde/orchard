@@ -31,7 +31,8 @@ import java.util.stream.Stream;
 
 /**
  * Manages runtime provider instances. The repository is the source of truth; the registry
- * mirrors it, updated only after the owning transaction commits.
+ * mirrors it, updated after the owning transaction commits, except {@code resolveForPlant}, which
+ * refreshes the locked instance before the plant uses it.
  */
 @Service
 public class ProviderInstanceService {

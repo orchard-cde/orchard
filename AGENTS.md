@@ -21,7 +21,8 @@ Everything in this project uses orchard/gardening terminology:
 | **Trowel** | The CLI tool | Hand tool for planting |
 | **Canopy** | The web UI (separate repo: `orchard-cde/orchard-ui`) | Next.js / React / MUI app |
 | **Nursery** | Substrate provider management | Where plots are acquired and seedlings planted |
-| **Grove Provider** | The one substrate abstraction | `GroveProvider` — acquire a substrate, grow/compost fruit on it, reach into it; one impl per substrate |
+| **Provider instance** | A configured instance of a provider type, stored in `provider_instances` and managed at runtime | `ProviderInstance`; one `GroveProvider` is built per instance; `qemu-local` and `container` are seeded |
+| **Grove Provider** | The one substrate abstraction | `GroveProvider` — acquire a substrate, grow/compost fruit on it, reach into it; one implementation per provider type, one built provider per instance |
 | **Harvest** | Container/image building | Preparing fruit |
 | **Roots** | Persistence layer | Database/storage |
 | **Trellis** | The Spring Boot application server | Support structure wiring all modules together |
@@ -128,6 +129,7 @@ Any change that builds an OCI image must test the built image before it is publi
 Schema is in `roots/src/main/resources/db/migration/V1__initial_schema.sql`. Main tables:
 - `cultivators` - users
 - `groves` - workspaces; each grove stores its plot as JSON
+- `provider_instances` - provider instances (type, name, config as JSON, default flag, version); seeded with `qemu-local` and `container` on first start
 
 ## Future Work
 

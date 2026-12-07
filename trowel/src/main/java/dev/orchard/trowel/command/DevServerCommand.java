@@ -100,8 +100,9 @@ public class DevServerCommand implements Callable<Integer> {
     }
 
     // Same key path trellis/QEMU resolves by default (QemuPlatformDefaults.defaultSshKeyPath()):
-    // ~/.ssh/orchard_ed25519. The gateway's internal-ssh-key-path MUST match this, since it's
-    // the key authorized on seedlings.
+    // ~/.ssh/orchard_ed25519. The gateway's internal-ssh-key-path must match this for the seeded
+    // default instance. Other instances supply their own sshKeyPath, yet the gateway relays with
+    // this one key (a known limitation).
     static String internalSshKeyPath() {
         return Path.of(System.getProperty("user.home"), ".ssh", "orchard_ed25519").toString();
     }
