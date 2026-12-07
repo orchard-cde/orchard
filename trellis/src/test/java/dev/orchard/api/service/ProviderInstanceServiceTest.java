@@ -564,9 +564,17 @@ class ProviderInstanceServiceTest {
 
     @Test
     void resolveForPlant_byNonCanonicalUuidShapedName_isLookedUpAsAName() {
-        UUID parsed = UUID.fromString("1-2-3-4-5");
-        lenient().when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE));
-        lenient().when(registry.get(parsed)).thenReturn(Optional.of(stored("shadow")));
+        ProviderInstance shaped = stored("1-2-3-4-5");
+        when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE, shaped));
+        lockRow(shaped);
+
+        assertThat(service.resolveForPlant("1-2-3-4-5")).isEqualTo(shaped);
+    }
+
+    @Test
+    void resolveForPlant_unknownUuidShapedValue_isNotFound() {
+        when(registry.all()).thenReturn(List.of(DEFAULT_INSTANCE));
+        when(registry.get(UUID.fromString("1-2-3-4-5"))).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.resolveForPlant("1-2-3-4-5"))
             .isInstanceOf(NoSuchElementException.class)

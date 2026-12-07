@@ -146,7 +146,7 @@ class ProviderCommandTest {
         int exit = run("show", AWS_ID);
 
         assertThat(exit).isZero();
-        assertThat(requests).containsExactly("GET " + BASE + "/" + AWS_ID);
+        assertThat(requests).containsExactly("GET " + BASE, "GET " + BASE + "/" + AWS_ID);
         assertThat(stdout())
             .contains("id: " + AWS_ID)
             .contains("name: aws")
@@ -504,7 +504,8 @@ class ProviderCommandTest {
         int exit = run("edit", "aws-ec2", AWS_PROD_ID, "--machine-type", "cpu-count=4,type=t3.large");
 
         assertThat(exit).isZero();
-        assertThat(requests).containsExactly("GET " + BASE + "/" + AWS_PROD_ID, "PUT " + BASE + "/" + AWS_PROD_ID);
+        assertThat(requests).containsExactly("GET " + BASE, "GET " + BASE + "/" + AWS_PROD_ID,
+            "PUT " + BASE + "/" + AWS_PROD_ID);
         assertThat(body.get()).isEqualTo("{\"name\":\"aws-prod\",\"type\":\"aws-ec2\",\"config\":"
             + EC2_CONFIG.replace("{\"2\":\"t3.small\"}", "{\"4\":\"t3.large\"}") + "}");
     }

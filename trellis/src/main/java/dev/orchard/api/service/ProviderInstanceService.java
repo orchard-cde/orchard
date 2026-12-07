@@ -2,7 +2,6 @@ package dev.orchard.api.service;
 
 import dev.orchard.api.event.ProviderInstanceChanged;
 import dev.orchard.core.model.GroveState;
-import dev.orchard.core.model.Ids;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderConfiguration;
@@ -65,7 +64,7 @@ public class ProviderInstanceService {
 
     /**
      * Resolves the instance a grove is planted on, locks its row and refreshes the registry from it.
-     * Blank selects the default instance; otherwise a name, else a canonical id.
+     * Blank selects the default instance; otherwise a name, else an id.
      *
      * @throws IllegalStateException if blank and no instance is the default
      * @throws NoSuchElementException if no instance has that name or id
@@ -86,8 +85,16 @@ public class ProviderInstanceService {
         return registry.all().stream()
             .filter(instance -> instance.name().equals(value))
             .findFirst()
-            .or(() -> Ids.canonicalUuid(value).flatMap(registry::get))
+            .or(() -> byId(value))
             .orElseThrow(() -> new NoSuchElementException("provider instance '" + value + "' not found"));
+    }
+
+    private Optional<ProviderInstance> byId(String value) {
+        try {
+            return registry.get(UUID.fromString(value));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     @Transactional
