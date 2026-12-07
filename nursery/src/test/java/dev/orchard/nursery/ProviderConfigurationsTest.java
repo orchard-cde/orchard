@@ -54,6 +54,29 @@ class ProviderConfigurationsTest {
     }
 
     @Test
+    void bind_expandsLeadingTildeInPathValues() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("sshKeyPath", "~/.orchard/keys/k");
+
+        Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2, map);
+
+        assertThat(config.sshKeyPath()).isEqualTo(Path.of(System.getProperty("user.home"), ".orchard/keys/k"));
+        assertThat(map.get("sshKeyPath")).isEqualTo("~/.orchard/keys/k");
+    }
+
+    @Test
+    void bind_leavesOtherTildesAlone() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("keyPairName", "a~b");
+        map.put("sshKeyPath", "/keys/a~b");
+
+        Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2, map);
+
+        assertThat(config.keyPairName()).isEqualTo("a~b");
+        assertThat(config.sshKeyPath()).isEqualTo(Path.of("/keys/a~b"));
+    }
+
+    @Test
     void bind_ec2_pathFromString() {
         Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2,
             TestProviderConfigs.full(ProviderType.AWS_EC2));

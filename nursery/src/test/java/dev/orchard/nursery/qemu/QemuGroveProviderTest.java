@@ -390,14 +390,15 @@ class QemuGroveProviderTest {
     }
 
     @Test
-    void launch_withAutoProvisionFalse_skipsTheInitializer() {
+    void launch_withAutoProvisionFalse_stillRunsTheInitializerOnce() {
         CountingInitializer init = new CountingInitializer();
         QemuGroveProvider p = providerWith(
             QemuConfig.builder().vmStoragePath(tempDir).autoProvision(false).build(), new StubCommands(), init);
 
         p.plantSubstrate(newPlot()).join();
+        p.plantSubstrate(newPlot()).join();
 
-        assertThat(init.runs).hasValue(0);
+        assertThat(init.runs).hasValue(1);
     }
 
     @Test

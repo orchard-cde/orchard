@@ -68,6 +68,7 @@ class BeeServiceTest {
     void setUp() {
         beeService = new BeeService(beeKeeperRegistry, beeRepository, groveRepository,
             credentialResolver, eventPublisher, registry, fruitRepository);
+        lenient().when(registry.get(any())).thenReturn(Optional.of(mock(ProviderInstance.class)));
     }
 
     /**
@@ -111,6 +112,68 @@ class BeeServiceTest {
         assertThatThrownBy(() -> beeService.attachBee(groveId, cultivatorId, request))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("CLAUDE_CODE");
+    }
+
+    @Test
+    void attach_unknownInstance_refusesBeforeSaving() {
+        setupFlourishingGrove();
+        setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        when(registry.get(P)).thenReturn(Optional.empty());
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> beeService.attachBee(groveId, cultivatorId,
+                new CreateBeeRequest(BeeType.CLAUDE_CODE, "1.0", null)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Provider instance '" + P + "' is not registered");
+
+            verify(beeRepository, never()).save(any());
+            tsm.verify(() -> TransactionSynchronizationManager.registerSynchronization(any()), never());
+        }
+    }
+
+    @Test
+    void wake_unknownInstance_refusesBeforeRegisteringSynchronization() {
+        BeeEntity entity = mock(BeeEntity.class);
+        UUID beeId = UUID.randomUUID();
+        Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE)).withState(BeeState.HIBERNATING);
+        when(beeRepository.findById(beeId)).thenReturn(Optional.of(entity));
+        when(entity.toModel()).thenReturn(bee);
+        BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        setupFlourishingGrove();
+        when(registry.get(P)).thenReturn(Optional.empty());
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> beeService.wake(beeId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Provider instance '" + P + "' is not registered");
+
+            tsm.verify(() -> TransactionSynchronizationManager.registerSynchronization(any()), never());
+        }
+        verify(keeper, never()).release(any(), any(), any());
+    }
+
+    @Test
+    void smoke_unknownInstance_refusesBeforeSaving() {
+        BeeEntity entity = mock(BeeEntity.class);
+        UUID beeId = UUID.randomUUID();
+        Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE)).withState(BeeState.BUZZING);
+        when(beeRepository.findById(beeId)).thenReturn(Optional.of(entity));
+        when(entity.toModel()).thenReturn(bee);
+        setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        setupFlourishingGrove();
+        when(registry.get(P)).thenReturn(Optional.empty());
+
+        try (MockedStatic<TransactionSynchronizationManager> tsm =
+                mockStatic(TransactionSynchronizationManager.class)) {
+            assertThatThrownBy(() -> beeService.smoke(beeId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Provider instance '" + P + "' is not registered");
+
+            verify(beeRepository, never()).save(any());
+            tsm.verify(() -> TransactionSynchronizationManager.registerSynchronization(any()), never());
+        }
     }
 
     @Test

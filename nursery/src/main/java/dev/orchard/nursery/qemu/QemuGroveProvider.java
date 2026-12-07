@@ -125,9 +125,6 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
     }
 
     private void awaitEnvironment() throws IOException, InterruptedException {
-        if (!config.autoProvision()) {
-            return;
-        }
         CompletableFuture<Void> ready = environmentFuture();
         try {
             ready.get();

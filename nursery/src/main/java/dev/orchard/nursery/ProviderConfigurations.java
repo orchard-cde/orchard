@@ -49,7 +49,7 @@ public final class ProviderConfigurations {
         Class<? extends ProviderConfiguration<?>> configClass = configClass(type);
         requireStringLeaves(type, "", config);
         try {
-            return MAPPER.convertValue(config, configClass);
+            return MAPPER.convertValue(expandHome(config), configClass);
         } catch (DatabindException e) {
             throw new ProviderConfigurationException(type.id(), describe(e), e);
         }
@@ -69,6 +69,33 @@ public final class ProviderConfigurations {
             default -> String.valueOf(value);
         }));
         return result;
+    }
+
+    private static Map<String, Object> expandHome(Map<String, Object> map) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        map.forEach((key, value) -> result.put(key, switch (value) {
+            case String text when isPathKey(key) -> expandHome(text);
+            case Map<?, ?> nested -> expandHome(castNested(nested));
+            case null, default -> value;
+        }));
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> castNested(Map<?, ?> nested) {
+        return (Map<String, Object>) nested;
+    }
+
+    private static boolean isPathKey(String key) {
+        return key.endsWith("Path") || key.equals("workspaceRoot");
+    }
+
+    private static String expandHome(String value) {
+        String home = System.getProperty("user.home");
+        if (value.equals("~")) {
+            return home;
+        }
+        return value.startsWith("~/") ? home + value.substring(1) : value;
     }
 
     private static String describe(DatabindException e) {
