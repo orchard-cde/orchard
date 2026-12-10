@@ -71,8 +71,16 @@ NAME="orchard-smoke-${SERVICE}-$$"
 
 # shellcheck disable=SC2329 # invoked via trap
 cleanup() {
-    "$RUNTIME" rm -f "$NAME" >/dev/null 2>&1 || true
-    rm -rf "$WORK"
+    # Never alter the exit status: report failures as WARN lines only.
+    if ! "$RUNTIME" rm -f "$NAME" >/dev/null 2>&1; then
+        if "$RUNTIME" inspect "$NAME" >/dev/null 2>&1; then
+            echo "WARN: could not remove container $NAME" >&2
+        fi
+    fi
+    if ! rm -rf "$WORK" 2>/dev/null || [ -e "$WORK" ]; then
+        echo "WARN: could not remove temp dir $WORK" >&2
+    fi
+    return 0
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -125,7 +133,8 @@ case "$SERVICE" in
             ssh-keygen -q -t ed25519 -N '' -f "$WORK/keys/internal_key"
             chmod 755 "$WORK/keys"
             chmod 644 "$WORK/keys/host_key" "$WORK/keys/internal_key"
-            set -- "$@" -v "$WORK/keys:/keys:ro"
+            set -- "$@" -v "$WORK/keys:/keys:ro" \
+                -e GATEWAY_ADMIN_PORT=9999 -p 127.0.0.1:9999:9999
         fi
         ;;
 esac
@@ -180,6 +189,14 @@ fi
 
 if [ "$MODE" = positive ]; then
     if [ "$RESULT" = up ]; then
+        if [ "$SERVICE" = gateway ]; then
+            # SERVER_PORT=8081 must win over GATEWAY_ADMIN_PORT=9999: nothing may answer on 9999.
+            other=$(curl -s --max-time 3 "http://localhost:9999/actuator/health" 2>/dev/null || true)
+            if [ -n "$other" ]; then
+                echo "FAIL: gateway positive: health also answered on 9999 (GATEWAY_ADMIN_PORT), got: $other" >&2
+                exit 1
+            fi
+        fi
         echo "PASS: $SERVICE positive ($IMAGE health UP after ${elapsed}s)"
         exit 0
     fi
@@ -192,6 +209,23 @@ fi
 if [ "$RESULT" = up ]; then
     echo "FAIL: $SERVICE negative: health reached UP, expected failure" >&2
     exit 1
+fi
+if [ "$SERVICE" = trellis ]; then
+    # Evidence of the intended cause: pgjdbc logs "Connection to 127.0.0.1:1 refused",
+    # the underlying exception is "java.net.ConnectException: Connection refused".
+    # Pattern is unverified against real output (no runtime here).
+    if [ "$RESULT" = timeout ]; then
+        echo "FAIL: $SERVICE negative: never observed the cause (no failure within ${SMOKE_TIMEOUT}s)" >&2
+        printf '%s\n' "$LOGS" | tail -n 40 >&2
+        exit 1
+    fi
+    if ! printf '%s\n' "$LOGS" | grep -Eq '127\.0\.0\.1:1 refused|Connection refused'; then
+        echo "FAIL: $SERVICE negative: control passed for the wrong reason (result '$RESULT', no datasource connection-refused evidence in logs)" >&2
+        printf '%s\n' "$LOGS" | tail -n 40 >&2
+        exit 1
+    fi
+    echo "PASS: $SERVICE negative ($IMAGE health not UP, observed '$RESULT', logs show connection refused to 127.0.0.1:1)"
+    exit 0
 fi
 if [ "$RESULT" = timeout ]; then
     echo "note: $SERVICE negative: no UP within ${SMOKE_TIMEOUT}s and container still running" >&2
