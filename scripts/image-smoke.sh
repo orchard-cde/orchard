@@ -211,15 +211,15 @@ if [ "$RESULT" = up ]; then
     exit 1
 fi
 if [ "$SERVICE" = trellis ]; then
-    # Evidence of the intended cause: pgjdbc logs "Connection to 127.0.0.1:1 refused",
-    # the underlying exception is "java.net.ConnectException: Connection refused".
+    # Evidence of the intended cause: pgjdbc logs "Connection to 127.0.0.1:1 refused".
+    # Only the closed-port address is matched; a bare "Connection refused" could come from elsewhere.
     # Pattern is unverified against real output (no runtime here).
     if [ "$RESULT" = timeout ]; then
         echo "FAIL: $SERVICE negative: never observed the cause (no failure within ${SMOKE_TIMEOUT}s)" >&2
         printf '%s\n' "$LOGS" | tail -n 40 >&2
         exit 1
     fi
-    if ! printf '%s\n' "$LOGS" | grep -Eq '127\.0\.0\.1:1 refused|Connection refused'; then
+    if ! printf '%s\n' "$LOGS" | grep -Eq '127\.0\.0\.1:1 refused'; then
         echo "FAIL: $SERVICE negative: control passed for the wrong reason (result '$RESULT', no datasource connection-refused evidence in logs)" >&2
         printf '%s\n' "$LOGS" | tail -n 40 >&2
         exit 1
@@ -237,7 +237,7 @@ if [ "$RESULT" = timeout ]; then
     printf '%s\n' "$LOGS" | tail -n 40 >&2
     exit 1
 fi
-if ! printf '%s\n' "$LOGS" | grep -Eq 'Failed to create host key directory /keys|/keys/host_key.*(Read-only|denied|NoSuchFile)|(Read-only|denied|NoSuchFile).*/keys'; then
+if ! printf '%s\n' "$LOGS" | grep -Fq 'Failed to create host key directory /keys'; then
     echo "FAIL: $SERVICE negative: control passed for the wrong reason (result '$RESULT', no host-key failure evidence in logs)" >&2
     printf '%s\n' "$LOGS" | tail -n 40 >&2
     exit 1
