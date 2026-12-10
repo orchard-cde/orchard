@@ -24,11 +24,6 @@ if [ ! -f "$source_jar" ]; then
   exit 1
 fi
 
-if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
-  SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-  export SOURCE_DATE_EPOCH
-fi
-
 mkdir -p "dist/$service"
 cp "$source_jar" "dist/$service/app.jar"
-echo "staged $source_jar -> dist/$service/app.jar (SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH)"
+echo "staged $source_jar -> dist/$service/app.jar"
