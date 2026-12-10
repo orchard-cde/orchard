@@ -5,7 +5,6 @@ import dev.orchard.trowel.config.OrchardConfig;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
-import picocli.CommandLine.ParentCommand;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
