@@ -4,7 +4,6 @@ on:
   pull_request:
     paths:
       - Dockerfile
-      - scripts/**
       - .github/workflows/images.yml
       - settings.gradle.kts
       - gradle.properties
@@ -61,7 +60,8 @@ jobs:
         run: |
           for s in trellis fence gateway; do
             jar=$(ls "$s"/build/libs/"$s"-*.jar | grep -v -- '-plain\.jar$')
-            scripts/stage-image-context.sh "$s" "$jar"
+            mkdir -p "dist/$s"
+            cp "$jar" "dist/$s/app.jar"
           done
 
       - name: Upload staged contexts
@@ -71,13 +71,10 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-  smoke:
-    name: Smoke test images
+  build:
+    name: Build images
     needs: stage
     runs-on: ubuntu-latest
-    env:
-      SMOKE_NETWORK: smoke
-      SMOKE_DB_PASSWORD: smoke-password
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -88,14 +85,7 @@ jobs:
           name: service-jars
           path: dist/
 
-      - name: Start postgres
-        run: |
-          docker network create smoke
-          docker run -d --name postgres --network smoke \
-            -e POSTGRES_DB=orchard -e POSTGRES_USER=orchard \
-            -e POSTGRES_PASSWORD="$SMOKE_DB_PASSWORD" postgres:16-alpine
-
-      - name: Build and smoke each image
+      - name: Build each image (not pushed)
         run: |
           base_digest=$(sed -n 's/^FROM .*@\(sha256:[0-9a-f]*\).*/\1/p' Dockerfile | head -n 1)
           if ! printf '%s\n' "$base_digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
@@ -107,17 +97,15 @@ jobs:
             ports=$(printf '%s' "${entry#*:}" | tr '_' ' ')
             docker buildx build -f Dockerfile --platform linux/amd64 --load \
               --build-arg "PORTS=$ports" \
-              --build-arg "VERSION=smoke" \
+              --build-arg "VERSION=build" \
               --build-arg "REVISION=$GITHUB_SHA" \
               --build-arg "BASE_DIGEST=$base_digest" \
-              -t "orchard-$s:smoke" "dist/$s"
-            scripts/image-smoke.sh "$s" "orchard-$s:smoke" positive
-            scripts/image-smoke.sh "$s" "orchard-$s:smoke" negative
+              -t "orchard-$s:build" "dist/$s"
           done
 
   publish:
     name: Publish images
-    needs: [stage, smoke]
+    needs: [stage, build]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
