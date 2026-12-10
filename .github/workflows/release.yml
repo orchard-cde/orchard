@@ -52,9 +52,9 @@ jobs:
 
       # The jars are architecture-independent; one leg builds them so the merged
       # download never holds two files with the same name.
-      - name: Build fence and gateway
+      - name: Build fence, gateway and trowel jars
         if: matrix.arch == 'amd64'
-        run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :fence:bootJar :gateway:bootJar
+        run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :fence:bootJar :gateway:bootJar :trowel:fatJar
 
       - name: Smoke test trowel
         run: |
@@ -90,12 +90,20 @@ jobs:
         run: |
           cp fence/build/libs/fence-${{ steps.version.outputs.version }}.jar artifacts/
           cp gateway/build/libs/gateway-${{ steps.version.outputs.version }}.jar artifacts/
+          cp trowel/build/libs/trowel-${{ steps.version.outputs.version }}-all.jar artifacts/
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: release-${{ matrix.label }}
           path: artifacts/
+
+  images:
+    name: Container images
+    uses: ./.github/workflows/images.yml
+    permissions:
+      contents: read
+      packages: write
 
   release:
     name: Create Release
@@ -114,7 +122,7 @@ jobs:
       - name: Checksum artifacts
         run: |
           ls -la
-          for jar in fence-*.jar gateway-*.jar; do unzip -tq "$jar"; done
+          for jar in fence-*.jar gateway-*.jar trowel-*-all.jar; do unzip -tq "$jar"; done
           sha256sum *.tar.gz *.jar | tee checksums-sha256.txt
 
       - name: Create GitHub Release
@@ -128,6 +136,7 @@ jobs:
             trowel-linux-arm64.tar.gz
             fence-*.jar
             gateway-*.jar
+            trowel-*-all.jar
             checksums-sha256.txt
 
       - name: Verify published assets
