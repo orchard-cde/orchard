@@ -1,0 +1,165 @@
+name: Images
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - scripts/**
+      - .github/workflows/images.yml
+      - settings.gradle.kts
+      - gradle.properties
+      - build.gradle.kts
+      - gradle/**
+      - core/**
+      - roots/**
+      - harvest/**
+      - nursery/**
+      - vine/**
+      - knothole/**
+      - greenhouse/**
+      - apiary/**
+      - trellis/**
+      - fence/**
+      - gateway/**
+      - trowel/**
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  # service:ports entries; '_' separates ports and becomes a space in the PORTS build arg.
+  SERVICES: 'trellis:8080 fence:7779 gateway:2222_8081 trowel:'
+
+jobs:
+  stage:
+    name: Stage jars
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c  # v6.4.1
+
+      - name: Build jars
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          ./gradlew :trellis:bootJar :fence:bootJar :gateway:bootJar :trowel:fatJar
+
+      - name: Stage build contexts
+        run: |
+          for s in trellis fence gateway; do
+            jar=$(ls "$s"/build/libs/"$s"-*.jar | grep -v -- '-plain\.jar$')
+            scripts/stage-image-context.sh "$s" "$jar"
+          done
+          scripts/stage-image-context.sh trowel "$(ls trowel/build/libs/trowel-*-all.jar)"
+
+      - name: Upload staged contexts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: service-jars
+          path: dist/
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke test images
+    needs: stage
+    runs-on: ubuntu-latest
+    env:
+      SMOKE_NETWORK: smoke
+      SMOKE_DB_PASSWORD: smoke-password
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download staged contexts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: service-jars
+          path: dist/
+
+      - name: Start postgres
+        run: |
+          docker network create smoke
+          docker run -d --name postgres --network smoke \
+            -e POSTGRES_DB=orchard -e POSTGRES_USER=orchard \
+            -e POSTGRES_PASSWORD="$SMOKE_DB_PASSWORD" postgres:16-alpine
+
+      - name: Build and smoke each image
+        run: |
+          base_digest=$(sed -n 's/^FROM .*@\(sha256:[0-9a-f]*\).*/\1/p' Dockerfile | head -n 1)
+          for entry in $SERVICES; do
+            s=${entry%%:*}
+            ports=$(printf '%s' "${entry#*:}" | tr '_' ' ')
+            docker buildx build -f Dockerfile --platform linux/amd64 --load \
+              --build-arg "PORTS=$ports" \
+              --build-arg "VERSION=smoke" \
+              --build-arg "REVISION=$GITHUB_SHA" \
+              --build-arg "BASE_DIGEST=$base_digest" \
+              -t "orchard-$s:smoke" "dist/$s"
+            scripts/image-smoke.sh "$s" "orchard-$s:smoke" positive
+            scripts/image-smoke.sh "$s" "orchard-$s:smoke" negative
+          done
+
+  publish:
+    name: Publish images
+    needs: [stage, smoke]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download staged contexts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: service-jars
+          path: dist/
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4.4.0
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push each image
+        run: |
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          base_digest=$(sed -n 's/^FROM .*@\(sha256:[0-9a-f]*\).*/\1/p' Dockerfile | head -n 1)
+          for entry in $SERVICES; do
+            s=${entry%%:*}
+            ports=$(printf '%s' "${entry#*:}" | tr '_' ' ')
+            ref="ghcr.io/$owner/orchard-$s"
+            docker buildx build -f Dockerfile --platform linux/amd64,linux/arm64 \
+              --provenance=mode=max --sbom=true --push \
+              --metadata-file "meta-$s.json" \
+              --build-arg "PORTS=$ports" \
+              --build-arg "VERSION=$GITHUB_REF_NAME" \
+              --build-arg "REVISION=$GITHUB_SHA" \
+              --build-arg "BASE_DIGEST=$base_digest" \
+              -t "$ref:$GITHUB_REF_NAME" "dist/$s"
+            digest=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['containerimage.digest'])" "meta-$s.json")
+            echo "- \`$ref:$GITHUB_REF_NAME\` \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          done
