@@ -22,7 +22,9 @@ graalvmNative {
 }
 
 springBoot {
-    buildInfo()
+    buildInfo {
+        excludes.set(setOf("time"))
+    }
 }
 
 tasks.named("nativeCompile") {
@@ -74,4 +76,9 @@ tasks.named<Test>("test") {
     val knotholeDir = layout.buildDirectory.dir("test-knothole").get().asFile
     systemProperty("orchard.knothole.vault-path", File(knotholeDir, "vault").absolutePath)
     systemProperty("orchard.knothole.master-key-path", File(knotholeDir, "master.key").absolutePath)
+}
+
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }

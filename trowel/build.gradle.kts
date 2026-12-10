@@ -37,6 +37,8 @@ tasks.withType<JavaCompile> {
 // Create a fat JAR for distribution
 tasks.register<Jar>("fatJar") {
     archiveClassifier.set("all")
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     manifest {
         attributes["Main-Class"] = "dev.orchard.trowel.Trowel"

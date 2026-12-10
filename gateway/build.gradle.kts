@@ -3,7 +3,9 @@ plugins {
 }
 
 springBoot {
-    buildInfo()
+    buildInfo {
+        excludes.set(setOf("time"))
+    }
 }
 
 dependencies {
@@ -16,4 +18,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.security:spring-security-oauth2-jose")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
+}
+
+tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
 }
