@@ -121,6 +121,8 @@ and the path must be the one inside the podman machine, not the host-side `DOCKE
 `ContainerGroveE2ETest` plants the same fixture on the container provider; `-Porchard.e2e.require-container=true` makes a missing prerequisite fail instead of skipping. Prerequisites: a reachable docker or podman engine and `npm install -g @devcontainers/cli@0.87.0`.
 Every test must pass; any failure is a regression.
 
+Any change that builds an OCI image must test the built image before it is published: start it and confirm it reaches a healthy state. Report what that test covered in the PR.
+
 ## Database
 
 Schema is in `roots/src/main/resources/db/migration/V1__initial_schema.sql`. Main tables:
