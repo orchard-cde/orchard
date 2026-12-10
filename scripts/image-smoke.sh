@@ -1,7 +1,7 @@
 #!/bin/sh
 # Smoke check for an Orchard service image.
 #
-# Usage: scripts/image-smoke.sh <trellis|gateway|fence|trowel> <image-ref> <positive|negative>
+# Usage: scripts/image-smoke.sh <trellis|gateway|fence> <image-ref> <positive|negative>
 #
 # Exit 0 means the check passed for that mode. In negative mode that means the
 # expected failure (health never UP) was observed. Any other outcome exits
@@ -12,12 +12,11 @@
 #                      named "postgres" on it (default: orchard-smoke); used by
 #                      trellis and gateway only
 #   SMOKE_DB_PASSWORD  password of the "orchard" database user (default: orchard)
-#   SMOKE_TIMEOUT      seconds to poll the health URL, or to let the trowel
-#                      container run when `timeout` exists (default: 120)
+#   SMOKE_TIMEOUT      seconds to poll the health URL (default: 120)
 set -eu
 
 usage() {
-    echo "usage: $0 <trellis|gateway|fence|trowel> <image-ref> <positive|negative>" >&2
+    echo "usage: $0 <trellis|gateway|fence> <image-ref> <positive|negative>" >&2
     exit 2
 }
 
@@ -35,11 +34,10 @@ case "$SERVICE" in
     trellis) PORT=8080 ;;
     gateway) PORT=8081 ;;
     fence) PORT=7779 ;;
-    trowel) PORT= ;;
     *) usage ;;
 esac
 
-# Only trellis and gateway talk to other containers; fence and trowel run alone.
+# Only trellis and gateway talk to other containers; fence runs alone.
 case "$SERVICE" in
     trellis | gateway) NEEDS_NETWORK=1 ;;
     *) NEEDS_NETWORK=0 ;;
@@ -73,12 +71,10 @@ if [ -z "$RUNTIME" ]; then
     exit 3
 fi
 
-if [ "$SERVICE" != trowel ]; then
-    command -v curl >/dev/null 2>&1 || {
-        echo "FAIL: curl is required on the host to poll the health URL" >&2
-        exit 3
-    }
-fi
+command -v curl >/dev/null 2>&1 || {
+    echo "FAIL: curl is required on the host to poll the health URL" >&2
+    exit 3
+}
 
 if [ "$NEEDS_NETWORK" = 1 ] && ! "$RUNTIME" network inspect "$SMOKE_NETWORK" >/dev/null 2>&1; then
     echo "FAIL: network '$SMOKE_NETWORK' does not exist. Create it and start postgres on it:" >&2
@@ -127,56 +123,6 @@ make_rsa_jwk() {
 
 # Files are read by UID 10001, which is not the host user: make them world-readable.
 chmod 755 "$WORK"
-
-if [ "$SERVICE" = trowel ]; then
-    # One-shot CLI: run it, judge exit status and output. A timeout is never a pass.
-    if [ "$MODE" = positive ]; then
-        TROWEL_ARG=--help
-    else
-        TROWEL_ARG=--no-such-flag
-    fi
-    TIMEOUT_CMD=
-    if command -v timeout >/dev/null 2>&1; then
-        TIMEOUT_CMD="timeout $SMOKE_TIMEOUT"
-    fi
-    rc=0
-    # shellcheck disable=SC2086 # TIMEOUT_CMD is intentionally word-split
-    OUT=$($TIMEOUT_CMD "$RUNTIME" run --name "$NAME" \
-        --user 10001:10001 --read-only --tmpfs /tmp \
-        "$IMAGE" "$TROWEL_ARG" 2>&1) || rc=$?
-    if [ "$rc" -eq 124 ] && [ -n "$TIMEOUT_CMD" ]; then
-        echo "FAIL: trowel $MODE: timed out after ${SMOKE_TIMEOUT}s" >&2
-        exit 1
-    fi
-    if [ "$MODE" = positive ]; then
-        if [ "$rc" -ne 0 ]; then
-            echo "FAIL: trowel positive: '$TROWEL_ARG' exited $rc, expected 0" >&2
-            printf '%s\n' "$OUT" | tail -n 40 >&2
-            exit 1
-        fi
-        # picocli's usage heading; exit 0 alone proves little.
-        if ! printf '%s\n' "$OUT" | grep -Fq 'Usage:'; then
-            echo "FAIL: trowel positive: exit 0 but no picocli usage text in output" >&2
-            printf '%s\n' "$OUT" | tail -n 40 >&2
-            exit 1
-        fi
-        echo "PASS: trowel positive ($IMAGE '$TROWEL_ARG' exit 0 with usage text)"
-        exit 0
-    fi
-    if [ "$rc" -eq 0 ]; then
-        echo "FAIL: trowel negative: '$TROWEL_ARG' exited 0, expected non-zero" >&2
-        exit 1
-    fi
-    # picocli's parameter-error wording (also asserted in ProviderCommandTest). Pattern is
-    # not verified against real container output (no runtime here).
-    if ! printf '%s\n' "$OUT" | grep -Fq "Unknown option: '--no-such-flag'"; then
-        echo "FAIL: trowel negative: exit $rc but no picocli unknown-option message (failed for another reason)" >&2
-        printf '%s\n' "$OUT" | tail -n 40 >&2
-        exit 1
-    fi
-    echo "PASS: trowel negative ($IMAGE '$TROWEL_ARG' exit $rc, picocli reports unknown option)"
-    exit 0
-fi
 
 # Arguments shared by every container, then service-specific ones.
 set -- run -d --name "$NAME" \

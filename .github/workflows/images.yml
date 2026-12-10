@@ -21,7 +21,6 @@ on:
       - trellis/**
       - fence/**
       - gateway/**
-      - trowel/**
   push:
     tags:
       - 'v*'
@@ -31,7 +30,7 @@ permissions:
 
 env:
   # service:ports entries; '_' separates ports and becomes a space in the PORTS build arg.
-  SERVICES: 'trellis:8080 fence:7779 gateway:2222_8081 trowel:'
+  SERVICES: 'trellis:8080 fence:7779 gateway:2222_8081'
 
 jobs:
   stage:
@@ -56,7 +55,7 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          ./gradlew :trellis:bootJar :fence:bootJar :gateway:bootJar :trowel:fatJar
+          ./gradlew :trellis:bootJar :fence:bootJar :gateway:bootJar
 
       - name: Stage build contexts
         run: |
@@ -64,7 +63,6 @@ jobs:
             jar=$(ls "$s"/build/libs/"$s"-*.jar | grep -v -- '-plain\.jar$')
             scripts/stage-image-context.sh "$s" "$jar"
           done
-          scripts/stage-image-context.sh trowel "$(ls trowel/build/libs/trowel-*-all.jar)"
 
       - name: Upload staged contexts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

@@ -4,7 +4,7 @@
 set -eu
 
 if [ "$#" -ne 2 ]; then
-  echo "usage: $0 <trellis|fence|gateway|trowel> <source-jar>" >&2
+  echo "usage: $0 <trellis|fence|gateway> <source-jar>" >&2
   exit 2
 fi
 
@@ -12,9 +12,9 @@ service=$1
 source_jar=$2
 
 case "$service" in
-  trellis|fence|gateway|trowel) ;;
+  trellis|fence|gateway) ;;
   *)
-    echo "error: unknown service '$service' (expected trellis, fence, gateway or trowel)" >&2
+    echo "error: unknown service '$service' (expected trellis, fence or gateway)" >&2
     exit 2
     ;;
 esac
