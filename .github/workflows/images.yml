@@ -100,6 +100,10 @@ jobs:
       - name: Build and smoke each image
         run: |
           base_digest=$(sed -n 's/^FROM .*@\(sha256:[0-9a-f]*\).*/\1/p' Dockerfile | head -n 1)
+          if ! printf '%s\n' "$base_digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "Dockerfile FROM line has no valid sha256 digest (got '$base_digest')" >&2
+            exit 1
+          fi
           for entry in $SERVICES; do
             s=${entry%%:*}
             ports=$(printf '%s' "${entry#*:}" | tr '_' ' ')
@@ -152,6 +156,10 @@ jobs:
         run: |
           owner=${GITHUB_REPOSITORY_OWNER,,}
           base_digest=$(sed -n 's/^FROM .*@\(sha256:[0-9a-f]*\).*/\1/p' Dockerfile | head -n 1)
+          if ! printf '%s\n' "$base_digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "Dockerfile FROM line has no valid sha256 digest (got '$base_digest')" >&2
+            exit 1
+          fi
           for entry in $SERVICES; do
             s=${entry%%:*}
             ports=$(printf '%s' "${entry#*:}" | tr '_' ' ')
