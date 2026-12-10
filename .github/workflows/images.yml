@@ -21,6 +21,7 @@ on:
       - trellis/**
       - fence/**
       - gateway/**
+      - trowel/**
   push:
     tags:
       - 'v*'
@@ -55,7 +56,7 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          ./gradlew :trellis:bootJar :fence:bootJar :gateway:bootJar
+          ./gradlew :trellis:bootJar :fence:bootJar :gateway:bootJar :trowel:fatJar
 
       - name: Stage build contexts
         run: |
@@ -63,6 +64,13 @@ jobs:
             jar=$(ls "$s"/build/libs/"$s"-*.jar | grep -v -- '-plain\.jar$')
             scripts/stage-image-context.sh "$s" "$jar"
           done
+
+      - name: Upload trowel jar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: trowel-jar
+          path: trowel/build/libs/trowel-*-all.jar
+          if-no-files-found: error
 
       - name: Upload staged contexts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
