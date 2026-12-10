@@ -227,9 +227,20 @@ if [ "$SERVICE" = trellis ]; then
     echo "PASS: $SERVICE negative ($IMAGE health not UP, observed '$RESULT', logs show connection refused to 127.0.0.1:1)"
     exit 0
 fi
+# gateway: HostKeyProvider throws "Failed to create host key directory /keys" when the
+# parent of the host-key path cannot be created (read-only root, no mount). Pattern is
+# from reading HostKeyProvider.java, not verified against real output (no runtime here).
+# The gateway does not log key generation, so a generated key shows up as health UP,
+# which is reported as FINDING above.
 if [ "$RESULT" = timeout ]; then
-    echo "note: $SERVICE negative: no UP within ${SMOKE_TIMEOUT}s and container still running" >&2
+    echo "FAIL: $SERVICE negative: never observed the cause (no failure within ${SMOKE_TIMEOUT}s)" >&2
+    printf '%s\n' "$LOGS" | tail -n 40 >&2
+    exit 1
 fi
-echo "PASS: $SERVICE negative ($IMAGE health never UP; observed '$RESULT')"
-printf '%s\n' "$LOGS" | tail -n 5 >&2
+if ! printf '%s\n' "$LOGS" | grep -Eq 'Failed to create host key directory /keys|/keys/host_key.*(Read-only|denied|NoSuchFile)|(Read-only|denied|NoSuchFile).*/keys'; then
+    echo "FAIL: $SERVICE negative: control passed for the wrong reason (result '$RESULT', no host-key failure evidence in logs)" >&2
+    printf '%s\n' "$LOGS" | tail -n 40 >&2
+    exit 1
+fi
+echo "PASS: $SERVICE negative ($IMAGE health not UP, observed '$RESULT', logs show host-key failure)"
 exit 0
