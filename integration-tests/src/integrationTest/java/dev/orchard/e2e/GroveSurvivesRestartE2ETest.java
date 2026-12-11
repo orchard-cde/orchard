@@ -107,6 +107,7 @@ class GroveSurvivesRestartE2ETest {
             "--server.port=0");
         String baseUrl = "http://localhost:" + context.getEnvironment().getProperty("local.server.port");
         groves = new GroveClient(baseUrl);
+        groves.configureQemuForE2e();
         log.info("Server started at {}", baseUrl);
     }
 

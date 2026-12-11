@@ -2,7 +2,11 @@ package dev.orchard.nursery.qemu;
 
 import dev.orchard.core.model.PlotResources;
 import dev.orchard.core.model.PlotSizes;
+import dev.orchard.core.model.ProviderType;
+import dev.orchard.nursery.ProviderConfigurations;
 import org.junit.jupiter.api.Test;
+
+import java.nio.file.Path;
 
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -18,9 +22,43 @@ class QemuConfigTest {
                 r -> new QemuConfig.MachineShape(r.memoryMb(), r.diskGb())));
 
     @Test
-    void defaultsAndBuilder_machineTypeMappingEqualsPlotSizesDefault() {
-        assertThat(QemuConfig.defaults().machineTypeMapping()).isEqualTo(PLOT_SIZES);
+    void platformDefaultsAndBuilder_machineTypeMappingEqualsPlotSizesDefault() {
+        assertThat(QemuConfig.platformDefaults().machineTypeMapping()).isEqualTo(PLOT_SIZES);
         assertThat(QemuConfig.builder().build().machineTypeMapping()).isEqualTo(PLOT_SIZES);
+    }
+
+    @Test
+    void platformDefaults_bindCleanly() {
+        QemuConfig defaults = QemuConfig.platformDefaults();
+
+        assertThat(ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, ProviderConfigurations.toConfig(defaults)))
+            .isEqualTo(defaults);
+    }
+
+    @Test
+    void platformDefaults_pathsMatchApplicationYmlValues() {
+        QemuConfig defaults = QemuConfig.platformDefaults();
+
+        assertThat(defaults.baseImagePath()).isEqualTo(Path.of("/tmp/orchard/images/base.qcow2"));
+        assertThat(defaults.vmStoragePath())
+            .isEqualTo(Path.of(System.getProperty("user.home"), ".orchard", "data", "vms"));
+        assertThat(defaults.cloudInitTemplatePath()).isEqualTo(Path.of("/tmp/orchard/cloud-init"));
+        assertThat(defaults.sshPortRangeStart()).isEqualTo(49152);
+        assertThat(defaults.sshPortRangeEnd()).isEqualTo(49999);
+        assertThat(defaults.vncPortRangeStart()).isEqualTo(5900);
+        assertThat(defaults.sshPublicKey()).isEmpty();
+        assertThat(defaults.autoProvision()).isTrue();
+    }
+
+    @Test
+    void platformDefaults_takePlatformValuesFromQemuPlatformDefaults() {
+        QemuConfig defaults = QemuConfig.platformDefaults();
+
+        assertThat(defaults.qemuBinary()).isEqualTo(QemuPlatformDefaults.defaultQemuBinary());
+        assertThat(defaults.qemuImgBinary()).isEqualTo(QemuPlatformDefaults.defaultQemuImgBinary());
+        assertThat(defaults.enableKvm()).isEqualTo(QemuPlatformDefaults.defaultEnableKvm());
+        assertThat(defaults.serialOutput()).isEqualTo(QemuPlatformDefaults.defaultSerialOutput());
+        assertThat(defaults.sshKeyPath()).isEqualTo(QemuPlatformDefaults.defaultSshKeyPath());
     }
 
     @Test
@@ -32,7 +70,7 @@ class QemuConfigTest {
     void machineType_unmappedCount_fallsBackToSmall() {
         PlotResources small = PlotSizes.DEFAULT.small();
 
-        assertThat(QemuConfig.defaults().machineType(3))
+        assertThat(QemuConfig.platformDefaults().machineType(3))
             .isEqualTo(new QemuConfig.MachineShape(small.memoryMb(), small.diskGb()));
     }
 

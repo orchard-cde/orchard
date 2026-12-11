@@ -2,6 +2,7 @@ package dev.orchard.e2e;
 
 import dev.orchard.api.dto.CreateGroveRequest;
 import dev.orchard.api.dto.GroveResponse;
+import dev.orchard.api.dto.ProviderInstanceResponse;
 import dev.orchard.api.service.GroveFileInstaller;
 import dev.orchard.api.service.GroveService;
 import dev.orchard.core.model.Fruit;
@@ -11,10 +12,11 @@ import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.DevcontainerCli;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.ShellQuote;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -30,6 +32,8 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -55,7 +59,11 @@ final class GroveClient {
     }
 
     UUID plant() {
-        var request = new CreateGroveRequest(TEST_REPO_URL, TEST_REPO_BRANCH, null, "small", null);
+        return plant(null);
+    }
+
+    UUID plant(String provider) {
+        var request = new CreateGroveRequest(TEST_REPO_URL, TEST_REPO_BRANCH, null, "small", null, null, provider);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
 
@@ -68,6 +76,41 @@ final class GroveClient {
         assertThat(response.getBody().state()).as("plant: initial state")
             .isIn(GroveState.PREPARING, GroveState.PLANTING);
         return response.getBody().id();
+    }
+
+    ProviderInstanceResponse provider(String name) {
+        ResponseEntity<List<ProviderInstanceResponse>> response = restTemplate.exchange(
+            baseUrl + "/api/nursery/providers", HttpMethod.GET, null,
+            new ParameterizedTypeReference<List<ProviderInstanceResponse>>() {});
+        assertThat(response.getStatusCode()).as("list providers: status").isEqualTo(HttpStatus.OK);
+        return response.getBody().stream()
+            .filter(instance -> name.equals(instance.name()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("no provider instance named " + name));
+    }
+
+    void updateProvider(ProviderInstanceResponse current, Map<String, Object> config) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        Map<String, Object> body = Map.of("name", current.name(), "type", current.type(), "config", config);
+        ResponseEntity<ProviderInstanceResponse> response = restTemplate.exchange(
+            baseUrl + "/api/nursery/providers/" + current.id(), HttpMethod.PUT,
+            new HttpEntity<>(body, headers), ProviderInstanceResponse.class);
+        assertThat(response.getStatusCode()).as("update provider %s: status", current.name())
+            .isEqualTo(HttpStatus.OK);
+    }
+
+    void configureQemuForE2e() {
+        var qemu = provider("qemu-local");
+        updateProvider(qemu, QemuInstanceConfig.e2e(qemu.config()));
+    }
+
+    ProviderInstanceResponse configureContainer(Path workspaceRoot) {
+        var container = provider("container");
+        Map<String, Object> config = new LinkedHashMap<>(container.config());
+        config.put("workspaceRoot", workspaceRoot.toString());
+        updateProvider(container, config);
+        return container;
     }
 
     GroveResponse get(UUID groveId) {
@@ -192,11 +235,11 @@ final class GroveClient {
     /** A grove's primary fruit as persisted, with the provider and plot that host it. */
     record PrimaryFruit(GroveProvider provider, Plot plot, UUID fruitId, String containerId) {
 
-        static PrimaryFruit of(GroveService groveService, ProviderRegistry providers, UUID groveId) {
+        static PrimaryFruit of(GroveService groveService, ProviderInstanceRegistry providers, UUID groveId) {
             Grove grove = groveService.getGrove(groveId).orElseThrow();
             Fruit fruit = grove.fruits().getFirst();
             assertThat(fruit.remoteUser()).as("fruit remote user").isNotBlank();
-            return new PrimaryFruit(providers.require(grove.plot().providerId()), grove.plot(), fruit.id(),
+            return new PrimaryFruit(providers.provider(grove.plot().providerId()), grove.plot(), fruit.id(),
                 fruit.containerId());
         }
     }

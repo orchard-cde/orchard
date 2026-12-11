@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
@@ -47,13 +48,19 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     private final Ec2InstanceWaiter waiter;
     private final DevcontainerCliConfig devcontainerCliConfig;
 
-    public Ec2GroveProvider(Ec2Config config, Ec2Operations operations, Ec2InstanceWaiter waiter,
-                               DevcontainerCliConfig devcontainerCliConfig, FruitGrower fruitGrower) {
-        super(Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
+    public Ec2GroveProvider(UUID id, String name, Ec2Config config, Ec2Operations operations,
+                            Ec2InstanceWaiter waiter, DevcontainerCliConfig devcontainerCliConfig,
+                            FruitGrower fruitGrower) {
+        super(id, name, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.operations = operations;
         this.waiter = waiter;
         this.devcontainerCliConfig = devcontainerCliConfig;
+    }
+
+    @Override
+    protected Path vmSshKeyPath() {
+        return config.sshKeyPath();
     }
 
     @Override
@@ -109,7 +116,7 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     public CompletableFuture<Plot> water(Plot plot) {
         VmPlot vm = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
-            String instanceId = vm.providerInstanceId();
+            String instanceId = vm.providerHandle();
             operations.startInstance(instanceId);
             waiter.awaitRunning(instanceId);
             InstanceDescription desc = operations.describeInstance(instanceId);
@@ -124,8 +131,8 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     public CompletableFuture<Plot> dormant(Plot plot) {
         VmPlot vm = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
-            operations.stopInstance(vm.providerInstanceId());
-            waiter.awaitStopped(vm.providerInstanceId());
+            operations.stopInstance(vm.providerHandle());
+            waiter.awaitStopped(vm.providerHandle());
             return vm.withState(PlotState.DORMANT);
         }, executor);
     }
@@ -135,12 +142,12 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
         VmPlot vm = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
             try {
-                operations.terminateInstance(vm.providerInstanceId());
+                operations.terminateInstance(vm.providerHandle());
                 log.info("Uprooted plot {} (instance={})",
-                    vm.id(), vm.providerInstanceId());
+                    vm.id(), vm.providerHandle());
             } catch (Exception e) {
                 log.error("Failed to uproot plot {} (instance={}): {}",
-                    vm.id(), vm.providerInstanceId(), e.getMessage(), e);
+                    vm.id(), vm.providerHandle(), e.getMessage(), e);
                 throw new CompletionException(e);
             }
             return (Void) null;
@@ -152,7 +159,7 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
         VmPlot vm = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
             try {
-                InstanceDescription desc = operations.describeInstance(vm.providerInstanceId());
+                InstanceDescription desc = operations.describeInstance(vm.providerHandle());
                 PlotState mapped = switch (desc.state()) {
                     case RUNNING -> PlotState.ROOTED;
                     case STOPPING, SHUTTING_DOWN -> PlotState.WILTING;
@@ -166,7 +173,7 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
                 return vm.withState(PlotState.WITHERED);
             } catch (Exception e) {
                 log.warn("Failed to inspect plot {} (instance={}): {}",
-                    vm.id(), vm.providerInstanceId(), e.getMessage());
+                    vm.id(), vm.providerHandle(), e.getMessage());
                 return vm;
             }
         }, executor);

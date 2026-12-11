@@ -23,7 +23,7 @@ class ContainerVineTest {
     private final UUID plotId = UUID.randomUUID();
 
     private ContainerPlot plot(ContainerRuntime runtime) {
-        return new ContainerPlot(plotId, UUID.randomUUID(), "p", "c-1", PlotState.ROOTED, Instant.now(),
+        return new ContainerPlot(plotId, UUID.randomUUID(), UUID.randomUUID(), "c-1", PlotState.ROOTED, Instant.now(),
             Instant.now(), Path.of("/ws"), runtime, new ContainerSpec(1, 512), null);
     }
 

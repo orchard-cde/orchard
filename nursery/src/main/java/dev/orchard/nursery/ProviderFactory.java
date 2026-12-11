@@ -19,6 +19,7 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.ec2.Ec2Client;
 
 import java.time.Duration;
+import java.util.UUID;
 
 public class ProviderFactory {
 
@@ -32,19 +33,22 @@ public class ProviderFactory {
 
     public GroveProvider build(ProviderInstance instance) {
         ProviderConfiguration<?> bound = ProviderConfigurations.bind(instance.type(), instance.config());
+        UUID id = instance.id();
+        String name = instance.name();
         return switch (instance.type()) {
-            case QEMU_LOCAL -> new QemuGroveProvider((QemuConfig) bound, devcontainerCliConfig, fruitGrower);
-            case AWS_EC2 -> buildEc2((Ec2Config) bound);
-            case GCP_COMPUTE -> new GoogleComputeGroveProvider((GoogleComputeConfig) bound, fruitGrower);
-            case AZURE_VM -> new AzureVmGroveProvider((AzureConfig) bound, fruitGrower);
+            case QEMU_LOCAL -> new QemuGroveProvider(id, name, (QemuConfig) bound, devcontainerCliConfig, fruitGrower);
+            case AWS_EC2 -> buildEc2(id, name, (Ec2Config) bound);
+            case GCP_COMPUTE -> new GoogleComputeGroveProvider(id, name, (GoogleComputeConfig) bound, fruitGrower);
+            case AZURE_VM -> new AzureVmGroveProvider(id, name, (AzureConfig) bound, fruitGrower);
             case CONTAINER -> {
                 ContainerConfig cfg = (ContainerConfig) bound;
-                yield new ContainerGroveProvider(cfg, fruitGrower, new ContainerCommandRunner(cfg.engineUrl()));
+                yield new ContainerGroveProvider(id, name, cfg, fruitGrower,
+                    new ContainerCommandRunner(cfg.engineUrl()));
             }
         };
     }
 
-    private Ec2GroveProvider buildEc2(Ec2Config cfg) {
+    private Ec2GroveProvider buildEc2(UUID id, String name, Ec2Config cfg) {
         Ec2Client client = Ec2Client.builder()
             .region(Region.of(cfg.region()))
             .httpClientBuilder(UrlConnectionHttpClient.builder())
@@ -58,6 +62,6 @@ public class ProviderFactory {
             Duration.ofSeconds(5),
             Ec2InstanceWaiter.shellSshProbe(cfg.sshKeyPath())
         );
-        return new Ec2GroveProvider(cfg, operations, waiter, devcontainerCliConfig, fruitGrower);
+        return new Ec2GroveProvider(id, name, cfg, operations, waiter, devcontainerCliConfig, fruitGrower);
     }
 }

@@ -109,6 +109,8 @@ CREATE TABLE provider_instances (
     name VARCHAR(255) NOT NULL UNIQUE,
     type VARCHAR(50) NOT NULL,
     config_json TEXT NOT NULL,
+    is_default BOOLEAN NOT NULL DEFAULT FALSE,
+    version BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE NOT NULL
 );

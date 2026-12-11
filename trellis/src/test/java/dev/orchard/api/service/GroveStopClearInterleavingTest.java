@@ -12,7 +12,11 @@ import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.core.model.ProviderInstance;
+import dev.orchard.nursery.DevcontainerCliConfig;
+import dev.orchard.nursery.FruitGrower;
+import dev.orchard.nursery.ProviderFactory;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.roots.entity.FruitEntity;
 import dev.orchard.roots.entity.GroveEntity;
 import dev.orchard.roots.repository.FruitRepository;
@@ -28,6 +32,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -57,24 +62,35 @@ import static org.assertj.core.api.Assertions.assertThat;
 class GroveStopClearInterleavingTest {
 
     private static final Duration BOUND = Duration.ofSeconds(10);
-    private static final String PROVIDER_ID = "interleaving-gate";
+    private static final UUID PROVIDER_ID = UUID.fromString("4b7d6e5f-8091-42a3-bcdf-3a4b5c6d7e8f");
+    private static final ProviderInstance GATE_INSTANCE = new ProviderInstance(PROVIDER_ID, "interleaving-gate",
+        ProviderType.QEMU_LOCAL, java.util.Map.of(), false, 1, Instant.EPOCH, Instant.EPOCH);
 
     @DynamicPropertySource
     static void overrideProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url",
                 () -> "jdbc:h2:mem:orchard-stop-clear-" + System.nanoTime());
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
-        registry.add("orchard.nursery.provider", () -> "none");
         registry.add("orchard.security.oauth2.enabled", () -> "false");
     }
 
     @TestConfiguration
     static class GateProviderConfiguration {
         @Bean
-        GateProvider gateProvider(ProviderRegistry registry) {
-            GateProvider provider = new GateProvider();
-            registry.register(provider);
-            return provider;
+        GateProvider gateProvider() {
+            return new GateProvider();
+        }
+
+        @Bean
+        @Primary
+        ProviderFactory gateProviderFactory(GateProvider gate, FruitGrower fruitGrower,
+                                            DevcontainerCliConfig devcontainerCliConfig) {
+            return new ProviderFactory(fruitGrower, devcontainerCliConfig) {
+                @Override
+                public GroveProvider build(ProviderInstance instance) {
+                    return instance.id().equals(PROVIDER_ID) ? gate : super.build(instance);
+                }
+            };
         }
     }
 
@@ -108,8 +124,9 @@ class GroveStopClearInterleavingTest {
             return gate;
         }
 
+        @Override public UUID id() { return PROVIDER_ID; }
+        @Override public String name() { return GATE_INSTANCE.name(); }
         @Override public ProviderType type() { return ProviderType.QEMU_LOCAL; }
-        @Override public String getProviderId() { return PROVIDER_ID; }
         @Override public boolean isAvailable() { return true; }
 
         @Override
@@ -194,9 +211,11 @@ class GroveStopClearInterleavingTest {
     @Autowired private FruitRepository fruitRepository;
     @Autowired private TransactionTemplate transactionTemplate;
     @Autowired private GateProvider provider;
+    @Autowired private ProviderInstanceRegistry registry;
 
     @BeforeEach
     void resetProvider() {
+        registry.put(GATE_INSTANCE);
         provider.reset();
     }
 

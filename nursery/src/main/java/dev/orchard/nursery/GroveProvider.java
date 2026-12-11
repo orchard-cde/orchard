@@ -12,11 +12,13 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.Vine;
 
+import java.nio.file.Path;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * One provider per substrate, owning every interaction with it: acquiring it, growing fruit on it,
+ * One provider per configured instance of a substrate, owning every interaction with it: acquiring it, growing fruit on it,
  * tearing it down, and reaching into it.
  *
  * <p>Deliberately granular rather than a single end-to-end {@code plant(Grove, Seed)}. Grove-level
@@ -29,13 +31,20 @@ import java.util.concurrent.CompletableFuture;
  */
 public interface GroveProvider {
 
+    /** The id of the provider instance this provider was built from. */
+    UUID id();
+
+    /** The provider instance's name. */
+    String name();
+
     ProviderType type();
 
-    default String getProviderId() {
-        return type().id();
-    }
-
     boolean isAvailable();
+
+    /** The private key clients use to reach this provider's plots over SSH, if it has one. */
+    default Optional<Path> sshKeyPath() {
+        return Optional.empty();
+    }
 
     /** Override when this provider's substrate sizes differently from {@link PlotSizes#DEFAULT}. */
     default PlotSizes sizes() {

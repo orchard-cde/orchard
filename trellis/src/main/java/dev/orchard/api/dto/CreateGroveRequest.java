@@ -14,11 +14,19 @@ public record CreateGroveRequest(
 
     String serialOutput,
 
-    String spec
+    String spec,
+
+    /** A provider instance name or id; null or blank plants on the default instance. */
+    String provider
 ) {
     /** Backward-compatible constructor for callers that predate {@code spec} (defaults it to {@code null} → AUTO). */
     public CreateGroveRequest(String repositoryUrl, String branch, String name, String machineSize, String serialOutput) {
-        this(repositoryUrl, branch, name, machineSize, serialOutput, null);
+        this(repositoryUrl, branch, name, machineSize, serialOutput, null, null);
+    }
+
+    public CreateGroveRequest(String repositoryUrl, String branch, String name, String machineSize,
+                              String serialOutput, String spec) {
+        this(repositoryUrl, branch, name, machineSize, serialOutput, spec, null);
     }
 
     public String branch() {

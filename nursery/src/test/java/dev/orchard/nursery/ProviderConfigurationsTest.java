@@ -12,6 +12,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -50,6 +51,29 @@ class ProviderConfigurationsTest {
         Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2, map);
 
         assertThat(config.ipMode()).isEqualTo(Ec2Config.IpMode.PRIVATE);
+    }
+
+    @Test
+    void bind_expandsLeadingTildeInPathValues() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("sshKeyPath", "~/.orchard/keys/k");
+
+        Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2, map);
+
+        assertThat(config.sshKeyPath()).isEqualTo(Path.of(System.getProperty("user.home"), ".orchard/keys/k"));
+        assertThat(map.get("sshKeyPath")).isEqualTo("~/.orchard/keys/k");
+    }
+
+    @Test
+    void bind_leavesOtherTildesAlone() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
+        map.put("keyPairName", "a~b");
+        map.put("sshKeyPath", "/keys/a~b");
+
+        Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2, map);
+
+        assertThat(config.keyPairName()).isEqualTo("a~b");
+        assertThat(config.sshKeyPath()).isEqualTo(Path.of("/keys/a~b"));
     }
 
     @Test
@@ -97,7 +121,7 @@ class ProviderConfigurationsTest {
         container.put("machineTypeMapping", null);
 
         assertThat(((QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, qemu)).machineTypeMapping())
-            .isEqualTo(QemuConfig.defaults().machineTypeMapping());
+            .isEqualTo(QemuConfig.platformDefaults().machineTypeMapping());
         assertThat(((ContainerConfig) ProviderConfigurations.bind(ProviderType.CONTAINER, container)).machineTypeMapping())
             .isEqualTo(new ContainerConfig(null, null, null).machineTypeMapping());
     }
@@ -241,6 +265,67 @@ class ProviderConfigurationsTest {
         assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
             .isInstanceOf(ProviderConfigurationException.class)
             .hasMessageContaining("region");
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void toConfig_thenBind_roundTrips(ProviderType type) {
+        ProviderConfiguration<?> first = ProviderConfigurations.bind(type, TestProviderConfigs.full(type));
+
+        ProviderConfiguration<?> second = ProviderConfigurations.bind(type, ProviderConfigurations.toConfig(first));
+
+        assertThat(second).isEqualTo(first);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void toConfig_emitsOnlyStringLeavesAndNulls(ProviderType type) {
+        Map<String, Object> config = ProviderConfigurations.toConfig(
+            ProviderConfigurations.bind(type, TestProviderConfigs.full(type)));
+
+        assertOnlyStringLeaves(config);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void toConfig_qemuMachineTypeMappingKeysBecomeStrings() {
+        Map<String, Object> config = ProviderConfigurations.toConfig(QemuConfig.platformDefaults());
+
+        assertThat(((Map<String, ?>) config.get("machineTypeMapping")).keySet()).containsExactlyInAnyOrder("2", "4", "8");
+    }
+
+    @Test
+    void toConfig_pathLeavesArePlainPaths() {
+        Map<String, Object> qemu = ProviderConfigurations.toConfig(QemuConfig.platformDefaults());
+        Map<String, Object> container = ProviderConfigurations.toConfig(ContainerConfig.defaults());
+        Map<String, Object> spaced = ProviderConfigurations.toConfig(
+            QemuConfig.builder().baseImagePath(Path.of("/tmp/x y/base.qcow2")).build());
+
+        assertThat(qemu).containsEntry("baseImagePath", "/tmp/orchard/images/base.qcow2");
+        assertThat(qemu).containsEntry("vmStoragePath",
+            Path.of(System.getProperty("user.home"), ".orchard", "data", "vms").toString());
+        assertThat(container).containsEntry("workspaceRoot",
+            Path.of(System.getProperty("user.home"), ".orchard", "plots").toString());
+        assertThat(spaced).containsEntry("baseImagePath", "/tmp/x y/base.qcow2");
+    }
+
+    @Test
+    void toConfig_preservesNullLeaf() {
+        Map<String, Object> config = ProviderConfigurations.toConfig(ContainerConfig.defaults());
+
+        assertThat(config).containsEntry("engineUrl", null);
+    }
+
+    private static void assertOnlyStringLeaves(Map<?, ?> map) {
+        map.forEach((key, value) -> {
+            assertThat(key).isInstanceOf(String.class);
+            if (value instanceof Map<?, ?> nested) {
+                assertOnlyStringLeaves(nested);
+            } else {
+                assertThat(value == null || value instanceof String)
+                    .as("leaf '%s' is %s", key, Objects.toString(value, "null")).isTrue();
+            }
+        });
     }
 
     @ParameterizedTest

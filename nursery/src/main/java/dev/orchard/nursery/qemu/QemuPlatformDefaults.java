@@ -58,16 +58,11 @@ public final class QemuPlatformDefaults {
     }
 
     /**
-     * Returns the default directory used to store base VM images.
-     * <ul>
-     *   <li>macOS: {@code /tmp/orchard/images}</li>
-     *   <li>Linux: {@code /var/lib/orchard/images}</li>
-     * </ul>
+     * Returns the default directory used to store base VM images, {@code /tmp/orchard/images} on
+     * every platform.
      */
     public static Path defaultBaseImageDir() {
-        return isMacOS()
-            ? Path.of("/tmp/orchard/images")
-            : Path.of("/var/lib/orchard/images");
+        return Path.of("/tmp/orchard/images");
     }
 
     /**
@@ -79,16 +74,11 @@ public final class QemuPlatformDefaults {
     }
 
     /**
-     * Returns the default directory used for per-VM storage.
-     * <ul>
-     *   <li>macOS: {@code /tmp/orchard/vms}</li>
-     *   <li>Linux: {@code /var/lib/orchard/vms}</li>
-     * </ul>
+     * Returns the default directory used for per-VM storage, {@code ${user.home}/.orchard/data/vms}
+     * on every platform.
      */
     public static Path defaultVmStoragePath() {
-        return isMacOS()
-            ? Path.of("/tmp/orchard/vms")
-            : Path.of("/var/lib/orchard/vms");
+        return Path.of(System.getProperty("user.home"), ".orchard", "data", "vms");
     }
 
     /**

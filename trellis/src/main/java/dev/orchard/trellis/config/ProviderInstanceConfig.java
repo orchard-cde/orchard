@@ -4,8 +4,11 @@ import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.ProviderFactory;
 import dev.orchard.nursery.ProviderInstanceRegistry;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import java.time.Duration;
 
 @Configuration
 public class ProviderInstanceConfig {
@@ -16,7 +19,9 @@ public class ProviderInstanceConfig {
     }
 
     @Bean(destroyMethod = "close")
-    public ProviderInstanceRegistry providerInstanceRegistry(ProviderFactory factory) {
-        return new ProviderInstanceRegistry(factory);
+    public ProviderInstanceRegistry providerInstanceRegistry(
+            ProviderFactory factory,
+            @Value("${orchard.nursery.provider-close-grace:10m}") Duration closeGrace) {
+        return new ProviderInstanceRegistry(factory, closeGrace);
     }
 }

@@ -10,7 +10,7 @@ import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.DevcontainerCli;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.OrchardApplication;
 import dev.orchard.vine.ContainerLabels;
 import org.junit.jupiter.api.AfterAll;
@@ -29,8 +29,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.util.FileSystemUtils;
 
 import java.io.IOException;
@@ -57,17 +55,11 @@ class ContainerGroveE2ETest {
 
     private static final Path WORKSPACE_ROOT = newWorkspaceRoot();
 
-    @DynamicPropertySource
-    static void containerProvider(DynamicPropertyRegistry registry) {
-        registry.add("orchard.nursery.provider", () -> "container");
-        registry.add("orchard.nursery.container.workspace-root", WORKSPACE_ROOT::toString);
-    }
-
     @Autowired
     private TestRestTemplate restTemplate;
 
     @Autowired
-    private ProviderRegistry providers;
+    private ProviderInstanceRegistry providers;
 
     @Autowired
     private DevcontainerCli devcontainerCli;
@@ -82,6 +74,7 @@ class ContainerGroveE2ETest {
     private int port;
 
     private GroveClient groves;
+    private UUID containerInstanceId;
 
     @AfterAll
     static void deleteWorkspaceRoot() throws IOException {
@@ -91,6 +84,7 @@ class ContainerGroveE2ETest {
     @BeforeEach
     void connect() {
         groves = new GroveClient("http://localhost:" + port);
+        containerInstanceId = groves.configureContainer(WORKSPACE_ROOT).id();
     }
 
     @Test
@@ -99,7 +93,7 @@ class ContainerGroveE2ETest {
         String secret = "e2e-" + UUID.randomUUID();
         try {
             groves.putSecret(E2E_SECRET_NAME, secret);
-            UUID groveId = groves.plant();
+            UUID groveId = groves.plant("container");
             try {
                 exerciseContainerGrove(groveId, secret, output);
             } finally {
@@ -123,10 +117,10 @@ class ContainerGroveE2ETest {
         }
         SecretLeakProbe.assertRowsFree(jdbc, secret, "flourishing");
         SecretLeakProbe.assertApiFree(restTemplate, groveId, secret, "flourishing");
-        assertThat(flourishing.plot().providerId()).as("flourishing: provider").isEqualTo("container");
+        assertThat(flourishing.plot().providerId()).as("flourishing: provider").isEqualTo(containerInstanceId);
         assertThat(flourishing.fruits()).as("flourishing: fruits").isNotEmpty();
         ContainerPlot plot = containerPlot(flourishing, PlotState.ROOTED);
-        GroveProvider provider = providers.require(plot.providerId());
+        GroveProvider provider = providers.provider(plot.providerId());
 
         assertThat(provider.vine(plot).commands().execute("cat /etc/os-release"))
             .as("vine: os-release").contains("NAME=");

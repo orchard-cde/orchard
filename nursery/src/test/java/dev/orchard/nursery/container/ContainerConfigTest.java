@@ -2,6 +2,8 @@ package dev.orchard.nursery.container;
 
 import dev.orchard.core.model.PlotResources;
 import dev.orchard.core.model.PlotSizes;
+import dev.orchard.core.model.ProviderType;
+import dev.orchard.nursery.ProviderConfigurations;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
@@ -33,6 +35,17 @@ class ContainerConfigTest {
         assertThat(config.machineTypeMapping()).isEqualTo(PLOT_SIZES);
         assertThat(config.machineType(3))
             .isEqualTo(new ContainerConfig.MachineShape(PlotSizes.DEFAULT.small().memoryMb()));
+    }
+
+    @Test
+    void defaults_bindCleanly() {
+        ContainerConfig defaults = ContainerConfig.defaults();
+
+        assertThat(defaults.workspaceRoot())
+            .isEqualTo(Path.of(System.getProperty("user.home"), ".orchard", "plots"));
+        assertThat(defaults.engineUrl()).isNull();
+        assertThat(ProviderConfigurations.bind(ProviderType.CONTAINER, ProviderConfigurations.toConfig(defaults)))
+            .isEqualTo(defaults);
     }
 
     @Test

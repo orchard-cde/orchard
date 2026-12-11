@@ -6,7 +6,9 @@ import dev.orchard.core.model.GroveState;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 
 public record GroveResponse(
     UUID id,
@@ -37,11 +39,13 @@ public record GroveResponse(
         return fruits != null && !fruits.isEmpty() ? fruits.getFirst() : null;
     }
 
-    public static GroveResponse fromModel(Grove grove, String sshConnectionString) {
-        return fromModel(grove, sshConnectionString, List.of());
+    public static GroveResponse fromModel(Grove grove, String sshConnectionString,
+                                          Function<UUID, Optional<String>> providerName) {
+        return fromModel(grove, sshConnectionString, List.of(), providerName);
     }
 
-    public static GroveResponse fromModel(Grove grove, String sshConnectionString, List<SecretWarning> missingSecrets) {
+    public static GroveResponse fromModel(Grove grove, String sshConnectionString, List<SecretWarning> missingSecrets,
+                                          Function<UUID, Optional<String>> providerName) {
         List<FruitInfo> fruitInfos = List.of();
         if (grove.fruits() != null && !grove.fruits().isEmpty()) {
             fruitInfos = grove.fruits().stream()
@@ -63,7 +67,7 @@ public record GroveResponse(
             grove.commitSha(),
             grove.state(),
             sshConnectionString,
-            grove.plot() == null ? null : PlotInfo.from(grove.plot()),
+            grove.plot() == null ? null : PlotInfo.from(grove.plot(), providerName),
             fruitInfos,
             grove.plantedAt(),
             grove.lastAccessedAt(),

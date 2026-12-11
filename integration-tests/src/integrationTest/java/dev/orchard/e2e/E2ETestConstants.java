@@ -20,5 +20,10 @@ public final class E2ETestConstants {
     public static final Duration GROVE_CLEARED_TIMEOUT = Duration.ofMinutes(2);
     public static final Duration GROVE_DORMANT_TIMEOUT = Duration.ofMinutes(3);
 
+    public static final String E2E_VM_STORAGE_PATH = "/tmp/orchard-e2e/vms";
+    public static final String E2E_SERIAL_OUTPUT = "file";
+    public static final int E2E_SSH_PORT_RANGE_START = 49200;
+    public static final int E2E_SSH_PORT_RANGE_END = 49299;
+
     public static final UUID TEST_CULTIVATOR_ID = UUID.fromString("e2e00000-0000-0000-0000-000000000001");
 }

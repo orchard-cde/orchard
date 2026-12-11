@@ -8,8 +8,10 @@ import dev.orchard.api.service.SecretService;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Grove;
+import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.Seed;
 import dev.orchard.core.model.VmPlot;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -27,19 +29,22 @@ public class GroveController {
     private final GroveService groveService;
     private final GatewayGroveService gatewayGroveService;
     private final SecretService secretService;
+    private final ProviderInstanceRegistry registry;
 
     public GroveController(GroveService groveService, GatewayGroveService gatewayGroveService,
-                           SecretService secretService) {
+                           SecretService secretService, ProviderInstanceRegistry registry) {
         this.groveService = groveService;
         this.gatewayGroveService = gatewayGroveService;
         this.secretService = secretService;
+        this.registry = registry;
     }
 
     private GroveResponse toResponse(Grove grove) {
         return GroveResponse.fromModel(
             grove,
             gatewayGroveService.connectionString(grove).orElse(null),
-            secretService.missingFor(grove.cultivatorId(), primarySeed(grove)));
+            secretService.missingFor(grove.cultivatorId(), primarySeed(grove)),
+            id -> registry.get(id).map(ProviderInstance::name));
     }
 
     private static Seed primarySeed(Grove grove) {
@@ -107,15 +112,16 @@ public class GroveController {
                 }
 
                 String hostName = "orchard-" + grove.name().replaceAll("[^a-zA-Z0-9-]", "-");
-                String identityFile = resolveSshKeyPath();
+                String identityFileLine = registry.provider(vm.providerId()).sshKeyPath()
+                    .map(key -> "  IdentityFile " + key + "\n")
+                    .orElse("");
                 String sshConfig = String.format("""
                     # Orchard Grove: %s
                     Host %s
                       HostName %s
                       Port %d
                       User cultivator
-                      IdentityFile %s
-                      StrictHostKeyChecking no
+                    %s  StrictHostKeyChecking no
                       UserKnownHostsFile /dev/null
                       ForwardAgent yes
                     """,
@@ -123,7 +129,7 @@ public class GroveController {
                     hostName,
                     vm.host(),
                     vm.sshPort(),
-                    identityFile
+                    identityFileLine
                 );
 
                 return ResponseEntity.ok(sshConfig);
@@ -143,18 +149,6 @@ public class GroveController {
         return groveService.startGrove(groveId)
             .map(grove -> ResponseEntity.ok(toResponse(grove)))
             .orElse(ResponseEntity.notFound().build());
-    }
-
-    /**
-     * Resolves the SSH private key path from the system property
-     * {@code orchard.ssh.key-path}, falling back to {@code ~/.ssh/orchard_ed25519}.
-     */
-    private static String resolveSshKeyPath() {
-        String keyPath = System.getProperty("orchard.ssh.key-path");
-        if (keyPath != null && !keyPath.isBlank()) {
-            return keyPath;
-        }
-        return "%s/.ssh/orchard_ed25519".formatted(System.getProperty("user.home"));
     }
 
 }

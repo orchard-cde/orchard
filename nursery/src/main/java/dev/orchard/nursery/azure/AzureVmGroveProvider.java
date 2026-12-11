@@ -7,11 +7,14 @@ import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.AbstractVmGroveProvider;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.GroveProvider;
+import dev.orchard.nursery.qemu.QemuPlatformDefaults;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.Vine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Path;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 
@@ -32,9 +35,14 @@ public class AzureVmGroveProvider extends AbstractVmGroveProvider<Void> {
     /** Unread until this provider is implemented — kept so the wiring is already correct then. */
     private final AzureConfig config;
 
-    public AzureVmGroveProvider(AzureConfig config, FruitGrower fruitGrower) {
-        super(Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
+    public AzureVmGroveProvider(UUID id, String name, AzureConfig config, FruitGrower fruitGrower) {
+        super(id, name, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
+    }
+
+    @Override
+    protected Path vmSshKeyPath() {
+        return QemuPlatformDefaults.defaultSshKeyPath();
     }
 
     @Override

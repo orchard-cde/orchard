@@ -6,9 +6,3 @@ orchard:
   security:
     oauth2:
       enabled: false
-  qemu:
-    base-image-path: /tmp/orchard/images/ubuntu-22.04-base.qcow2
-    vm-storage-path: /tmp/orchard-e2e/vms
-    serial-output: file
-    ssh-port-range-start: 49200
-    ssh-port-range-end: 49299

@@ -198,7 +198,7 @@ class GroveTest {
     @Test
     void isReady_falseWhenPlotNotRooted() {
         Grove grove = Grove.plant(cultivatorId, "my-grove", "https://github.com/test/repo", "main");
-        VmPlot plot = VmPlot.germinate(grove.id(), "qemu", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(grove.id(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
 
         grove = grove.withState(GroveState.FLOURISHING)
                 .withPlot(plot)
@@ -260,7 +260,7 @@ class GroveTest {
     @Test
     void sshReachableVm_emptyForNullPlotContainerPlotAndNullHost() {
         Grove grove = Grove.plant(cultivatorId, "g", "https://github.com/test/repo", "main");
-        VmPlot noHost = new VmPlot(UUID.randomUUID(), grove.id(), "qemu", "inst-1", PlotState.ROOTED,
+        VmPlot noHost = new VmPlot(UUID.randomUUID(), grove.id(), UUID.randomUUID(), "inst-1", PlotState.ROOTED,
                 Instant.now(), Instant.now(), null, 2222, List.of(), VmSpec.small());
 
         assertThat(grove.sshReachableVm()).isEmpty();
@@ -281,12 +281,12 @@ class GroveTest {
     }
 
     private VmPlot createReadyPlot(UUID groveId) {
-        return new VmPlot(UUID.randomUUID(), groveId, "qemu", "inst-1", PlotState.ROOTED,
+        return new VmPlot(UUID.randomUUID(), groveId, UUID.randomUUID(), "inst-1", PlotState.ROOTED,
                 Instant.now(), Instant.now(), "192.168.1.1", 2222, List.of(), VmSpec.small());
     }
 
     private ContainerPlot createContainerPlot(UUID groveId) {
-        return new ContainerPlot(UUID.randomUUID(), groveId, "docker", "c-1", PlotState.GERMINATING,
+        return new ContainerPlot(UUID.randomUUID(), groveId, UUID.randomUUID(), "c-1", PlotState.GERMINATING,
                 Instant.now(), null, Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN,
                 new ContainerSpec(2, 4096), null);
     }

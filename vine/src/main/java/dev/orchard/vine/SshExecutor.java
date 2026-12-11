@@ -20,12 +20,14 @@ class SshExecutor extends ProcessCommandRunner {
     private final String host;
     private final int port;
     private final UUID targetId;
+    private final Path sshKeyPath;
 
-    SshExecutor(String host, int port, UUID targetId) {
+    SshExecutor(String host, int port, UUID targetId, Path sshKeyPath) {
         super("SSH command on target " + targetId);
         this.host = host;
         this.port = port;
         this.targetId = targetId;
+        this.sshKeyPath = sshKeyPath;
     }
 
     String host() {
@@ -57,17 +59,9 @@ class SshExecutor extends ProcessCommandRunner {
         return new SshCommandBuilder()
             .host(host)
             .port(port)
-            .identityKey(resolveSshKeyPath())
+            .identityKey(sshKeyPath)
             .remoteCommand(remoteCommand)
             .build();
-    }
-
-    static Path resolveSshKeyPath() {
-        String keyPath = System.getProperty("orchard.ssh.key-path");
-        if (keyPath != null && !keyPath.isBlank()) {
-            return Path.of(keyPath);
-        }
-        return Path.of(System.getProperty("user.home"), ".ssh", "orchard_ed25519");
     }
 
     /**

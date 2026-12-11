@@ -21,10 +21,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PlotSerializerTest {
 
+    private static final UUID PROVIDER_ID = UUID.fromString("7c1f0e2a-3b4d-4e5f-8a9b-0c1d2e3f4a5b");
+
     private final PlotSerializer serializer = new PlotSerializer();
 
     private static VmPlot vmPlot(List<String> keys) {
-        return new VmPlot(UUID.randomUUID(), UUID.randomUUID(), "qemu-local", "i-1", PlotState.ROOTED,
+        return new VmPlot(UUID.randomUUID(), UUID.randomUUID(), PROVIDER_ID, "i-1", PlotState.ROOTED,
             Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-01T00:01:00Z"),
             "10.0.0.5", 2222, keys, new VmSpec(4, 8192, 40, "medium", "file"));
     }
@@ -37,8 +39,21 @@ class PlotSerializerTest {
     }
 
     @Test
+    void roundTrip_carriesUuidProviderIdAndProviderHandle() {
+        VmPlot plot = vmPlot(List.of());
+
+        String json = serializer.serialize(plot);
+
+        assertThat(json)
+            .contains("\"providerHandle\":\"i-1\"")
+            .contains("\"providerId\":\"" + PROVIDER_ID + "\"")
+            .doesNotContain("providerInstanceId");
+        assertThat(serializer.deserialize(json)).isEqualTo(plot);
+    }
+
+    @Test
     void roundTrip_germinatingVmPlot_keepsNulls() {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local",
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), PROVIDER_ID,
             SeedlingSpec.of("small", PlotSizes.DEFAULT.small(), null));
 
         assertThat(serializer.deserialize(serializer.serialize(plot))).isEqualTo(plot);
@@ -46,7 +61,7 @@ class PlotSerializerTest {
 
     @Test
     void roundTrip_containerPlot() {
-        ContainerPlot plot = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "docker-local", "c-1",
+        ContainerPlot plot = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), PROVIDER_ID, "c-1",
             PlotState.ROOTED, Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-01T00:01:00Z"),
             Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN, new ContainerSpec(2, 4096), "vscode");
 
@@ -73,7 +88,7 @@ class PlotSerializerTest {
 
     @Test
     void deserialize_unknownRuntime_throws() {
-        ContainerPlot plot = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "docker-local", "c-1",
+        ContainerPlot plot = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), PROVIDER_ID, "c-1",
             PlotState.ROOTED, Instant.now(), null, Path.of("/srv/g"), ContainerRuntime.DOCKER,
             new ContainerSpec(2, 4096), null);
         String json = serializer.serialize(plot).replace("\"DOCKER\"", "\"LXC\"");

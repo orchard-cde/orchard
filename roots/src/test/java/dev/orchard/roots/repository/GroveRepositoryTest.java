@@ -64,7 +64,7 @@ class GroveRepositoryTest {
 
     private ContainerPlot plot(UUID groveId, PlotState state) {
         Instant now = Instant.now();
-        return new ContainerPlot(UUID.randomUUID(), groveId, "docker", "c-123", state, now, now,
+        return new ContainerPlot(UUID.randomUUID(), groveId, UUID.randomUUID(), "c-123", state, now, now,
             Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN, new ContainerSpec(2, 4096), null);
     }
 
@@ -94,5 +94,37 @@ class GroveRepositoryTest {
         assertThat(updated).isZero();
         assertThat(reloaded.getState()).isEqualTo(GroveState.CLEARING);
         assertThat(reloaded.plot()).isEqualTo(grove.plot());
+    }
+
+    @Test
+    void transitionIfState_withoutPlot_changesOnlyTheState() {
+        Grove grove = seedGrove(GroveState.FLOURISHING, PlotState.ROOTED);
+
+        int updated = repository.transitionIfState(grove.id(), GroveState.FLOURISHING, GroveState.BLIGHTED);
+
+        GroveEntity reloaded = repository.findById(grove.id()).orElseThrow();
+        assertThat(updated).isEqualTo(1);
+        assertThat(reloaded.getState()).isEqualTo(GroveState.BLIGHTED);
+        assertThat(reloaded.plot()).isEqualTo(grove.plot());
+    }
+
+    @Test
+    void transitionIfState_withoutPlot_mismatch_returns0() {
+        Grove grove = seedGrove(GroveState.CLEARING, PlotState.ROOTED);
+
+        int updated = repository.transitionIfState(grove.id(), GroveState.FLOURISHING, GroveState.BLIGHTED);
+
+        assertThat(updated).isZero();
+        assertThat(repository.findById(grove.id()).orElseThrow().getState()).isEqualTo(GroveState.CLEARING);
+    }
+
+    @Test
+    void findByStateNot_excludesThatState() {
+        Grove live = seedGrove(GroveState.FLOURISHING, PlotState.ROOTED);
+        Grove cleared = seedGrove(GroveState.CLEARED, PlotState.ROOTED);
+
+        assertThat(repository.findByStateNot(GroveState.CLEARED)).extracting(GroveEntity::getId)
+            .contains(live.id())
+            .doesNotContain(cleared.id());
     }
 }

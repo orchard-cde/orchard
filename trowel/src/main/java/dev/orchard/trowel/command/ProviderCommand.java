@@ -23,7 +23,8 @@ import java.util.concurrent.Callable;
         ProviderCommand.Show.class,
         ProviderCommand.Add.class,
         ProviderCommand.Edit.class,
-        ProviderCommand.Remove.class
+        ProviderCommand.Remove.class,
+        ProviderCommand.Default.class
     }
 )
 public class ProviderCommand implements Callable<Integer> {
@@ -46,26 +47,20 @@ public class ProviderCommand implements Callable<Integer> {
     private static Optional<ProviderInstanceResponse> resolve(
             OrchardClient client, CommandLine.Model.CommandSpec spec, String idOrName)
             throws IOException, InterruptedException {
-        UUID id = canonicalUuid(idOrName);
-        if (id != null) {
-            return Optional.of(client.getProvider(id));
-        }
         Optional<ProviderInstanceResponse> named = client.listProviders().stream()
             .filter(p -> p.name().equals(idOrName))
             .findFirst();
-        if (named.isEmpty()) {
-            badArgument(spec, "no provider instance named '" + idOrName + "'");
+        if (named.isPresent()) {
+            return named;
         }
-        return named;
-    }
-
-    private static UUID canonicalUuid(String input) {
+        UUID id;
         try {
-            UUID parsed = UUID.fromString(input);
-            return parsed.toString().equalsIgnoreCase(input) ? parsed : null;
-        } catch (IllegalArgumentException notUuid) {
-            return null;
+            id = UUID.fromString(idOrName);
+        } catch (IllegalArgumentException e) {
+            badArgument(spec, "no provider instance named '" + idOrName + "'");
+            return Optional.empty();
         }
+        return Optional.of(client.getProvider(id));
     }
 
     private static int failed(String verb, Exception e) {
@@ -97,7 +92,7 @@ public class ProviderCommand implements Callable<Integer> {
                     return 0;
                 }
                 for (ProviderInstanceResponse p : providers) {
-                    System.out.println(p.id() + "  " + p.name() + "  " + p.type());
+                    System.out.println((p.isDefault() ? "* " : "  ") + p.id() + "  " + p.name() + "  " + p.type());
                 }
                 return 0;
             } catch (IOException | InterruptedException e) {
@@ -129,6 +124,7 @@ public class ProviderCommand implements Callable<Integer> {
                 System.out.println("id: " + p.id());
                 System.out.println("name: " + p.name());
                 System.out.println("type: " + p.type());
+                System.out.println("default: " + p.isDefault());
                 System.out.println("created: " + p.createdAt());
                 System.out.println("updated: " + p.updatedAt());
                 System.out.println(JSON.writerWithDefaultPrettyPrinter().writeValueAsString(p.config()));
@@ -321,6 +317,35 @@ public class ProviderCommand implements Callable<Integer> {
                 return 0;
             } catch (IOException | InterruptedException e) {
                 return failed("remove", e);
+            }
+        }
+    }
+
+    @CommandLine.Command(name = "default", description = "Make a provider instance the default for new groves")
+    public static class Default implements Callable<Integer> {
+
+        @CommandLine.ParentCommand
+        ProviderCommand parent;
+
+        @CommandLine.Spec
+        CommandLine.Model.CommandSpec spec;
+
+        @CommandLine.Mixin
+        InstanceRef target;
+
+        @Override
+        public Integer call() {
+            try {
+                OrchardClient client = parent.client();
+                Optional<ProviderInstanceResponse> found = resolve(client, spec, target.idOrName);
+                if (found.isEmpty()) {
+                    return 2;
+                }
+                ProviderInstanceResponse updated = client.setDefaultProvider(found.get().id());
+                System.out.println("Default provider instance: " + updated.name());
+                return 0;
+            } catch (IOException | InterruptedException e) {
+                return failed("set the default of", e);
             }
         }
     }

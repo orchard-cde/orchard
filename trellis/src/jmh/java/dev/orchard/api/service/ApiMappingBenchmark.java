@@ -15,6 +15,7 @@ import org.openjdk.jmh.annotations.State;
 import org.openjdk.jmh.annotations.Warmup;
 import org.openjdk.jmh.infra.Blackhole;
 
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -47,6 +48,6 @@ public class ApiMappingBenchmark {
 
     @Benchmark
     public GroveResponse mapGroveResponse() {
-        return GroveResponse.fromModel(grove, null);
+        return GroveResponse.fromModel(grove, null, id -> Optional.empty());
     }
 }

@@ -3,12 +3,14 @@ package dev.orchard.api.controller;
 import dev.orchard.api.service.ProviderInstanceService;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.roots.entity.ProviderInstanceEntity;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -23,6 +25,7 @@ import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -52,7 +55,7 @@ class ProviderInstanceControllerTest {
 
     private ProviderInstance instance(String name) {
         Instant now = Instant.parse("2026-12-01T00:00:00Z");
-        return new ProviderInstance(id, name, ProviderType.CONTAINER, Map.of("k", "v"), now, now);
+        return new ProviderInstance(id, name, ProviderType.CONTAINER, Map.of("k", "v"), false, 0L, now, now);
     }
 
     @Test
@@ -75,7 +78,7 @@ class ProviderInstanceControllerTest {
         config.put("engineUrl", null);
         Instant now = Instant.parse("2026-12-01T00:00:00Z");
         when(service.get(id))
-            .thenReturn(new ProviderInstance(id, "a", ProviderType.CONTAINER, config, now, now));
+            .thenReturn(new ProviderInstance(id, "a", ProviderType.CONTAINER, config, false, 0L, now, now));
 
         mockMvc.perform(get(BASE + "/" + id))
             .andExpect(status().isOk())
@@ -170,10 +173,53 @@ class ProviderInstanceControllerTest {
     }
 
     @Test
+    void putDefault_returnsTheInstanceWithIsDefaultTrue() throws Exception {
+        when(service.setDefault(id)).thenReturn(versioned(instance("x").withDefault(true), 3L));
+
+        mockMvc.perform(put(BASE + "/" + id + "/default"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(id.toString()))
+            .andExpect(jsonPath("$.isDefault").value(true))
+            .andExpect(jsonPath("$.version").value(3));
+    }
+
+    @Test
+    void put_withIsDefaultOrVersionInTheBody_ignoresThem() throws Exception {
+        when(service.update(eq(id), eq("x"), eq("container"), any())).thenReturn(instance("x"));
+
+        mockMvc.perform(put(BASE + "/" + id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"x\",\"type\":\"container\",\"config\":{},\"isDefault\":true,\"version\":99}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.isDefault").value(false))
+            .andExpect(jsonPath("$.version").value(0));
+
+        verify(service).update(eq(id), eq("x"), eq("container"), eq(Map.of()));
+        verify(service, never()).setDefault(any());
+    }
+
+    @Test
+    void optimisticLockingFailure_mapsTo409() throws Exception {
+        when(service.update(eq(id), eq("x"), eq("container"), any()))
+            .thenThrow(new ObjectOptimisticLockingFailureException(ProviderInstanceEntity.class, id));
+
+        mockMvc.perform(put(BASE + "/" + id)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(VALID_BODY))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message").value("provider instance was modified concurrently; retry"));
+    }
+
+    @Test
     void delete_204() throws Exception {
         mockMvc.perform(delete(BASE + "/" + id))
             .andExpect(status().isNoContent());
 
         verify(service).delete(id);
+    }
+
+    private static ProviderInstance versioned(ProviderInstance instance, long version) {
+        return new ProviderInstance(instance.id(), instance.name(), instance.type(), instance.config(),
+            instance.isDefault(), version, instance.createdAt(), instance.updatedAt());
     }
 }

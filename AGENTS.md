@@ -21,7 +21,8 @@ Everything in this project uses orchard/gardening terminology:
 | **Trowel** | The CLI tool | Hand tool for planting |
 | **Canopy** | The web UI (separate repo: `orchard-cde/orchard-ui`) | Next.js / React / MUI app |
 | **Nursery** | Substrate provider management | Where plots are acquired and seedlings planted |
-| **Grove Provider** | The one substrate abstraction | `GroveProvider` — acquire a substrate, grow/compost fruit on it, reach into it; one impl per substrate |
+| **Provider instance** | A configured instance of a provider type, stored in `provider_instances` and managed at runtime | `ProviderInstance`; one `GroveProvider` is built per instance; `qemu-local` and `container` are seeded |
+| **Grove Provider** | The one substrate abstraction | `GroveProvider` — acquire a substrate, grow/compost fruit on it, reach into it; one implementation per provider type, one built provider per instance |
 | **Harvest** | Container/image building | Preparing fruit |
 | **Roots** | Persistence layer | Database/storage |
 | **Trellis** | The Spring Boot application server | Support structure wiring all modules together |
@@ -63,7 +64,7 @@ path looks like two modules but is one. `integration-tests/` also exists, holdin
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
-- **Grove providers**: QEMU (local VM), container (local docker/podman via the devcontainer CLI; `orchard.nursery.provider: container`, `orchard.nursery.container.workspace-root` defaults to `${user.home}/.orchard/plots`, `orchard.nursery.container.engine-url` (`unix://` or `tcp://`) defaults to the environment's engine), AWS EC2 (GCP and Azure stubbed)
+- **Grove providers**: QEMU (local VM), container (local docker/podman via the devcontainer CLI), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`. Nothing reads provider settings from `application.yml`
 
 ## Key Patterns
 
@@ -80,7 +81,7 @@ Each entity has a state enum with gardening-themed states:
 - `FruitState`: BUDDING → RIPENING → RIPE (or ROTTED)
 
 ### Async Provisioning
-VM and container provisioning is async via `CompletableFuture`. The `GroveService.plantGrove()` returns immediately while provisioning continues in background.
+VM and container provisioning is async via `CompletableFuture`. The `GroveService.plantGrove()` resolves the provider instance (the request's `provider`, else the default) and returns immediately while provisioning continues in background on the provider named by the plot's `providerId`.
 
 ## Running the Project
 
@@ -128,6 +129,7 @@ Any change that builds an OCI image must test the built image before it is publi
 Schema is in `roots/src/main/resources/db/migration/V1__initial_schema.sql`. Main tables:
 - `cultivators` - users
 - `groves` - workspaces; each grove stores its plot as JSON
+- `provider_instances` - provider instances (type, name, config as JSON, default flag, version); seeded with `qemu-local` and `container` on first start
 
 ## Future Work
 

@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -48,6 +49,8 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
     private final ConcurrentHashMap<UUID, ProcessHandle> runningVms;
     private final QemuCommands commands;
     private final Duration poweroffTimeout;
+    private final QemuEnvironmentInitializer initializer;
+    private CompletableFuture<Void> environmentReady;
 
     /**
      * Launch state QEMU must carry from {@code launch} to the later planting steps: the SSH port is
@@ -55,20 +58,29 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
      */
     public record QemuLaunch(int sshPort) {}
 
-    public QemuGroveProvider(QemuConfig config, DevcontainerCliConfig devcontainerCliConfig,
-                                FruitGrower fruitGrower) {
-        this(config, devcontainerCliConfig, fruitGrower,
-            new DefaultQemuCommands(config, devcontainerCliConfig), Duration.ofSeconds(60));
+    public QemuGroveProvider(UUID id, String name, QemuConfig config,
+                             DevcontainerCliConfig devcontainerCliConfig, FruitGrower fruitGrower) {
+        this(id, name, config, devcontainerCliConfig, fruitGrower,
+            new DefaultQemuCommands(config, devcontainerCliConfig), Duration.ofSeconds(60),
+            new QemuEnvironmentInitializer());
     }
 
-    /** Test seam. Production callers use the three-arg constructor. */
-    QemuGroveProvider(QemuConfig config, DevcontainerCliConfig devcontainerCliConfig,
-                         FruitGrower fruitGrower, QemuCommands commands, Duration poweroffTimeout) {
-        super(Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
+    /** Test seam. Production callers use the five-arg constructor. */
+    QemuGroveProvider(UUID id, String name, QemuConfig config, DevcontainerCliConfig devcontainerCliConfig,
+                      FruitGrower fruitGrower, QemuCommands commands, Duration poweroffTimeout,
+                      QemuEnvironmentInitializer initializer) {
+        super(id, name, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.runningVms = new ConcurrentHashMap<>();
         this.commands = commands;
         this.poweroffTimeout = poweroffTimeout;
+        this.initializer = initializer;
+        reattachSurvivingVms();
+    }
+
+    @Override
+    protected Path vmSshKeyPath() {
+        return config.sshKeyPath();
     }
 
     @Override
@@ -78,6 +90,7 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
 
     @Override
     protected QemuLaunch launch(VmPlot plot) throws IOException, InterruptedException {
+        awaitEnvironment();
         log.info("Planting plot {} with spec: {}", plot.id(), plot.spec());
 
         Path vmDir = vmDir(plot.id());
@@ -96,6 +109,30 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         runningVms.put(plot.id(), vmProcess.toHandle());
 
         return new QemuLaunch(sshPort);
+    }
+
+    private synchronized CompletableFuture<Void> environmentFuture() {
+        if (environmentReady == null) {
+            environmentReady = CompletableFuture.runAsync(() -> initializer.initialize(config), executor);
+        }
+        return environmentReady;
+    }
+
+    private synchronized void clearEnvironment(CompletableFuture<Void> failed) {
+        if (environmentReady == failed) {
+            environmentReady = null;
+        }
+    }
+
+    private void awaitEnvironment() throws IOException, InterruptedException {
+        CompletableFuture<Void> ready = environmentFuture();
+        try {
+            ready.get();
+        } catch (ExecutionException e) {
+            clearEnvironment(ready);
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            throw new IOException("QEMU environment initialisation failed: " + cause.getMessage(), cause);
+        }
     }
 
     @Override
@@ -164,6 +201,9 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         return CompletableFuture.supplyAsync(() -> {
             log.info("Setting plot {} to dormant", vm.id());
             ProcessHandle handle = runningVms.get(vm.id());
+            if (handle == null) {
+                handle = adoptFromPidFile(vm.id()).orElse(null);
+            }
             if (handle != null) {
                 if (handle.isAlive()) {
                     commands.requestPoweroff(vm);
@@ -201,8 +241,15 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         return CompletableFuture.runAsync(() -> {
             log.info("Uprooting plot {}", vm.id());
             ProcessHandle handle = runningVms.remove(vm.id());
+            if (handle == null) {
+                handle = adoptFromPidFile(vm.id()).orElse(null);
+                runningVms.remove(vm.id());
+            }
             if (handle != null) {
                 confirmTerminated(vm, handle);
+            } else if (Files.exists(pidFile(vm.id()))) {
+                log.warn("Plot {} has a pid file but its process could not be proven to be this plot's VM; "
+                    + "it was not killed and may still be running", vm.id());
             }
 
             // Clean up VM directory (PID file is inside, deleted with the rest)
@@ -265,7 +312,7 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         VmPlot vm = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
             ProcessHandle handle = runningVms.get(vm.id());
-            if (handle != null && handle.isAlive()) {
+            if ((handle != null && handle.isAlive()) || adoptFromPidFile(vm.id()).isPresent()) {
                 return vm.withState(PlotState.ROOTED);
             }
             Path vmDir = vmDir(vm.id());
@@ -317,6 +364,25 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
             block.append("      - ").append(key).append('\n');
         }
         return block.toString();
+    }
+
+    /** Adopts the pid file's process only when its command line carries the plot id; anything weaker could kill a stranger. */
+    private Optional<ProcessHandle> adoptFromPidFile(UUID plotId) {
+        long pid;
+        try {
+            pid = Long.parseLong(Files.readString(pidFile(plotId)).trim());
+        } catch (IOException | NumberFormatException e) {
+            return Optional.empty();
+        }
+        Optional<ProcessHandle> proven = ProcessHandle.of(pid)
+            .filter(ProcessHandle::isAlive)
+            .filter(h -> provenToBe(h.info(), plotId));
+        proven.ifPresent(h -> runningVms.put(plotId, h));
+        return proven;
+    }
+
+    static boolean provenToBe(ProcessHandle.Info info, UUID plotId) {
+        return info.commandLine().map(cmd -> cmd.contains(plotId.toString())).orElse(false);
     }
 
     private Path vmDir(UUID id) {

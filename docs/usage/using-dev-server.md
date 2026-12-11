@@ -11,7 +11,7 @@ The fastest way to run the full stack locally is the `trowel dev-server` command
 ```bash
 trowel dev-server start        # core API on :17778, Canopy UI on :17777
 trowel dev-server start --no-ui  # core API only on :17778
-trowel dev-server start --provider container  # groves on the local docker/podman engine (default: qemu)
+trowel dev-server start --provider container  # make the seeded container instance the default (applied only when given)
 ```
 
 Open <http://localhost:17777> for the UI. The CLI's default `server` (written by `trowel config init`) is `http://localhost:17778`, so it talks to this core automatically. See the [README](../../README.md#start-the-platform) for details.
@@ -24,9 +24,9 @@ The rest of this guide covers the **manual contributor workflow** — running Tr
 |-------------|---------|---------|
 | Java | 25+ | Backend (Trellis) and CLI (Trowel) |
 | Docker & Docker Compose | Latest | PostgreSQL and devcontainer runtime |
-| QEMU | Latest | VM engine for `--provider qemu` |
-| docker or podman | Latest | Container engine for `--provider container`; groves run on it. It must be reachable (`docker info` or `podman info` succeeds) |
-| devcontainer CLI | 0.87.0 | Used by `--provider container` to build and start each grove's devcontainer on that engine: `npm install -g @devcontainers/cli@0.87.0` |
+| QEMU | Latest | VM engine for the `qemu-local` instance |
+| docker or podman | Latest | Container engine for the `container` instance; groves run on it. It must be reachable (`docker info` or `podman info` succeeds) |
+| devcontainer CLI | 0.87.0 | Used by the `container` instance to build and start each grove's devcontainer on that engine: `npm install -g @devcontainers/cli@0.87.0` |
 | Node.js | 18+ | Web UI (Canopy) — optional |
 
 ## Starting the Backend
@@ -55,7 +55,7 @@ Trellis starts on **port 8080**. It runs Flyway migrations on startup to create 
 
 ### Configuration
 
-Trellis configuration is in `trellis/src/main/resources/application.yml`:
+Datasource settings are in `trellis/src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -63,22 +63,26 @@ spring:
     url: jdbc:postgresql://localhost:5432/orchard
     username: orchard
     password: orchard
-
-orchard:
-  qemu:
-    base-image-path: /var/lib/orchard/images/base.qcow2
-    vm-storage-path: /var/lib/orchard/vms
-    enable-kvm: true
 ```
 
-Key settings:
-- `orchard.qemu.base-image-path` — Path to the base QCOW2 VM image
-- `orchard.qemu.vm-storage-path` — Directory for VM disk images
-- `orchard.qemu.enable-kvm` — Enable KVM hardware acceleration (Linux only)
+Provider settings are not in `application.yml`. On first start Trellis seeds two [provider instances](using-orchard.md#providers) from platform defaults: `qemu-local` (the default) and `container`. Edit the QEMU instance with the server running:
+
+```bash
+trowel provider edit qemu-local qemu-local --base-image-path /var/lib/orchard/images/base.qcow2 \
+    --vm-storage-path /var/lib/orchard/vms --enable-kvm
+```
+
+- `--base-image-path`: the base QCOW2 VM image
+- `--vm-storage-path`: directory for VM disk images; it cannot change while the instance owns groves
+- `--enable-kvm` / `--no-enable-kvm`: KVM hardware acceleration (Linux only)
+
+`trowel dev-server start --provider qemu|container` only chooses which seeded instance is the default; it sets that through the API once core is healthy, with or without the gateway or auth. Without the flag the start leaves the default as it is.
+
+On a fresh machine `/api/health/ready` reports the default provider unavailable (503) until the first QEMU plant has provisioned the base image, because environment initialisation runs at the first plant rather than at startup.
 
 ## Container Provider
 
-`--provider container` (`orchard.nursery.provider: container`) plants groves on the local machine instead of in a VM. Each plot is a bind-mounted workspace directory under `orchard.nursery.container.workspace-root` (default `${user.home}/.orchard/plots`) and the fruit is a devcontainer started by the host's `devcontainer` CLI on the docker or podman engine. Git and the container CLIs run on the host; commands into the grove run through `<runtime> exec`. `orchard.nursery.container.engine-url` (`unix://…` or `tcp://…`) points the container provider and the gateway at a specific engine; by default they use the local environment's engine.
+The `container` instance (`trowel dev-server start --provider container` makes it the default; `trowel grove plant --provider container` selects it per grove) plants groves on the local machine instead of in a VM. Each plot is a bind-mounted workspace directory under the instance's `workspaceRoot` (default `~/.orchard/plots`) and the fruit is a devcontainer started by the host's `devcontainer` CLI on the docker or podman engine. Git and the container CLIs run on the host; commands into the grove run through `<runtime> exec`. The instance's `engineUrl` (`unix://…` or `tcp://…`) points the container provider and the gateway at a specific engine; by default they use the local environment's engine. Set both with `trowel provider edit container container --workspace-root … --engine-url …`.
 
 The container provider runs repository-controlled commands and mounts with the trellis user's rights on the host: a repo's `initializeCommand` or devfile `preStart` runs in the host shell, and `devcontainer up` honours its `runArgs` and `mounts`. Use it single-tenant, with trusted repositories only. Container groves clone once at plant time, on the host, with no host git configuration, credential helpers or hooks. HTTPS URLs are the default; `ssh://` and `git@host:path` URLs also work and use the trellis host's SSH setup.
 
@@ -124,7 +128,7 @@ java -jar trowel/build/libs/trowel-0.1.0-SNAPSHOT-all.jar status
 java -jar trowel/build/libs/trowel-0.1.0-SNAPSHOT-all.jar grove plant https://github.com/user/repo
 ```
 
-This provisions a QEMU VM locally, clones the repository, and starts the devcontainer. See [Using Orchard](using-orchard.md) for the full CLI reference.
+This provisions a VM on the default provider instance (`qemu-local` when seeded), clones the repository, and starts the devcontainer. See [Using Orchard](using-orchard.md) for the full CLI reference.
 
 ## SSH Key Setup
 
@@ -134,7 +138,7 @@ Orchard uses an ED25519 SSH key pair for VM access. If you don't already have on
 ssh-keygen -t ed25519 -f ~/.ssh/orchard_ed25519 -N ""
 ```
 
-The key path can also be set via the `ORCHARD_SSH_PUBLIC_KEY` environment variable.
+The key path is the `sshKeyPath` field of the `qemu-local` instance; to inject a specific public key instead, run `trowel provider edit qemu-local qemu-local --ssh-public-key "<key>"`.
 
 ## Troubleshooting
 
@@ -144,4 +148,4 @@ The key path can also be set via the `ORCHARD_SSH_PUBLIC_KEY` environment variab
 | VM stuck in SPROUTING | QEMU not installed or base image missing | Verify `qemu-system-x86_64` is on PATH and base image exists |
 | Connection refused on :8080 | Trellis not running | Run `./gradlew :trellis:bootRun` |
 | PostgreSQL connection error | Database not started | Run `docker compose up -d postgres` |
-| KVM permission denied | User not in kvm group (Linux) | `sudo usermod -aG kvm $USER` or set `enable-kvm: false` |
+| KVM permission denied | User not in kvm group (Linux) | `sudo usermod -aG kvm $USER` or run `trowel provider edit qemu-local qemu-local --no-enable-kvm` |

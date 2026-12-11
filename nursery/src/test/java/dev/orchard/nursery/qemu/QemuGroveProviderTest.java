@@ -34,14 +34,20 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class QemuGroveProviderTest {
+
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(QemuGroveProviderTest.class);
 
     @TempDir
     Path tempDir;
@@ -63,7 +69,7 @@ class QemuGroveProviderTest {
             .build();
 
         DevcontainerCliConfig cliConfig = new DevcontainerCliConfig("0.75.0", 600, 60);
-        provider = new QemuGroveProvider(config, cliConfig, new FruitGrower());
+        provider = new QemuGroveProvider(UUID.randomUUID(), "test", config, cliConfig, new FruitGrower());
     }
 
     @AfterEach
@@ -87,9 +93,8 @@ class QemuGroveProviderTest {
     }
 
     @Test
-    void type_isQemuLocal_andTheProviderIdDerivesFromIt() {
+    void type_isQemuLocal() {
         assertThat(provider.type()).isEqualTo(ProviderType.QEMU_LOCAL);
-        assertThat(provider.getProviderId()).isEqualTo("qemu-local");
     }
 
     @Test
@@ -105,14 +110,14 @@ class QemuGroveProviderTest {
             .sshKeyPath(tempDir.resolve("orchard_ed25519"))
             .build();
         QemuGroveProvider p = new QemuGroveProvider(
-            config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower());
+            UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower());
 
         p.reattachSurvivingVms(); // must not throw
     }
 
     @Test
     void runtime_vmPlot_isDocker() {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
 
         assertThat(provider.execTarget(plot).runtime()).isEqualTo(ContainerRuntime.DOCKER);
     }
@@ -120,7 +125,7 @@ class QemuGroveProviderTest {
     @Test
     void reattachSurvivingVms_alivePidMatchingVm_seedlingBecomesInspectable() throws IOException {
         // Directory must be named after plot.id(), matching what plantSubstrate() writes
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Path vmDir = tempDir.resolve(plot.id().toString());
         Files.createDirectories(vmDir);
         // A live process whose command line identifies it as this plot's VM (as QEMU's would,
@@ -139,7 +144,7 @@ class QemuGroveProviderTest {
         // PID reuse: the recorded PID is alive but now belongs to an unrelated process, not this
         // plot's QEMU VM. It must NOT be adopted — otherwise inspect()/uproot() would act on,
         // and uproot() would destroyForcibly(), a process that isn't ours.
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Path vmDir = tempDir.resolve(plot.id().toString());
         Files.createDirectories(vmDir);
         Process unrelated = startAliveProcessTaggedWith("some-other-unrelated-process");
@@ -153,7 +158,7 @@ class QemuGroveProviderTest {
 
     @Test
     void reattachSurvivingVms_deadPid_seedlingRemainsWithered() throws IOException, InterruptedException {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Path vmDir = tempDir.resolve(plot.id().toString());
         Files.createDirectories(vmDir);
 
@@ -171,7 +176,7 @@ class QemuGroveProviderTest {
 
     @Test
     void reattachSurvivingVms_malformedPidFile_skipsEntry() throws IOException {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Path vmDir = tempDir.resolve(plot.id().toString());
         Files.createDirectories(vmDir);
         Files.writeString(vmDir.resolve("qemu.pid"), "not-a-number");
@@ -184,7 +189,7 @@ class QemuGroveProviderTest {
 
     @Test
     void reattachSurvivingVms_dirWithoutPidFile_skipsEntry() throws IOException {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         Files.createDirectories(tempDir.resolve(plot.id().toString()));
 
         provider.reattachSurvivingVms(); // must not throw
@@ -195,8 +200,8 @@ class QemuGroveProviderTest {
 
     @Test
     void reattachSurvivingVms_multipleVms_reattachesOnlyAlive() throws IOException, InterruptedException {
-        VmPlot alivePlot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
-        VmPlot deadPlot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot alivePlot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
+        VmPlot deadPlot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
 
         Path aliveDir = tempDir.resolve(alivePlot.id().toString());
         Path deadDir = tempDir.resolve(deadPlot.id().toString());
@@ -222,7 +227,7 @@ class QemuGroveProviderTest {
 
     @Test
     void inspect_noEntryInMap_returnsWithered() {
-        VmPlot germinated = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot germinated = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         VmPlot plot = germinated.withEndpoint(
             new VmEndpoint(new ProviderHandle("some-id"), new Host("127.0.0.1"), germinated.sshPort()));
 
@@ -234,7 +239,7 @@ class QemuGroveProviderTest {
     @ParameterizedTest(name = "{0}")
     @ValueSource(strings = {"water", "dormant", "uproot", "inspect"})
     void ownedMethod_containerPlot_isRefusedOnTheCallingThread(String method) {
-        ContainerPlot container = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), "docker-local",
+        ContainerPlot container = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             "c-1", PlotState.ROOTED, Instant.now(), null, Path.of("/tmp/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
         Runnable call = switch (method) {
@@ -247,7 +252,7 @@ class QemuGroveProviderTest {
 
         assertThatThrownBy(call::run)
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("qemu-local")
+            .hasMessageContaining(provider.name())
             .hasMessageContaining(container.id().toString());
     }
 
@@ -259,6 +264,7 @@ class QemuGroveProviderTest {
         int startPortArg;
         int port = 2299;
         boolean poweroffKillsProcess;
+        Process poweroffTarget;
         IOException reachFailure;
         java.util.function.Supplier<Process> processFactory = () -> {
             try {
@@ -306,6 +312,9 @@ class QemuGroveProviderTest {
         @Override
         public void requestPoweroff(VmPlot plot) {
             calls.add("requestPoweroff");
+            if (poweroffTarget != null) {
+                poweroffTarget.destroyForcibly();
+            }
             if (poweroffKillsProcess) {
                 lastProcess.destroyForcibly();
             }
@@ -314,12 +323,301 @@ class QemuGroveProviderTest {
 
     private QemuGroveProvider providerWith(QemuCommands commands, Duration poweroffTimeout) {
         QemuConfig config = QemuConfig.builder().vmStoragePath(tempDir).build();
-        return new QemuGroveProvider(config, new DevcontainerCliConfig("0.75.0", 600, 60),
-            new FruitGrower(), commands, poweroffTimeout);
+        return new QemuGroveProvider(UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60),
+            new FruitGrower(), commands, poweroffTimeout, new CountingInitializer());
+    }
+
+    private static class CountingInitializer extends QemuEnvironmentInitializer {
+        final AtomicInteger runs = new AtomicInteger();
+        final CountDownLatch release = new CountDownLatch(1);
+        volatile RuntimeException failure;
+
+        @Override
+        public void initialize(QemuConfig config) {
+            runs.incrementAndGet();
+            try {
+                release.await(200, TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            if (failure != null) {
+                throw failure;
+            }
+        }
+    }
+
+    private QemuGroveProvider providerWith(QemuConfig config, QemuCommands commands, QemuEnvironmentInitializer init) {
+        return new QemuGroveProvider(UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60),
+            new FruitGrower(), commands, Duration.ofSeconds(5), init);
+    }
+
+    private Process startFakeQemu(UUID plotId, boolean carryPlotId) throws IOException, InterruptedException {
+        Path vmDir = tempDir.resolve(plotId.toString());
+        Files.createDirectories(vmDir);
+        Path fake = (carryPlotId ? vmDir : tempDir).resolve("qemu-system-fake");
+        if (!Files.exists(fake)) {
+            Files.writeString(fake, "#!/bin/sh\nsleep \"$1\"\n");
+            assertThat(fake.toFile().setExecutable(true)).isTrue();
+        }
+        Path log = vmDir.resolve("fixture.log");
+        Process p = new ProcessBuilder(fake.toString(), "30")
+            .redirectErrorStream(true)
+            .redirectOutput(log.toFile())
+            .start();
+        spawnedProcesses.add(p);
+        awaitExec(p, carryPlotId ? plotId.toString() : "qemu-system-fake", log);
+        Files.writeString(vmDir.resolve("qemu.pid"), String.valueOf(p.pid()));
+        Files.createFile(vmDir.resolve("disk.qcow2"));
+        return p;
+    }
+
+    private static void awaitExec(Process p, String expected, Path log) throws InterruptedException {
+        boolean linux = System.getProperty("os.name").toLowerCase().contains("linux");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        boolean previousMatched = false;
+        while (System.nanoTime() < deadline) {
+            boolean matched = commandLineContains(p.toHandle(), expected)
+                || commandLineContains(ProcessHandle.of(p.pid()).orElse(null), expected);
+            boolean settled = !linux || readProc(p.pid(), "status", 5).contains("State:\tS");
+            if (matched && previousMatched && settled) {
+                LOG.info("fake QEMU settled; {}", describeProcess(p));
+                return;
+            }
+            previousMatched = matched;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("fake QEMU never settled: expected its command line to contain " + expected
+            + "; " + describeProcess(p) + "; fixture.log=[" + readLog(log) + "]");
+    }
+
+    private static String readLog(Path log) {
+        try {
+            return Files.readString(log);
+        } catch (Exception e) {
+            return "unreadable: " + e;
+        }
+    }
+
+    private static boolean commandLineContains(ProcessHandle handle, String expected) {
+        return handle != null && handle.info().commandLine().map(c -> c.contains(expected)).orElse(false);
+    }
+
+    private static String describeProcess(Process p) {
+        ProcessHandle viaPid = ProcessHandle.of(p.pid()).orElse(null);
+        StringBuilder sb = new StringBuilder("pid=").append(p.pid())
+            .append(" isAlive=").append(p.isAlive())
+            .append(" exitValue=").append(p.isAlive() ? "n/a" : String.valueOf(p.exitValue()))
+            .append(" toHandle.info{").append(describeInfo(p.toHandle().info())).append('}')
+            .append(" ProcessHandle.of.info{")
+            .append(viaPid == null ? "no such process" : describeInfo(viaPid.info())).append('}')
+            .append(" java.version=").append(System.getProperty("java.version"))
+            .append(" java.vendor=").append(System.getProperty("java.vendor"))
+            .append(" os.name=").append(System.getProperty("os.name"));
+        if (System.getProperty("os.name").toLowerCase().contains("linux")) {
+            sb.append(" /proc/cmdline=[").append(readProc(p.pid(), "cmdline", -1).replace('\0', ' ')).append(']')
+                .append(" /proc/status=[").append(readProc(p.pid(), "status", 3)).append(']');
+        }
+        return sb.toString();
+    }
+
+    private static String describeInfo(ProcessHandle.Info info) {
+        return "command=" + info.command().orElse(null)
+            + " commandLine=" + info.commandLine().orElse(null)
+            + " arguments=" + info.arguments().map(java.util.Arrays::asList).orElse(null)
+            + " user=" + info.user().orElse(null)
+            + " startInstant=" + info.startInstant().orElse(null);
+    }
+
+    private static String readProc(long pid, String name, int maxLines) {
+        Path path = Path.of("/proc/" + pid + "/" + name);
+        try {
+            if (maxLines < 0) {
+                return new String(Files.readAllBytes(path), java.nio.charset.StandardCharsets.ISO_8859_1);
+            }
+            try (Stream<String> lines = Files.lines(path)) {
+                return String.join(" | ", lines.limit(maxLines).toList());
+            }
+        } catch (Exception e) {
+            return "unreadable: " + e;
+        }
+    }
+
+    @Test
+    void constructor_doesNotRunTheEnvironmentInitializer() {
+        CountingInitializer init = new CountingInitializer();
+        providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(), new StubCommands(), init);
+
+        assertThat(init.runs).hasValue(0);
+    }
+
+    @Test
+    void firstLaunch_runsTheInitializerOnce_concurrentLaunchesShareIt() throws Exception {
+        CountingInitializer init = new CountingInitializer();
+        StubCommands stub = new StubCommands();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(), stub, init);
+
+        CompletableFuture<?> a = p.plantSubstrate(newPlot());
+        CompletableFuture<?> b = p.plantSubstrate(newPlot());
+        a.join();
+        b.join();
+
+        assertThat(stub.calls).filteredOn("startQemu"::equals).hasSize(2);
+        assertThat(init.runs).hasValue(1);
+    }
+
+    @Test
+    void launch_withAutoProvisionFalse_stillRunsTheInitializerOnce() {
+        CountingInitializer init = new CountingInitializer();
+        QemuGroveProvider p = providerWith(
+            QemuConfig.builder().vmStoragePath(tempDir).autoProvision(false).build(), new StubCommands(), init);
+
+        p.plantSubstrate(newPlot()).join();
+        p.plantSubstrate(newPlot()).join();
+
+        assertThat(init.runs).hasValue(1);
+    }
+
+    @Test
+    void firstLaunch_whenTheInitializerThrows_failsThatLaunch_andTheNextLaunchRetries() {
+        CountingInitializer init = new CountingInitializer();
+        init.failure = new IllegalStateException("no qemu");
+        StubCommands stub = new StubCommands();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(), stub, init);
+
+        Plot first = p.plantSubstrate(newPlot()).join();
+
+        assertThat(first.state()).isEqualTo(PlotState.BLIGHTED);
+        assertThat(stub.calls).doesNotContain("startQemu");
+
+        init.failure = null;
+        Plot second = p.plantSubstrate(newPlot()).join();
+
+        assertThat(second.state()).isNotEqualTo(PlotState.BLIGHTED);
+        assertThat(init.runs).hasValue(2);
+    }
+
+    @Test
+    void inspect_adoptsRunningVmFromPidFile_whenCommandLineCarriesThePlotId() throws Exception {
+        VmPlot plot = newPlot();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            new StubCommands(), new CountingInitializer());
+        assertThat(startFakeQemu(plot.id(), true).isAlive()).isTrue();
+
+        assertThat(p.inspect(plot).join().state()).isEqualTo(PlotState.ROOTED);
+    }
+
+    @Test
+    void constructor_reattachesAProvenVmAlreadyOnDisk() throws Exception {
+        VmPlot plot = newPlot();
+        assertThat(startFakeQemu(plot.id(), true).isAlive()).isTrue();
+
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            new StubCommands(), new CountingInitializer());
+
+        assertThat(p.inspect(plot).join().state()).isEqualTo(PlotState.ROOTED);
+    }
+
+    @Test
+    void inspect_doesNotAdoptAQemuNamedProcessWithoutThePlotId() throws Exception {
+        VmPlot plot = newPlot();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            new StubCommands(), new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), false);
+        assertThat(fake.isAlive()).isTrue();
+
+        assertThat(p.inspect(plot).join().state()).isEqualTo(PlotState.DORMANT);
+        assertThat(fake.isAlive()).isTrue();
+    }
+
+    @Test
+    void provenToBe_acceptsACommandLineCarryingThePlotId() {
+        UUID id = UUID.randomUUID();
+        ProcessHandle.Info info = mock(ProcessHandle.Info.class);
+        when(info.commandLine()).thenReturn(Optional.of("/usr/bin/qemu-system-x86_64 -drive file=/vms/" + id + "/disk.qcow2"));
+
+        assertThat(QemuGroveProvider.provenToBe(info, id)).isTrue();
+    }
+
+    @Test
+    void provenToBe_rejectsACommandLineWithoutThePlotId() {
+        ProcessHandle.Info info = mock(ProcessHandle.Info.class);
+        when(info.commandLine()).thenReturn(Optional.of("/usr/bin/qemu-system-x86_64 -drive file=/vms/other/disk.qcow2"));
+
+        assertThat(QemuGroveProvider.provenToBe(info, UUID.randomUUID())).isFalse();
+    }
+
+    @Test
+    void provenToBe_rejectsAQemuNamedCommandWhenTheCommandLineIsUnreadable() {
+        ProcessHandle.Info info = mock(ProcessHandle.Info.class);
+        when(info.commandLine()).thenReturn(Optional.empty());
+        when(info.command()).thenReturn(Optional.of("/usr/bin/qemu-system-aarch64"));
+
+        assertThat(QemuGroveProvider.provenToBe(info, UUID.randomUUID())).isFalse();
+    }
+
+    @Test
+    void uproot_neverKillsAnUnprovenProcess() throws Exception {
+        VmPlot plot = newPlot();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            new StubCommands(), new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), false);
+        assertThat(fake.isAlive()).isTrue();
+
+        p.uproot(plot).join();
+
+        assertThat(fake.isAlive()).isTrue();
+        assertThat(tempDir.resolve(plot.id().toString())).doesNotExist();
+    }
+
+    @Test
+    void uproot_killsAProvenVmAdoptedFromItsPidFile() throws Exception {
+        VmPlot plot = newPlot();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            new StubCommands(), new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), true);
+        assertThat(fake.isAlive()).isTrue();
+
+        p.uproot(plot).join();
+
+        assertThat(fake.isAlive()).isFalse();
+    }
+
+    @Test
+    void dormant_adoptsAndPowersOffAProvenVm() throws Exception {
+        VmPlot plot = newPlot();
+        StubCommands stub = new StubCommands();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            stub, new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), true);
+        stub.poweroffTarget = fake;
+        assertThat(fake.isAlive()).isTrue();
+
+        Plot result = p.dormant(plot).get(10, TimeUnit.SECONDS);
+
+        assertThat(stub.calls).contains("requestPoweroff");
+        assertThat(result.state()).isEqualTo(PlotState.DORMANT);
+        assertThat(fake.isAlive()).isFalse();
+        assertThat(tempDir.resolve(plot.id().toString()).resolve("qemu.pid")).doesNotExist();
+    }
+
+    @Test
+    void dormant_leavesAnUnprovenProcessAlone() throws Exception {
+        VmPlot plot = newPlot();
+        StubCommands stub = new StubCommands();
+        QemuGroveProvider p = providerWith(QemuConfig.builder().vmStoragePath(tempDir).build(),
+            stub, new CountingInitializer());
+        Process fake = startFakeQemu(plot.id(), false);
+        stub.poweroffTarget = fake;
+        assertThat(fake.isAlive()).isTrue();
+
+        Plot result = p.dormant(plot).get(10, TimeUnit.SECONDS);
+
+        assertThat(fake.isAlive()).isTrue();
+        assertThat(result.state()).isEqualTo(PlotState.DORMANT);
     }
 
     private static VmPlot newPlot() {
-        return VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        return VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
     }
 
     /** A one-minute poweroff timeout makes the forced-kill fallback unable to finish within the bound. */
@@ -515,7 +813,7 @@ class QemuGroveProviderTest {
      */
     @Test
     void uproot_noHandleRecorded_completesSuccessfully() {
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
 
         assertThatCode(() -> provider.uproot(plot).join()).doesNotThrowAnyException();
     }
@@ -557,9 +855,9 @@ class QemuGroveProviderTest {
         };
         QemuConfig config = QemuConfig.builder().vmStoragePath(tempDir).build();
         QemuGroveProvider p = new QemuGroveProvider(
-            config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower(), neverExits,
-            Duration.ofSeconds(60));
-        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), "qemu-local", SeedlingSpec.from(VmSpec.small()));
+            UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower(),
+            neverExits, Duration.ofSeconds(60), new CountingInitializer());
+        VmPlot plot = VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()));
         p.plantSubstrate(plot).join();
 
         CompletableFuture<Void> result = p.uproot(plot);

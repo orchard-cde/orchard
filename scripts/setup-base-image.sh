@@ -171,8 +171,6 @@ else
     info "SSH key pair generated."
 fi
 
-# Print instructions for ORCHARD_SSH_PUBLIC_KEY
-
 echo ""
 echo "============================================================================="
 echo " Orchard Base Image Setup Complete"
@@ -181,18 +179,10 @@ echo ""
 echo " Base image:  $FINAL_IMAGE_PATH"
 echo " SSH key:     $SSH_KEY_PATH"
 echo ""
-echo " To configure the Orchard SSH public key, add the following to your"
-echo " shell profile (~/.bashrc, ~/.zshrc, etc.):"
+echo " Orchard reads the public key from ${SSH_KEY_PATH}.pub when the qemu-local"
+echo " instance's sshKeyPath points at the private key. To inject a specific key instead:"
 echo ""
-echo "   export ORCHARD_SSH_PUBLIC_KEY=\"\$(cat ${SSH_KEY_PATH}.pub)\""
-echo ""
-echo " Or set it directly in your current session:"
-echo ""
-echo "   export ORCHARD_SSH_PUBLIC_KEY=\"\$(cat ${SSH_KEY_PATH}.pub)\""
-echo ""
-echo " You can verify the key is set with:"
-echo ""
-echo "   echo \"\$ORCHARD_SSH_PUBLIC_KEY\""
+echo "   trowel provider edit qemu-local qemu-local --ssh-public-key \"\$(cat ${SSH_KEY_PATH}.pub)\""
 echo ""
 
 # genisoimage/mkisofs is needed for cloud-init ISO creation

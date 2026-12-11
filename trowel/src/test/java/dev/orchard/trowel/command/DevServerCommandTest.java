@@ -5,6 +5,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
@@ -848,23 +850,15 @@ class DevServerCommandTest {
         }
     }
 
-    @Test
-    void buildCommand_defaultProviderQemu() {
+    @ParameterizedTest
+    @ValueSource(strings = {"qemu", "container"})
+    void buildCommand_passesNoProviderProperty(String provider) {
         DevServerCommand.Start start = new DevServerCommand.Start();
         start.setCultivatorIdForTest(null);
+        new CommandLine(start).parseArgs("--provider", provider);
 
         assertThat(start.buildCommand(Path.of("/bin/orchard-server")))
-            .contains("--orchard.nursery.provider=qemu");
-    }
-
-    @Test
-    void buildCommand_providerContainer() {
-        DevServerCommand.Start start = new DevServerCommand.Start();
-        new CommandLine(start).parseArgs("--provider", "container");
-
-        assertThat(start.buildCommand(Path.of("/bin/orchard-server")))
-            .contains("--orchard.nursery.provider=container")
-            .doesNotContain("--orchard.nursery.provider=qemu");
+            .noneMatch(arg -> arg.startsWith("--orchard.nursery.provider"));
     }
 
     @Test
@@ -1007,9 +1001,21 @@ class DevServerCommandTest {
         }
 
         @Override
+        void selectDefaultProvider(dev.orchard.trowel.client.OrchardClient client) {
+            if (provider != null) {
+                calls.add("select");
+            }
+        }
+
+        @Override
         void provisionKey(dev.orchard.trowel.client.OrchardClient client) {
             calls.add("provision");
         }
+    }
+
+    private static ForegroundStart requesting(ForegroundStart start, String... args) {
+        new CommandLine(start).parseArgs(args);
+        return start;
     }
 
     @Test
@@ -1023,6 +1029,46 @@ class DevServerCommandTest {
         }
 
         assertThat(start.calls).containsExactly("health:17778/api/health:30", "provision");
+    }
+
+    @Test
+    void foreground_providerGiven_selectsBeforeProvisioningOnTheGatewayPath() throws Exception {
+        ForegroundStart start = requesting(new ForegroundStart(true), "--provider", "container");
+        Process gateway = new ProcessBuilder("sleep", "60").start();
+        try {
+            start.provisionKeyOnceHealthy(null, gateway);
+        } finally {
+            gateway.destroyForcibly();
+        }
+
+        assertThat(start.calls).containsExactly("health:17778/api/health:30", "select", "provision");
+    }
+
+    @Test
+    void foreground_providerGiven_stillSelectsWithoutAGateway() {
+        ForegroundStart start = requesting(new ForegroundStart(true), "--provider", "container", "--no-gateway");
+
+        start.provisionKeyOnceHealthy(null, null);
+
+        assertThat(start.calls).containsExactly("health:17778/api/health:30", "select");
+    }
+
+    @Test
+    void foreground_providerGiven_stillSelectsWithNoAuth() {
+        ForegroundStart start = requesting(new ForegroundStart(true), "--provider", "qemu", "--no-auth", "--no-gateway");
+
+        start.provisionKeyOnceHealthy(null, null);
+
+        assertThat(start.calls).containsExactly("health:17778/api/health:30", "select");
+    }
+
+    @Test
+    void selectDefaultProvider_isSkippedWhenTheFlagIsAbsent() {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+
+        new DevServerCommand.Start().selectDefaultProvider(client);
+
+        org.mockito.Mockito.verifyNoInteractions(client);
     }
 
     @Test
@@ -1045,5 +1091,81 @@ class DevServerCommandTest {
         start.provisionKeyOnceHealthy(null, null);
 
         assertThat(start.calls).isEmpty();
+    }
+
+    private static DevServerCommand.Start startWithProvider(String provider) {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        new CommandLine(start).parseArgs("--provider", provider);
+        return start;
+    }
+
+    private static dev.orchard.trowel.client.OrchardClient.ProviderInstanceResponse instance(
+            String name, boolean isDefault) {
+        return new dev.orchard.trowel.client.OrchardClient.ProviderInstanceResponse(
+            java.util.UUID.randomUUID(), "qemu", name, java.util.Map.of(), null, null, isDefault, 1L);
+    }
+
+    @Test
+    void selectDefaultProvider_setsTheNamedInstanceWhenNotDefault() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        var local = instance("qemu-local", false);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenReturn(java.util.List.of(instance("container", true), local));
+
+        startWithProvider("qemu").selectDefaultProvider(client);
+
+        org.mockito.Mockito.verify(client).setDefaultProvider(local.id());
+        assertThat(outContent.toString()).contains("default provider instance: qemu-local");
+    }
+
+    @Test
+    void selectDefaultProvider_containerOptionSelectsTheContainerInstance() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        var container = instance("container", false);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenReturn(java.util.List.of(instance("qemu-local", true), container));
+        var start = new DevServerCommand.Start();
+        new CommandLine(start).parseArgs("--provider", "container");
+
+        start.selectDefaultProvider(client);
+
+        org.mockito.Mockito.verify(client).setDefaultProvider(container.id());
+    }
+
+    @Test
+    void selectDefaultProvider_isANoOpWhenAlreadyDefault() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenReturn(java.util.List.of(instance("qemu-local", true)));
+
+        startWithProvider("qemu").selectDefaultProvider(client);
+
+        org.mockito.Mockito.verify(client, org.mockito.Mockito.never())
+            .setDefaultProvider(org.mockito.ArgumentMatchers.any());
+        assertThat(outContent.toString()).isEmpty();
+    }
+
+    @Test
+    void selectDefaultProvider_missingInstance_printsHintAndContinues() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenReturn(java.util.List.of(instance("other", true)));
+
+        startWithProvider("qemu").selectDefaultProvider(client);
+
+        org.mockito.Mockito.verify(client, org.mockito.Mockito.never())
+            .setDefaultProvider(org.mockito.ArgumentMatchers.any());
+        assertThat(outContent.toString())
+            .contains("provider instance 'qemu-local' not found; create it with trowel provider add");
+    }
+
+    @Test
+    void selectDefaultProvider_serverFailure_printsOneLineAndContinues() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        org.mockito.Mockito.when(client.listProviders()).thenThrow(new java.io.IOException("boom"));
+
+        startWithProvider("qemu").selectDefaultProvider(client);
+
+        assertThat(outContent.toString()).contains("could not select the default provider instance: boom");
     }
 }

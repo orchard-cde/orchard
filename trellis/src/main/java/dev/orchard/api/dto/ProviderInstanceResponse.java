@@ -7,10 +7,11 @@ import java.util.Map;
 import java.util.UUID;
 
 public record ProviderInstanceResponse(
-    UUID id, String type, String name, Map<String, Object> config, Instant createdAt, Instant updatedAt) {
+    UUID id, String type, String name, Map<String, Object> config, boolean isDefault, long version,
+    Instant createdAt, Instant updatedAt) {
 
     public static ProviderInstanceResponse fromModel(ProviderInstance instance) {
         return new ProviderInstanceResponse(instance.id(), instance.type().id(), instance.name(),
-            instance.config(), instance.createdAt(), instance.updatedAt());
+            instance.config(), instance.isDefault(), instance.version(), instance.createdAt(), instance.updatedAt());
     }
 }

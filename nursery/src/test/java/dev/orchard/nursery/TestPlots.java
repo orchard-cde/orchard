@@ -22,7 +22,7 @@ public final class TestPlots {
     }
 
     public static VmPlot fake(int sshPort) {
-        return new VmPlot(UUID.randomUUID(), UUID.randomUUID(), "fake", "i-fake",
+        return new VmPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "i-fake",
             PlotState.ROOTED, Instant.now(), Instant.now(), "10.0.0.1", sshPort, List.of(),
             VmSpec.small());
     }

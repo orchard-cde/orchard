@@ -100,8 +100,9 @@ public class DevServerCommand implements Callable<Integer> {
     }
 
     // Same key path trellis/QEMU resolves by default (QemuPlatformDefaults.defaultSshKeyPath()):
-    // ~/.ssh/orchard_ed25519. The gateway's internal-ssh-key-path MUST match this, since it's
-    // the key authorized on seedlings.
+    // ~/.ssh/orchard_ed25519. The gateway's internal-ssh-key-path must match this for the seeded
+    // default instance. Other instances supply their own sshKeyPath, yet the gateway relays with
+    // this one key (a known limitation).
     static String internalSshKeyPath() {
         return Path.of(System.getProperty("user.home"), ".ssh", "orchard_ed25519").toString();
     }
@@ -159,8 +160,8 @@ public class DevServerCommand implements Callable<Integer> {
         @Option(names = {"--gateway-ssh-port"}, description = "SSH gateway port (default: 12222)", defaultValue = "12222")
         int gatewaySshPort = 12222;
 
-        @Option(names = {"--provider"}, description = "Grove provider: qemu or container (default: qemu)", defaultValue = "qemu")
-        String provider = "qemu";
+        @Option(names = {"--provider"}, description = "Provider instance to make the default: qemu (qemu-local) or container (container); applied only when given")
+        String provider;
 
         @Option(names = {"--no-gateway"}, description = "Start without the SSH gateway")
         boolean noGateway;
@@ -282,7 +283,6 @@ public class DevServerCommand implements Callable<Integer> {
             command.add(binary.toString());
             command.add("--spring.profiles.active=devserver");
             command.add("--server.port=" + corePort);
-            command.add("--orchard.nursery.provider=" + provider);
             command.add("--orchard.gateway.ssh-port=" + gatewaySshPort);
 
             String cultivatorId = resolveCultivatorId();
@@ -303,18 +303,24 @@ public class DevServerCommand implements Callable<Integer> {
             return command;
         }
 
-        /** Foreground counterpart of the background path's provisioning: needs core and the gateway up. */
+        /**
+         * Foreground counterpart of the background path's post-start steps: selects the requested
+         * default provider once core is healthy, and provisions the connect key when the gateway is up.
+         */
         void provisionKeyOnceHealthy(Process core, Process gateway) {
-            if (gateway == null) {
+            if (gateway == null && provider == null) {
                 return;
             }
             System.out.print("  Waiting for server to start");
             if (!waitForHealth(core, corePort, "/api/health", 30)) {
-                System.out.println(" not ready; connect key not provisioned.");
+                System.out.println(" not ready; default provider and connect key not configured.");
                 return;
             }
             System.out.println(" ready!");
-            provisionKey(coreClient());
+            selectDefaultProvider(coreClient());
+            if (gateway != null) {
+                provisionKey(coreClient());
+            }
         }
 
         private OrchardClient coreClient() {
@@ -324,6 +330,30 @@ public class DevServerCommand implements Callable<Integer> {
 
         private String coreUrl() {
             return "http://localhost:" + corePort;
+        }
+
+        void selectDefaultProvider(OrchardClient client) {
+            if (provider == null) {
+                return;
+            }
+            String name = "container".equals(provider) ? "container" : "qemu-local";
+            try {
+                var instance = client.listProviders().stream()
+                    .filter(p -> name.equals(p.name()))
+                    .findFirst();
+                if (instance.isEmpty()) {
+                    System.out.println("  provider instance '" + name
+                        + "' not found; create it with trowel provider add");
+                    return;
+                }
+                if (instance.get().isDefault()) {
+                    return;
+                }
+                client.setDefaultProvider(instance.get().id());
+                System.out.println("  default provider instance: " + name);
+            } catch (Exception e) {
+                System.out.println("  could not select the default provider instance: " + e.getMessage());
+            }
         }
 
         void provisionKey(OrchardClient client) {
@@ -465,6 +495,7 @@ public class DevServerCommand implements Callable<Integer> {
             }
 
             System.out.println(" ready!");
+            selectDefaultProvider(coreClient());
 
             // Gateway needs trellis (core) + fence up, so it only starts once core is healthy.
             Process gatewayProcess = null;

@@ -63,7 +63,7 @@ class OrchardClientTest {
     private static final String PROVIDER_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
     private static final String PROVIDER_JSON = "{\"id\":\"" + PROVIDER_ID + "\",\"type\":\"container\","
         + "\"name\":\"local\",\"config\":{\"socket\":\"/run/podman.sock\",\"opt\":null,\"nested\":{\"a\":\"b\"}},"
-        + "\"createdAt\":\"2026-12-01T10:00:00Z\",\"updatedAt\":\"2026-12-01T11:00:00Z\"}";
+        + "\"isDefault\":true,\"version\":1,\"createdAt\":\"2026-12-01T10:00:00Z\",\"updatedAt\":\"2026-12-01T11:00:00Z\"}";
 
     @Test
     void listProviders_sendsGetAndParsesList() throws Exception {
@@ -176,7 +176,7 @@ class OrchardClientTest {
             respond(exchange, 201, GROVE_JSON);
         });
 
-        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "my-grove", "small", "auto");
+        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "my-grove", "small", "auto", null);
 
         assertThat(grove.id()).isEqualTo(UUID.fromString("11111111-1111-1111-1111-111111111111"));
         assertThat(grove.name()).isEqualTo("my-grove");
@@ -198,7 +198,7 @@ class OrchardClientTest {
                 "kind": "CONTAINER",
                 "id": "22222222-2222-2222-2222-222222222222",
                 "state": "FLOURISHING",
-                "providerId": "docker",
+                "providerId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
                 "host": null,
                 "sshPort": null,
                 "cpuCores": null,
@@ -210,7 +210,7 @@ class OrchardClientTest {
             }
             """));
 
-        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "c-grove", "small", "auto");
+        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "c-grove", "small", "auto", null);
 
         assertThat(grove.plot().kind()).isEqualTo("CONTAINER");
         assertThat(grove.plot().runtime()).isEqualTo("docker");
@@ -234,7 +234,7 @@ class OrchardClientTest {
                 "kind": "VM",
                 "id": "22222222-2222-2222-2222-222222222222",
                 "state": "GERMINATING",
-                "providerId": "qemu",
+                "providerId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
                 "host": null,
                 "sshPort": null,
                 "cpuCores": 2,
@@ -246,7 +246,7 @@ class OrchardClientTest {
             }
             """));
 
-        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "g", "small", "auto");
+        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "g", "small", "auto", null);
 
         assertThat(grove.plot().kind()).isEqualTo("VM");
         assertThat(grove.plot().host()).isNull();
@@ -258,7 +258,7 @@ class OrchardClientTest {
     void plantGrove_deserializesPlotAndFruits() throws Exception {
         server.createContext("/api/groves", exchange -> respond(exchange, 201, GROVE_JSON));
 
-        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "my-grove", "small", "auto");
+        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "my-grove", "small", "auto", null);
 
         assertThat(grove.plot()).isNotNull();
         assertThat(grove.plot().kind()).isEqualTo("VM");
@@ -276,7 +276,7 @@ class OrchardClientTest {
     void plantGrove_throwsOnServerError() {
         server.createContext("/api/groves", exchange -> respond(exchange, 500, "{\"error\":\"internal\"}"));
 
-        assertThatThrownBy(() -> client.plantGrove("https://github.com/test/repo", "main", "n", "small", "auto"))
+        assertThatThrownBy(() -> client.plantGrove("https://github.com/test/repo", "main", "n", "small", "auto", null))
             .isInstanceOf(IOException.class)
             .hasMessageContaining("500");
     }
@@ -285,7 +285,7 @@ class OrchardClientTest {
     void plantGrove_throwsOnValidationError() {
         server.createContext("/api/groves", exchange -> respond(exchange, 400, "{\"error\":\"bad request\"}"));
 
-        assertThatThrownBy(() -> client.plantGrove("", "main", null, "small", "auto"))
+        assertThatThrownBy(() -> client.plantGrove("", "main", null, "small", "auto", null))
             .isInstanceOf(IOException.class)
             .hasMessageContaining("400");
     }
@@ -299,7 +299,7 @@ class OrchardClientTest {
             respond(exchange, 201, GROVE_JSON);
         });
 
-        GroveResponse grove = authClient.plantGrove("https://github.com/test/repo", "main", "my-grove", "small", "auto");
+        GroveResponse grove = authClient.plantGrove("https://github.com/test/repo", "main", "my-grove", "small", "auto", null);
 
         assertThat(grove.id()).isEqualTo(UUID.fromString("11111111-1111-1111-1111-111111111111"));
     }
@@ -311,7 +311,7 @@ class OrchardClientTest {
             respond(exchange, 201, GROVE_JSON);
         });
 
-        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "my-grove", "small", "auto");
+        GroveResponse grove = client.plantGrove("https://github.com/test/repo", "main", "my-grove", "small", "auto", null);
 
         assertThat(grove.id()).isEqualTo(UUID.fromString("11111111-1111-1111-1111-111111111111"));
     }
@@ -763,7 +763,7 @@ class OrchardClientTest {
             "kind": "VM",
             "id": "22222222-2222-2222-2222-222222222222",
             "state": "FLOURISHING",
-            "providerId": "qemu",
+            "providerId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
             "host": "192.168.1.100",
             "sshPort": 22,
             "cpuCores": 2,

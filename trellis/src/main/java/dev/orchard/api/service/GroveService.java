@@ -8,7 +8,7 @@ import dev.orchard.harvest.DevfileParser;
 import dev.orchard.harvest.SeedSerializer;
 import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.GroveProvider;
-import dev.orchard.nursery.ProviderRegistry;
+import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.nursery.SeedlingProvisioningException;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ShellQuote;
@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -50,7 +51,8 @@ public class GroveService {
 
     private final GroveRepository groveRepository;
     private final FruitRepository fruitRepository;
-    private final ProviderRegistry providerRegistry;
+    private final ProviderInstanceRegistry registry;
+    private final ProviderInstanceService providerInstanceService;
     private final DevcontainerCliConfig devcontainerCliConfig;
     private final CultivatorService cultivatorService;
     private final SshPublicKeyService sshPublicKeyService;
@@ -65,7 +67,8 @@ public class GroveService {
     public GroveService(
             GroveRepository groveRepository,
             FruitRepository fruitRepository,
-            ProviderRegistry providerRegistry,
+            ProviderInstanceRegistry registry,
+            ProviderInstanceService providerInstanceService,
             DevcontainerCliConfig devcontainerCliConfig,
             CultivatorService cultivatorService,
             ApplicationEventPublisher eventPublisher,
@@ -75,7 +78,8 @@ public class GroveService {
             SecretInjector secretInjector) {
         this.groveRepository = groveRepository;
         this.fruitRepository = fruitRepository;
-        this.providerRegistry = providerRegistry;
+        this.registry = registry;
+        this.providerInstanceService = providerInstanceService;
         this.devcontainerCliConfig = devcontainerCliConfig;
         this.cultivatorService = cultivatorService;
         this.sshPublicKeyService = sshPublicKeyService;
@@ -104,7 +108,8 @@ public class GroveService {
         grove = grove.withState(GroveState.PLANTING);
         grove = grove.withSeedSpec(seedSpec);
 
-        GroveProvider provider = providerRegistry.getDefault();
+        ProviderInstance instance = providerInstanceService.resolveForPlant(request.provider());
+        GroveProvider provider = registry.provider(instance.id());
         PlotSizes sizes = provider.sizes();
         SeedlingSpec seedlingSpec = switch (request.machineSize()) {
             case "medium" -> SeedlingSpec.of("medium", sizes.medium(), request.serialOutput());
@@ -140,7 +145,7 @@ public class GroveService {
                 plotToPlant = vm.withAuthorizedKeys(registeredKeys);
             }
 
-            GroveProvider provider = providerRegistry.require(plotToPlant.providerId());
+            GroveProvider provider = registry.provider(plotToPlant.providerId());
             Plot plantedPlot = provider.plantSubstrate(plotToPlant).join();
             grove = grove.withPlot(plantedPlot);
             grove = grove.withState(GroveState.GROWING);
@@ -598,7 +603,7 @@ public class GroveService {
         // every record is retained and the grove is marked ORPHANED.
         try {
             if (grove.plot() != null) {
-                GroveProvider provider = providerRegistry.require(grove.plot().providerId());
+                GroveProvider provider = registry.provider(grove.plot().providerId());
                 compostFruitsIfReachable(groveId, grove, provider);
                 log.info("Uprooting plot {} for grove {}", grove.plot().id(), groveId);
                 provider.uproot(grove.plot()).join();
@@ -674,12 +679,11 @@ public class GroveService {
             if (!running && !blightedButRooted) {
                 throw refusal("stop", groveId, state, plot);
             }
-            GroveProvider provider = providerRegistry.require(plot.providerId());
 
             log.info("Stopping grove {}", groveId);
             Grove grove = transitionNow(entity, plot, GroveState.DORMANT, "stop");
             beeService.hibernateAll(groveId);
-            runAfterCommit(() -> completeStop(grove, provider));
+            runAfterCommit(() -> completeStop(grove));
             return grove;
         });
     }
@@ -701,11 +705,10 @@ public class GroveService {
             if (!stopped || plot.state() != PlotState.DORMANT) {
                 throw refusal("start", groveId, state, plot);
             }
-            GroveProvider provider = providerRegistry.require(plot.providerId());
 
             log.info("Starting grove {}", groveId);
             Grove grove = transitionNow(entity, plot, GroveState.PLANTING, "start");
-            runAfterCommit(() -> completeStart(grove, provider));
+            runAfterCommit(() -> completeStart(grove));
             return grove;
         });
     }
@@ -746,9 +749,10 @@ public class GroveService {
      * recorded as such. Any other failure leaves the grove {@link GroveState#BLIGHTED} with its
      * plot as last persisted, still {@link PlotState#ROOTED}, so stop can be retried.
      */
-    void completeStop(Grove grove, GroveProvider provider) {
+    void completeStop(Grove grove) {
         Grove current = grove;
         try {
+            GroveProvider provider = registry.provider(grove.plot().providerId());
             Plot inspected = inspectQuietly(provider, current.plot());
             if (inspected != null && inspected.state() == PlotState.DORMANT) {
                 if (advance(grove.id(), GroveState.DORMANT, current.withPlot(inspected))) {
@@ -781,10 +785,11 @@ public class GroveService {
      * ripening failed (stop again). A grove with no fruit, or a fruit without a container, has no
      * workspace to start and fails the same way rather than reaching FLOURISHING.
      */
-    void completeStart(Grove grove, GroveProvider provider) {
+    void completeStart(Grove grove) {
         Grove current = grove;
         GroveState expected = GroveState.PLANTING;
         try {
+            GroveProvider provider = registry.provider(grove.plot().providerId());
             current = current.withPlot(provider.water(current.plot()).join()).withState(GroveState.GROWING);
             if (!advance(grove.id(), expected, current)) {
                 return;

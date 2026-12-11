@@ -4,9 +4,9 @@ import dev.orchard.core.model.PlotResources;
 import dev.orchard.core.model.PlotSizes;
 import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
-import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.nio.file.Path;
+import java.util.Collections;
 import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -16,7 +16,6 @@ import java.util.stream.Stream;
  * lives (default {@code ${user.home}/.orchard/plots}), and the engine endpoint ({@code unix://} or
  * {@code tcp://}), null to use the environment's engine, and the memory per CPU count.
  */
-@ConfigurationProperties("orchard.nursery.container")
 public record ContainerConfig(Path workspaceRoot, String engineUrl,
                               Map<Integer, ContainerConfig.MachineShape> machineTypeMapping)
     implements ProviderConfiguration<ContainerGroveProvider>, MachineTypes<ContainerConfig.MachineShape> {
@@ -40,8 +39,17 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
         }
     }
 
+    public static ContainerConfig defaults() {
+        return new ContainerConfig(null, null, null);
+    }
+
     @Override
     public MachineShape defaultMachineType() {
         return DEFAULT_MACHINE_TYPES.get(PlotSizes.DEFAULT.small().cpuCores());
+    }
+
+    @Override
+    public Map<String, Object> relocatingFields() {
+        return Collections.singletonMap("engineUrl", engineUrl);
     }
 }

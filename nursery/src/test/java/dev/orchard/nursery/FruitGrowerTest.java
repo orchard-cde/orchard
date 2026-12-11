@@ -628,7 +628,7 @@ class FruitGrowerTest {
 
     private static CommandRunner runner() {
         // 127.0.0.255 / port 1 — guaranteed to refuse on any host the test runs on.
-        return new SshVine(new VmPlot(SEEDLING_ID, UUID.randomUUID(), "test", null, PlotState.ROOTED, Instant.now(), null, "127.0.0.255", 1, List.of(), VmSpec.small())).commands();
+        return new SshVine(new VmPlot(SEEDLING_ID, UUID.randomUUID(), UUID.randomUUID(), null, PlotState.ROOTED, Instant.now(), null, "127.0.0.255", 1, List.of(), VmSpec.small()), java.nio.file.Path.of("/tmp/orchard-test/key")).commands();
     }
 
     /** Records every command and answers just enough for each grow path to run to completion. */
