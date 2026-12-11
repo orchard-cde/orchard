@@ -1,7 +1,7 @@
 package dev.orchard.trellis;
 
 import dev.orchard.api.event.GroveStateChangedEvent;
-import dev.orchard.api.event.ProviderInstanceChanged;
+import dev.orchard.api.event.ProviderInstanceChangedEvent;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.PlotState;
@@ -425,7 +425,7 @@ class GroveReconcilerTest {
         when(groveRepository.findByState(GroveState.DORMANT)).thenReturn(List.of());
         when(registry.provider(OWNER)).thenThrow(new IllegalStateException("not registered"));
 
-        reconciler(recording).onProviderInstanceChanged(new ProviderInstanceChanged(OWNER));
+        reconciler(recording).onProviderInstanceChanged(new ProviderInstanceChangedEvent(OWNER));
 
         assertThat(submitted).hasSize(1);
         verifyNoInteractions(groveRepository);

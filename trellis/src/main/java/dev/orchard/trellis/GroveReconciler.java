@@ -1,7 +1,7 @@
 package dev.orchard.trellis;
 
 import dev.orchard.api.event.GroveStateChangedEvent;
-import dev.orchard.api.event.ProviderInstanceChanged;
+import dev.orchard.api.event.ProviderInstanceChangedEvent;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
@@ -78,7 +78,7 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
     }
 
     @EventListener
-    public void onProviderInstanceChanged(ProviderInstanceChanged event) {
+    public void onProviderInstanceChanged(ProviderInstanceChangedEvent event) {
         UUID instanceId = event.instanceId();
         executor.submit(() -> {
             try {

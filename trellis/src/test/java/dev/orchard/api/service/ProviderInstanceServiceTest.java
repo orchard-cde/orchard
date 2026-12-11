@@ -1,6 +1,6 @@
 package dev.orchard.api.service;
 
-import dev.orchard.api.event.ProviderInstanceChanged;
+import dev.orchard.api.event.ProviderInstanceChangedEvent;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.PlotSizes;
@@ -400,7 +400,7 @@ class ProviderInstanceServiceTest {
 
             InOrder order = inOrder(registry, eventPublisher);
             order.verify(registry).put(updated);
-            order.verify(eventPublisher).publishEvent(new ProviderInstanceChanged(existing.id()));
+            order.verify(eventPublisher).publishEvent(new ProviderInstanceChangedEvent(existing.id()));
         }
     }
 

@@ -1,6 +1,6 @@
 package dev.orchard.api.service;
 
-import dev.orchard.api.event.ProviderInstanceChanged;
+import dev.orchard.api.event.ProviderInstanceChangedEvent;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
@@ -128,7 +128,7 @@ public class ProviderInstanceService {
         ProviderInstance updated = entity.toModel();
         afterCommit(() -> {
             registry.put(updated);
-            eventPublisher.publishEvent(new ProviderInstanceChanged(id));
+            eventPublisher.publishEvent(new ProviderInstanceChangedEvent(id));
         });
         return updated;
     }
