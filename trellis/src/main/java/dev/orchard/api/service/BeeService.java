@@ -69,8 +69,6 @@ public class BeeService {
             .orElseThrow(() -> new IllegalArgumentException(
                 "No BeeKeeper registered for bee type: " + request.beeType()));
 
-        requireRegistered(groveEntity.plot());
-
         Map<String, String> credentials = credentialResolver.resolve(cultivatorId, request.beeType());
         Map<String, String> configOverrides = request.configOverrides() != null ? request.configOverrides() : Map.of();
         Map<String, String> mergedConfig = new HashMap<>(configOverrides);
@@ -135,7 +133,6 @@ public class BeeService {
                 return bee;
             }
             Plot plot = groveEntity.plot();
-            requireRegistered(plot);
             String containerWorkspace = containerWorkspaceFor(groveEntity);
 
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -163,9 +160,6 @@ public class BeeService {
             BeeKeeper keeper = beeKeeperRegistry.get(bee.type()).orElse(null);
             GroveEntity groveEntity = keeper != null ? groveRepository.findById(bee.groveId()).orElse(null) : null;
             Plot reachablePlot = groveEntity != null && isReachable(groveEntity) ? groveEntity.plot() : null;
-            if (reachablePlot != null) {
-                requireRegistered(reachablePlot);
-            }
 
             entity.setState(BeeState.SMOKED);
             beeRepository.save(entity);
@@ -353,12 +347,6 @@ public class BeeService {
             eventPublisher.publishEvent(event);
         } catch (RuntimeException e) {
             log.error("Failed to publish bee event {}", event, e);
-        }
-    }
-
-    private void requireRegistered(Plot plot) {
-        if (registry.get(plot.providerId()).isEmpty()) {
-            throw new IllegalStateException("Provider instance '" + plot.providerId() + "' is not registered");
         }
     }
 

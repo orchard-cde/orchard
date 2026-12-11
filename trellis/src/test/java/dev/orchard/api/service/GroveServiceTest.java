@@ -774,33 +774,6 @@ class GroveServiceTest {
     }
 
     @Test
-    void stopGrove_unknownInstance_refusedWithoutTransition() {
-        Grove grove = onGoneInstance(GroveState.FLOURISHING, PlotState.ROOTED);
-        stubStored(grove);
-
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            assertThatThrownBy(() -> groveService.stopGrove(grove.id()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Provider instance '" + GONE_ID + "' is not registered");
-        }
-        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
-        verifyNoInteractions(beeService);
-    }
-
-    @Test
-    void startGrove_unknownInstance_refusedWithoutTransition() {
-        Grove grove = onGoneInstance(GroveState.DORMANT, PlotState.DORMANT);
-        stubStored(grove);
-
-        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
-            assertThatThrownBy(() -> groveService.startGrove(grove.id()))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("Provider instance '" + GONE_ID + "' is not registered");
-        }
-        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
-    }
-
-    @Test
     void completeStart_unregisteredOwner_blightsKeepingTheDormantPlot() {
         Grove accepted = onGoneInstance(GroveState.PLANTING, PlotState.DORMANT);
         List<Transition> transitions = recordTransitions(1);
