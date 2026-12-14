@@ -138,7 +138,7 @@ class Ec2ProviderIntegrationTest {
     void operations_runDescribeTerminate_roundTripsViaLocalStack() {
         // Verify the SDK serialization surface end-to-end: launch, describe, terminate.
         String instanceId = ops.runInstance(new Ec2Operations.RunInstanceParams(
-            "ami-87654321", "t3.small", "k", securityGroupId, subnetId, "BASE64",
+            "ami-87654321", "t3.small", "k", securityGroupId, subnetId, "BASE64", 40,
             Map.of("Name", "direct-test")));
 
         assertThat(instanceId).startsWith("i-");

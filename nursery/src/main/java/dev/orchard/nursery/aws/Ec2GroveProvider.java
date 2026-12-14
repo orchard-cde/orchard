@@ -84,7 +84,8 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
 
         RunInstanceParams params = new RunInstanceParams(
             config.amiId(), instanceType, config.keyPairName(),
-            config.securityGroupId(), config.subnetId(), userDataBase64, tags);
+            config.securityGroupId(), config.subnetId(), userDataBase64,
+            plot.spec().diskGb(), tags);
 
         String instanceId = operations.runInstance(params);
         log.info("Launched EC2 instance {} for plot {}", instanceId, plot.id());
