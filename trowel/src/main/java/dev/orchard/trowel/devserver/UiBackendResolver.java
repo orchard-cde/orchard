@@ -29,7 +29,7 @@ import java.util.zip.GZIPInputStream;
 public class UiBackendResolver {
 
     /** orchard-ui release whose orchard-ui-backend-* archives this dev-server runs. */
-    public static final String DEFAULT_UI_VERSION = "0.2.0";
+    public static final String DEFAULT_UI_VERSION = "0.6.0";
 
     /** Entry name (basename) of the binary inside each release archive. */
     private static final String BINARY_ENTRY = "orchard-ui-backend";
