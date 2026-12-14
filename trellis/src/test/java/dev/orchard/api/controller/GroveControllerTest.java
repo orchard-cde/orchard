@@ -15,11 +15,13 @@ import dev.orchard.nursery.GroveProvider;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderInstanceRegistry;
+import dev.orchard.trellis.config.WebConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -34,13 +36,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(GroveController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import({GroveController.class, GlobalExceptionHandler.class})
+@Import({GroveController.class, GlobalExceptionHandler.class, WebConfig.class})
 class GroveControllerTest {
 
     @Autowired
@@ -59,6 +62,22 @@ class GroveControllerTest {
     private ProviderInstanceRegistry registry;
 
     private static final UUID QEMU_ID = UUID.fromString("7ea09182-b324-45d6-8f02-6d7e8f900112");
+
+    @Test
+    void plantGrove_withoutCultivator_returns401() throws Exception {
+        mockMvc.perform(post("/api/groves")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"repositoryUrl\":\"https://example.com/r.git\"}"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(content().string(""));
+    }
+
+    @Test
+    void listGroves_withoutCultivator_returns401() throws Exception {
+        mockMvc.perform(get("/api/groves"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(content().string(""));
+    }
 
     @Test
     void getGrove_includesMissingSecrets() throws Exception {

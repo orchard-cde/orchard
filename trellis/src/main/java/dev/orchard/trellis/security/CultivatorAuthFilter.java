@@ -73,7 +73,7 @@ public class CultivatorAuthFilter extends OncePerRequestFilter {
                     Cultivator cultivator = cultivatorService.findOrCreateCultivator(
                         provider, providerId, username, email, avatarUrl, displayName
                     );
-                    request.setAttribute("cultivatorId", cultivator.id());
+                    request.setAttribute(CurrentCultivatorResolver.ATTRIBUTE,cultivator.id());
                     log.debug("Resolved cultivator {} from JWT sub={}", cultivator.id(), providerId);
                 } catch (Exception e) {
                     log.error("Failed to resolve cultivator from JWT: {}", e.getMessage(), e);

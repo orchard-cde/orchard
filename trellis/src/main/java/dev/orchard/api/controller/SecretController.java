@@ -4,7 +4,7 @@ import dev.orchard.api.dto.PutSecretRequest;
 import dev.orchard.api.dto.SecretResponse;
 import dev.orchard.api.service.SecretService;
 import dev.orchard.core.model.Secret;
-import jakarta.servlet.http.HttpServletRequest;
+import dev.orchard.trellis.security.CurrentCultivator;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,11 +25,7 @@ public class SecretController {
     }
 
     @GetMapping
-    public ResponseEntity<List<SecretResponse>> listSecrets(HttpServletRequest request) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+    public ResponseEntity<List<SecretResponse>> listSecrets(@CurrentCultivator UUID cultivatorId) {
         List<SecretResponse> secrets = service.list(cultivatorId).stream()
             .map(SecretResponse::fromModel)
             .toList();
@@ -38,13 +34,9 @@ public class SecretController {
 
     @PutMapping("/{name}")
     public ResponseEntity<SecretResponse> putSecret(
-            HttpServletRequest request,
             @PathVariable String name,
-            @Valid @RequestBody PutSecretRequest putRequest) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+            @Valid @RequestBody PutSecretRequest putRequest,
+            @CurrentCultivator UUID cultivatorId) {
         SecretService.Stored stored = service.put(
             cultivatorId, name, putRequest.value().getBytes(StandardCharsets.UTF_8));
         HttpStatus status = stored.created() ? HttpStatus.CREATED : HttpStatus.OK;
@@ -53,12 +45,8 @@ public class SecretController {
 
     @DeleteMapping("/{name}")
     public ResponseEntity<Void> deleteSecret(
-            HttpServletRequest request,
-            @PathVariable String name) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+            @PathVariable String name,
+            @CurrentCultivator UUID cultivatorId) {
         Secret.requireValidName(name);
         boolean deleted = service.delete(cultivatorId, name);
         return deleted ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();

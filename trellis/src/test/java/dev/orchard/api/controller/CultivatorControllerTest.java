@@ -2,6 +2,7 @@ package dev.orchard.api.controller;
 
 import dev.orchard.api.service.CultivatorService;
 import dev.orchard.core.model.Cultivator;
+import dev.orchard.trellis.config.WebConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -21,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(CultivatorController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import({CultivatorController.class, GlobalExceptionHandler.class})
+@Import({CultivatorController.class, GlobalExceptionHandler.class, WebConfig.class})
 class CultivatorControllerTest {
 
     @Autowired

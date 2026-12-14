@@ -1,5 +1,6 @@
 package dev.orchard.api.controller;
 
+import dev.orchard.trellis.security.MissingCultivatorException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -19,6 +20,11 @@ import java.util.NoSuchElementException;
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(MissingCultivatorException.class)
+    public ResponseEntity<Void> handleMissingCultivator(MissingCultivatorException ex) {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<Map<String, Object>> handleValidation(MethodArgumentNotValidException ex) {

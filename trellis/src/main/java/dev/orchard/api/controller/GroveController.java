@@ -12,7 +12,7 @@ import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.Seed;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.ProviderInstanceRegistry;
-import jakarta.servlet.http.HttpServletRequest;
+import dev.orchard.trellis.security.CurrentCultivator;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -54,12 +54,8 @@ public class GroveController {
 
     @PostMapping
     public ResponseEntity<GroveResponse> plantGrove(
-            HttpServletRequest request,
-            @Valid @RequestBody CreateGroveRequest groveRequest) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+            @Valid @RequestBody CreateGroveRequest groveRequest,
+            @CurrentCultivator UUID cultivatorId) {
         Grove grove = groveService.plantGrove(cultivatorId, groveRequest);
         return ResponseEntity
             .status(HttpStatus.CREATED)
@@ -75,12 +71,8 @@ public class GroveController {
 
     @GetMapping
     public ResponseEntity<List<GroveResponse>> listGroves(
-            HttpServletRequest request,
-            @RequestParam(defaultValue = "false") boolean all) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+            @RequestParam(defaultValue = "false") boolean all,
+            @CurrentCultivator UUID cultivatorId) {
         List<GroveResponse> groves = groveService.getGrovesForCultivator(cultivatorId, all)
             .stream()
             .map(this::toResponse)

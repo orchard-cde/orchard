@@ -4,7 +4,7 @@ import dev.orchard.api.dto.CreateSshPublicKeyRequest;
 import dev.orchard.api.dto.SshPublicKeyResponse;
 import dev.orchard.api.service.SshPublicKeyService;
 import dev.orchard.core.model.SshPublicKey;
-import jakarta.servlet.http.HttpServletRequest;
+import dev.orchard.trellis.security.CurrentCultivator;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,22 +25,14 @@ public class SshPublicKeyController {
 
     @PostMapping
     public ResponseEntity<SshPublicKeyResponse> registerKey(
-            HttpServletRequest request,
-            @Valid @RequestBody CreateSshPublicKeyRequest createRequest) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+            @Valid @RequestBody CreateSshPublicKeyRequest createRequest,
+            @CurrentCultivator UUID cultivatorId) {
         SshPublicKey key = service.register(cultivatorId, createRequest.name(), createRequest.publicKey());
         return ResponseEntity.status(HttpStatus.CREATED).body(SshPublicKeyResponse.fromModel(key));
     }
 
     @GetMapping
-    public ResponseEntity<List<SshPublicKeyResponse>> listKeys(HttpServletRequest request) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+    public ResponseEntity<List<SshPublicKeyResponse>> listKeys(@CurrentCultivator UUID cultivatorId) {
         List<SshPublicKeyResponse> keys = service.listForCultivator(cultivatorId).stream()
             .map(SshPublicKeyResponse::fromModel)
             .toList();
@@ -49,12 +41,8 @@ public class SshPublicKeyController {
 
     @DeleteMapping("/{keyId}")
     public ResponseEntity<Void> deleteKey(
-            HttpServletRequest request,
-            @PathVariable UUID keyId) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+            @PathVariable UUID keyId,
+            @CurrentCultivator UUID cultivatorId) {
         boolean deleted = service.delete(cultivatorId, keyId);
         return deleted ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();
     }

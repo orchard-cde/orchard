@@ -1,0 +1,36 @@
+package dev.orchard.trellis.security;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.core.MethodParameter;
+import org.springframework.web.bind.support.WebDataBinderFactory;
+import org.springframework.web.context.request.NativeWebRequest;
+import org.springframework.web.method.support.HandlerMethodArgumentResolver;
+import org.springframework.web.method.support.ModelAndViewContainer;
+
+import java.util.UUID;
+
+public class CurrentCultivatorResolver implements HandlerMethodArgumentResolver {
+
+    /** Request attribute the auth filters set to the authenticated cultivator's id. */
+    public static final String ATTRIBUTE = "cultivatorId";
+
+    @Override
+    public boolean supportsParameter(MethodParameter parameter) {
+        return parameter.hasParameterAnnotation(CurrentCultivator.class)
+            && UUID.class.equals(parameter.getParameterType());
+    }
+
+    @Override
+    public Object resolveArgument(MethodParameter parameter, ModelAndViewContainer mavContainer,
+                                  NativeWebRequest webRequest, WebDataBinderFactory binderFactory) {
+        return require(webRequest.getNativeRequest(HttpServletRequest.class));
+    }
+
+    public static UUID require(HttpServletRequest request) {
+        UUID cultivatorId = (UUID) request.getAttribute(ATTRIBUTE);
+        if (cultivatorId == null) {
+            throw new MissingCultivatorException();
+        }
+        return cultivatorId;
+    }
+}
