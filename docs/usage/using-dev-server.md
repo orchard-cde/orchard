@@ -14,6 +14,10 @@ trowel dev-server start --no-ui  # core API only on :17778
 trowel dev-server start --provider container  # make the seeded container instance the default (applied only when given)
 ```
 
+`trowel dev-server start` enforces sign-in: run `trowel login` first. `--provider` and the connect-key setup need that login; without it the start prints a hint to run `trowel login` and then start the dev-server again.
+
+It runs `~/.orchard/bin/orchard-server.jar`. Install it with `./gradlew install`, or build it with `./gradlew :trellis:bootJar` and copy `trellis/build/libs/trellis-<version>.jar` there.
+
 Open <http://localhost:17777> for the UI. The CLI's default `server` (written by `trowel config init`) is `http://localhost:17778`, so it talks to this core automatically. See the [README](../../README.md#start-the-platform) for details.
 
 The rest of this guide covers the **manual contributor workflow** — running Trellis from source — which is useful when developing the server itself.
@@ -22,7 +26,7 @@ The rest of this guide covers the **manual contributor workflow** — running Tr
 
 | Requirement | Version | Purpose |
 |-------------|---------|---------|
-| Java | 25+ | Backend (Trellis) and CLI (Trowel) |
+| Java | 25+, a Java 25 `java` on `PATH` | Backend (Trellis) and CLI (Trowel); `trowel dev-server` runs orchard-server, fence and the gateway with `java -jar` |
 | Docker & Docker Compose | Latest | PostgreSQL and devcontainer runtime |
 | QEMU | Latest | VM engine for the `qemu-local` instance |
 | docker or podman | Latest | Container engine for the `container` instance; groves run on it. It must be reachable (`docker info` or `podman info` succeeds) |

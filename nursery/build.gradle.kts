@@ -5,8 +5,7 @@ plugins {
 
 configurations.all {
     // AWS SDK service modules pull apache-client and netty-nio-client transitively.
-    // We use UrlConnectionHttpClient, so exclude both
-    // to keep the classpath minimal and avoid HTTP-client ambiguity.
+    // We use UrlConnectionHttpClient, so exclude both to keep the classpath minimal and avoid HTTP-client ambiguity.
     exclude(group = "software.amazon.awssdk", module = "apache-client")
     exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
 }
