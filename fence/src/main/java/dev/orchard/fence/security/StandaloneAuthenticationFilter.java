@@ -5,7 +5,8 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
-import org.springframework.security.core.authority.AuthorityUtils;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.core.authority.FactorGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.core.oidc.IdTokenClaimNames;
@@ -16,6 +17,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.List;
 
 @Component
 @ConditionalOnProperty(name = "fence.standalone.enabled", havingValue = "true")
@@ -41,7 +43,11 @@ public class StandaloneAuthenticationFilter extends OncePerRequestFilter {
                 .issuedAt(now)
                 .expiresAt(now.plusSeconds(3600))
                 .build();
-        DefaultOidcUser oidcUser = new DefaultOidcUser(AuthorityUtils.NO_AUTHORITIES, idToken);
-        return new OAuth2AuthenticationToken(oidcUser, AuthorityUtils.NO_AUTHORITIES, "standalone");
+        List<GrantedAuthority> authorities = List.of(FactorGrantedAuthority
+                .withAuthority(FactorGrantedAuthority.AUTHORIZATION_CODE_AUTHORITY)
+                .issuedAt(now)
+                .build());
+        DefaultOidcUser oidcUser = new DefaultOidcUser(authorities, idToken);
+        return new OAuth2AuthenticationToken(oidcUser, authorities, "standalone");
     }
 }
