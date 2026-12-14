@@ -6,8 +6,9 @@ fence:
     path: ${java.io.tmpdir}/orchard-fence-test/signing-key.jwk
   client:
     client-id: orchard-ui
-    client-secret: test-secret
+    client-secret:
     redirect-uri: http://localhost:3000/callback
+    post-logout-redirect-uri: http://localhost:3000/
   gateway-client:
     client-id: orchard-gateway
     client-secret: test-secret

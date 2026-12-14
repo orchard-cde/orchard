@@ -12,20 +12,26 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class RegisteredClientRepositoryConfigTest {
 
-    private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
-            .withConfiguration(AutoConfigurations.of(RegisteredClientRepositoryConfig.class))
-            .withBean(FenceClientProperties.class, () -> {
-                FenceClientProperties props = new FenceClientProperties();
-                props.setClientId("orchard-ui");
-                props.setRedirectUri("http://localhost:3000/callback");
-                return props;
-            })
-            .withBean(FenceGatewayClientProperties.class, () -> {
-                FenceGatewayClientProperties props = new FenceGatewayClientProperties();
-                props.setClientId("orchard-gateway");
-                props.setClientSecret("dev-secret");
-                return props;
-            });
+    private final ApplicationContextRunner contextRunner = runnerWithUiSecret(null);
+
+    private static ApplicationContextRunner runnerWithUiSecret(String uiSecret) {
+        return new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(RegisteredClientRepositoryConfig.class))
+                .withBean(FenceClientProperties.class, () -> {
+                    FenceClientProperties props = new FenceClientProperties();
+                    props.setClientId("orchard-ui");
+                    props.setClientSecret(uiSecret);
+                    props.setRedirectUri("http://localhost:3000/callback");
+                    props.setPostLogoutRedirectUri("http://localhost:3000/");
+                    return props;
+                })
+                .withBean(FenceGatewayClientProperties.class, () -> {
+                    FenceGatewayClientProperties props = new FenceGatewayClientProperties();
+                    props.setClientId("orchard-gateway");
+                    props.setClientSecret("dev-secret");
+                    return props;
+                });
+    }
 
     @Test
     void trowelCliIsRegisteredForDeviceFlow() {
@@ -54,6 +60,34 @@ class RegisteredClientRepositoryConfigTest {
                     AuthorizationGrantType.AUTHORIZATION_CODE,
                     AuthorizationGrantType.REFRESH_TOKEN);
             assertThat(client.getScopes()).contains("openid", "profile", "email");
+            assertThat(client.getPostLogoutRedirectUris()).contains("http://localhost:3000/");
+            assertThat(client.getTokenSettings().isReuseRefreshTokens()).isFalse();
+        });
+    }
+
+    @Test
+    void orchardUiWithASecretIsConfidential() {
+        runnerWithUiSecret("s3cret").run(context -> {
+            RegisteredClient client = context.getBean(RegisteredClientRepository.class)
+                    .findByClientId("orchard-ui");
+
+            assertThat(client.getClientAuthenticationMethods())
+                    .containsExactly(ClientAuthenticationMethod.CLIENT_SECRET_BASIC);
+            assertThat(client.getClientSecret()).isEqualTo("{noop}s3cret");
+            assertThat(client.getTokenSettings().isReuseRefreshTokens()).isTrue();
+            assertThat(client.getClientSettings().isRequireProofKey()).isTrue();
+            assertThat(client.getPostLogoutRedirectUris()).contains("http://localhost:3000/");
+        });
+    }
+
+    @Test
+    void orchardUiWithABlankSecretStaysPublic() {
+        runnerWithUiSecret("   ").run(context -> {
+            RegisteredClient client = context.getBean(RegisteredClientRepository.class)
+                    .findByClientId("orchard-ui");
+
+            assertThat(client.getClientAuthenticationMethods())
+                    .containsExactly(ClientAuthenticationMethod.NONE);
         });
     }
 
