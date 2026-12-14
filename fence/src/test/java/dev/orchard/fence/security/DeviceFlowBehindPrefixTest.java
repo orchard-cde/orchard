@@ -38,6 +38,17 @@ class DeviceFlowBehindPrefixTest {
     }
 
     @Test
+    void activationFormEscapesThePrefix() throws Exception {
+        HttpResponse<String> response = httpClient.send(
+                get("/activate").header(PREFIX_HEADER, "/a\"b").build(), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body())
+                .doesNotContain("action=\"/a\"b")
+                .contains("action=\"/a&quot;b/oauth2/device_verification\"");
+    }
+
+    @Test
     void activationWithCodeRedirectsInsideThePrefix() throws Exception {
         HttpResponse<String> response = send(get("/activate?user_code=ABCD-EFGH"));
 

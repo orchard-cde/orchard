@@ -8,6 +8,7 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+import org.springframework.web.util.HtmlUtils;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.net.URI;
@@ -70,7 +71,7 @@ public class DeviceFlowController {
                                     HttpServletRequest request) {
         String verificationEndpoint = request.getContextPath() + VERIFICATION_ENDPOINT;
         if (userCode == null || userCode.isBlank()) {
-            return ResponseEntity.ok(FORM.formatted(error == null ? "" : INVALID_CODE, verificationEndpoint));
+            return ResponseEntity.ok(FORM.formatted(error == null ? "" : INVALID_CODE, HtmlUtils.htmlEscape(verificationEndpoint)));
         }
         String target = UriComponentsBuilder.fromPath(verificationEndpoint)
                 .queryParam("user_code", userCode)
