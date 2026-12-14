@@ -361,7 +361,6 @@ class DevServerCommandTest {
     void start_failedUiResolve_leavesNoCoreProcess() throws Exception {
         Path bin = tempDir.resolve(".orchard").resolve("bin");
         Files.createDirectories(bin);
-        Path ranMarker = tempDir.resolve("CORE_RAN");
         fakeServerJar(bin);
         // fence.jar and gateway.jar must exist for auth mode (default) to pass the
         // binary checks and reach the UI-resolve failure path being exercised here.
@@ -373,7 +372,7 @@ class DevServerCommandTest {
             assertThat(exit).isEqualTo(1);
             Path corePid = tempDir.resolve(".orchard").resolve("run").resolve("orchard-server.pid");
             assertThat(Files.exists(corePid)).isFalse();
-            assertThat(Files.exists(ranMarker)).isFalse();
+            assertThat(Files.exists(bin.resolve("core-ran"))).isFalse();
         } finally {
             System.clearProperty("orchard.ui.releaseBase");
         }
@@ -778,6 +777,7 @@ class DevServerCommandTest {
 
         assertThat(exitCode).isZero();
         assertThat(outContent.toString()).contains("Skipping gateway");
+        assertThat(Files.exists(bin.resolve("core-ran"))).isTrue();
     }
 
     @Test
