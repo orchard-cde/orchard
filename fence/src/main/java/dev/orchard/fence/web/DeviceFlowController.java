@@ -1,5 +1,6 @@
 package dev.orchard.fence.web;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -65,11 +66,13 @@ public class DeviceFlowController {
 
     @GetMapping(value = PATH, produces = MediaType.TEXT_HTML_VALUE)
     ResponseEntity<String> activate(@RequestParam(name = "user_code", required = false) String userCode,
-                                    @RequestParam(name = "error", required = false) String error) {
+                                    @RequestParam(name = "error", required = false) String error,
+                                    HttpServletRequest request) {
+        String verificationEndpoint = request.getContextPath() + VERIFICATION_ENDPOINT;
         if (userCode == null || userCode.isBlank()) {
-            return ResponseEntity.ok(FORM.formatted(error == null ? "" : INVALID_CODE, VERIFICATION_ENDPOINT));
+            return ResponseEntity.ok(FORM.formatted(error == null ? "" : INVALID_CODE, verificationEndpoint));
         }
-        String target = UriComponentsBuilder.fromPath(VERIFICATION_ENDPOINT)
+        String target = UriComponentsBuilder.fromPath(verificationEndpoint)
                 .queryParam("user_code", userCode)
                 .encode()
                 .build()
