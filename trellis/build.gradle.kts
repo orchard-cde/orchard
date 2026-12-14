@@ -1,34 +1,19 @@
 plugins {
     id("org.springframework.boot")
-    id("org.graalvm.buildtools.native")
     id("me.champeau.jmh")
 }
 
 configurations.all {
     // AWS SDK service modules pull apache-client and netty-nio-client transitively.
-    // We use UrlConnectionHttpClient (smallest native-image surface), so exclude both.
+    // We use UrlConnectionHttpClient, so exclude both.
     exclude(group = "software.amazon.awssdk", module = "apache-client")
     exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
-}
-
-graalvmNative {
-    binaries {
-        named("main") {
-            imageName.set("orchard-server")
-            mainClass.set("dev.orchard.trellis.OrchardApplication")
-            buildArgs.add("--no-fallback")
-        }
-    }
 }
 
 springBoot {
     buildInfo {
         excludes.set(setOf("time"))
     }
-}
-
-tasks.named("nativeCompile") {
-    dependsOn(tasks.named("bootBuildInfo"))
 }
 
 dependencies {

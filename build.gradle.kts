@@ -56,14 +56,16 @@ subprojects {
 }
 
 tasks.register<Copy>("install") {
-    description = "Builds and installs native executables into ~/.orchard/bin/"
+    description = "Installs the orchard-server jar and the native trowel into ~/.orchard/bin/"
     group = "distribution"
 
     val installDir = File(System.getProperty("user.home"), ".orchard/bin")
 
-    dependsOn(":trellis:nativeCompile", ":trowel:nativeCompile")
+    dependsOn(":trellis:bootJar", ":trowel:nativeCompile")
 
-    from(project(":trellis").layout.buildDirectory.dir("native/nativeCompile"))
+    from(tasks.getByPath(":trellis:bootJar")) {
+        rename { "orchard-server.jar" }
+    }
     from(project(":trowel").layout.buildDirectory.dir("native/nativeCompile"))
     into(installDir)
 }
