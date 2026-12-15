@@ -12,6 +12,7 @@ import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.DevcontainerCli;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.OrchardApplication;
+import dev.orchard.trellis.config.GatewayAddress;
 import dev.orchard.vine.ContainerLabels;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -68,6 +69,9 @@ class ContainerGroveE2ETest {
     private GroveService groveService;
 
     @Autowired
+    private GatewayAddress gatewayAddress;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @LocalServerPort
@@ -117,6 +121,7 @@ class ContainerGroveE2ETest {
         }
         SecretLeakProbe.assertRowsFree(jdbc, secret, "flourishing");
         SecretLeakProbe.assertApiFree(restTemplate, groveId, secret, "flourishing");
+        GroveClient.assertGatewaySshConfig(restTemplate, gatewayAddress, groveId);
         assertThat(flourishing.plot().providerId()).as("flourishing: provider").isEqualTo(containerInstanceId);
         assertThat(flourishing.fruits()).as("flourishing: fruits").isNotEmpty();
         ContainerPlot plot = containerPlot(flourishing, PlotState.ROOTED);
