@@ -207,12 +207,8 @@ class GroveOwnershipSecurityTest {
 
     @Test
     void paddedGroveIdFromAnotherCultivatorIsRefused() throws Exception {
-        when(jwtDecoder.decode("bob-token")).thenReturn(Jwt.withTokenValue("bob-token")
-            .header("alg", "none").subject("bob").claim("email", BOB_EMAIL)
-            .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
-        when(jwtDecoder.decode("alice-token")).thenReturn(Jwt.withTokenValue("alice-token")
-            .header("alg", "none").subject("alice").claim("email", ALICE_EMAIL)
-            .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
+        stubToken("bob-token", "bob", BOB_EMAIL);
+        stubToken("alice-token", "alice", ALICE_EMAIL);
         HttpClient client = HttpClient.newHttpClient();
 
         HttpResponse<String> alicePadded = send(client, "GET", "/api/groves/%20" + aliceGrove.id(), "alice-token");

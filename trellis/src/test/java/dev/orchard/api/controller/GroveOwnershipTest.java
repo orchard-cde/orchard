@@ -248,12 +248,6 @@ class GroveOwnershipTest {
         verify(beeService).getBee(GROVE.id(), BEE);
     }
 
-    @Test
-    void malformedGroveId_gets400() throws Exception {
-        mockMvc.perform(MockMvcRequestBuilders.get("/api/groves/not-a-uuid").requestAttr("cultivatorId", OWNER))
-            .andExpect(status().isBadRequest());
-    }
-
     private MockHttpServletRequestBuilder malformedIdRequest(Route route) {
         return MockMvcRequestBuilders
             .request(route.method(), route.path().replace("{g}", "not-a-uuid").replace("{b}", BEE.toString()))
