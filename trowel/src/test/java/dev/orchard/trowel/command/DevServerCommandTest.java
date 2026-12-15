@@ -48,15 +48,34 @@ class DevServerCommandTest {
         System.setProperty("user.home", originalHome);
     }
 
+    private static final String FAKE_SERVER_SOURCE = """
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+
+            public final class FakeServerMain {
+                public static void main(String[] args) throws Exception {
+                    Path jar = Path.of(FakeServerMain.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+                    Files.createFile(jar.resolveSibling("core-ran"));
+                    System.out.println("fake");
+                }
+            }
+            """;
+
     private static Path fakeServerJar(Path bin) throws java.io.IOException {
+        Path classes = Files.createDirectories(bin.resolveSibling("fake-server-classes"));
+        Path source = classes.resolve("FakeServerMain.java");
+        Files.writeString(source, FAKE_SERVER_SOURCE);
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        int compiled = compiler.run(null, null, null, "--release", "11", "-d", classes.toString(), source.toString());
+        assertThat(compiled).as("fake server compilation").isZero();
+
         Path jar = bin.resolve("orchard-server.jar");
         var manifest = new java.util.jar.Manifest();
         manifest.getMainAttributes().put(java.util.jar.Attributes.Name.MANIFEST_VERSION, "1.0");
-        manifest.getMainAttributes().put(java.util.jar.Attributes.Name.MAIN_CLASS, FakeServerMain.class.getName());
-        try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar), manifest);
-             var in = FakeServerMain.class.getResourceAsStream("FakeServerMain.class")) {
-            out.putNextEntry(new java.util.jar.JarEntry(FakeServerMain.class.getName().replace('.', '/') + ".class"));
-            in.transferTo(out);
+        manifest.getMainAttributes().put(java.util.jar.Attributes.Name.MAIN_CLASS, "FakeServerMain");
+        try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            out.putNextEntry(new java.util.jar.JarEntry("FakeServerMain.class"));
+            out.write(Files.readAllBytes(classes.resolve("FakeServerMain.class")));
             out.closeEntry();
         }
         return jar;
