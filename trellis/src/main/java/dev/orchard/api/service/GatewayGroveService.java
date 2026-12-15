@@ -68,7 +68,7 @@ public class GatewayGroveService {
               HostName %s
               Port %d
               User %s
-            """.formatted(grove.name(), grove.name().replaceAll("[^a-zA-Z0-9-]", "-"),
+            """.formatted(grove.name().replaceAll("\\p{Cntrl}", " "), grove.name().replaceAll("[^a-zA-Z0-9-]", "-"),
             gatewayAddress.sshHost(), gatewayAddress.sshPort(), grove.id()));
     }
 

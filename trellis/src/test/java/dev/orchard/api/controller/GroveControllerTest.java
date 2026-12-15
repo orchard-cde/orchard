@@ -11,7 +11,6 @@ import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
-import dev.orchard.nursery.GroveProvider;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderInstanceRegistry;
@@ -32,7 +31,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;

@@ -119,6 +119,16 @@ class GatewayGroveServiceTest {
         );
     }
 
+    private static Grove vmGrove() {
+        return groveWith(GroveState.FLOURISHING, vmPlot(PlotState.ROOTED, "127.0.0.1"));
+    }
+
+    private static Grove named(Grove grove, String name) {
+        return new Grove(grove.id(), grove.cultivatorId(), name, grove.repositoryUrl(), grove.branch(),
+            grove.commitSha(), grove.state(), grove.seedSpec(), grove.plot(), grove.fruits(),
+            grove.plantedAt(), grove.lastAccessedAt());
+    }
+
     private static VmPlot vmPlot(PlotState state, String host) {
         return new VmPlot(
             UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "inst-1", state, Instant.now(), Instant.now(),
@@ -289,6 +299,30 @@ class GatewayGroveServiceTest {
     @Test
     void sshConfig_unroutableGrove_isEmpty() {
         assertThat(service.sshConfig(groveWith(GroveState.FLOURISHING, vmPlot(PlotState.ROOTED, null)))).isEmpty();
+    }
+
+    @Test
+    void sshConfig_nameWithLineBreaks_staysOnTheCommentLine() {
+        Grove grove = named(vmGrove(), "demo\nProxyCommand touch /tmp/x\r\nHost *");
+
+        String[] lines = service.sshConfig(grove).orElseThrow().split("\n");
+
+        assertThat(lines).hasSize(5);
+        assertThat(lines[1]).startsWith("Host orchard-");
+        assertThat(lines[2]).isEqualTo("  HostName localhost");
+        assertThat(lines[3]).isEqualTo("  Port 2222");
+        assertThat(lines[4]).isEqualTo("  User " + grove.id());
+        for (String line : lines) {
+            assertThat(line).doesNotStartWith("ProxyCommand");
+            assertThat(line.trim()).isNotEqualTo("Host *");
+        }
+    }
+
+    @Test
+    void sshConfig_hostAlias_replacesEverythingButLettersDigitsAndHyphens() {
+        Grove grove = named(vmGrove(), "my repo/feat_x.y");
+
+        assertThat(service.sshConfig(grove).orElseThrow()).contains("\nHost orchard-my-repo-feat-x-y\n");
     }
 
     @Test
