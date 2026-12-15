@@ -32,16 +32,17 @@ public final class QemuPlatformDefaults {
      * <ul>
      *   <li>macOS + aarch64: {@code /opt/homebrew/bin/qemu-system-aarch64}</li>
      *   <li>macOS + x86_64:  {@code /opt/homebrew/bin/qemu-system-x86_64}</li>
-     *   <li>Linux:           {@code /usr/bin/qemu-system-x86_64}</li>
+     *   <li>Linux + aarch64: {@code /usr/bin/qemu-system-aarch64}</li>
+     *   <li>Linux + x86_64:  {@code /usr/bin/qemu-system-x86_64}</li>
      * </ul>
      */
     public static Path defaultQemuBinary() {
-        if (isMacOS()) {
-            return isAarch64()
-                ? Path.of("/opt/homebrew/bin/qemu-system-aarch64")
-                : Path.of("/opt/homebrew/bin/qemu-system-x86_64");
-        }
-        return Path.of("/usr/bin/qemu-system-x86_64");
+        return defaultQemuBinary(isMacOS(), isAarch64());
+    }
+
+    static Path defaultQemuBinary(boolean macOS, boolean aarch64) {
+        return Path.of(macOS ? "/opt/homebrew/bin" : "/usr/bin",
+            aarch64 ? "qemu-system-aarch64" : "qemu-system-x86_64");
     }
 
     /**

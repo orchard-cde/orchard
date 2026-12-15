@@ -43,7 +43,9 @@ public class QemuEnvironmentInitializer {
         validateBinary(config.qemuBinary(), config.qemuBinary().getFileName().toString(),
                 QemuPlatformDefaults.isMacOS()
                         ? "Install with: brew install qemu"
-                        : "Install with: apt install qemu-system-x86");
+                        : QemuPlatformDefaults.isAarch64()
+                                ? "Install with: apt install qemu-system-arm"
+                                : "Install with: apt install qemu-system-x86");
 
         Path qemuImgBinary = validateBinary(config.qemuImgBinary(),
                 config.qemuImgBinary().getFileName().toString(),

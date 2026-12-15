@@ -34,6 +34,18 @@ class QemuPlatformDefaultsTest {
     }
 
     @Test
+    void defaultQemuBinary_followsOsAndArchitecture() {
+        assertThat(QemuPlatformDefaults.defaultQemuBinary(false, true))
+            .isEqualTo(Path.of("/usr/bin/qemu-system-aarch64"));
+        assertThat(QemuPlatformDefaults.defaultQemuBinary(false, false))
+            .isEqualTo(Path.of("/usr/bin/qemu-system-x86_64"));
+        assertThat(QemuPlatformDefaults.defaultQemuBinary(true, true))
+            .isEqualTo(Path.of("/opt/homebrew/bin/qemu-system-aarch64"));
+        assertThat(QemuPlatformDefaults.defaultQemuBinary(true, false))
+            .isEqualTo(Path.of("/opt/homebrew/bin/qemu-system-x86_64"));
+    }
+
+    @Test
     void defaultQemuImgBinary_containsQemuImg() {
         Path binary = QemuPlatformDefaults.defaultQemuImgBinary();
         assertThat(binary.getFileName().toString()).isEqualTo("qemu-img");
