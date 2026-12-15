@@ -4,7 +4,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.services.ec2.Ec2Client;
+import software.amazon.awssdk.services.ec2.model.BlockDeviceMapping;
+import software.amazon.awssdk.services.ec2.model.DescribeImagesRequest;
 import software.amazon.awssdk.services.ec2.model.DescribeInstancesRequest;
+import software.amazon.awssdk.services.ec2.model.EbsBlockDevice;
+import software.amazon.awssdk.services.ec2.model.Image;
 import software.amazon.awssdk.services.ec2.model.DescribeInstancesResponse;
 import software.amazon.awssdk.services.ec2.model.DescribeRegionsRequest;
 import software.amazon.awssdk.services.ec2.model.Instance;
@@ -17,6 +21,7 @@ import software.amazon.awssdk.services.ec2.model.StopInstancesRequest;
 import software.amazon.awssdk.services.ec2.model.Tag;
 import software.amazon.awssdk.services.ec2.model.TagSpecification;
 import software.amazon.awssdk.services.ec2.model.TerminateInstancesRequest;
+import software.amazon.awssdk.services.ec2.model.VolumeType;
 
 import java.util.List;
 
@@ -54,6 +59,15 @@ public class DefaultEc2Operations implements Ec2Operations, AutoCloseable {
             .securityGroupIds(params.securityGroupId())
             .subnetId(params.subnetId())
             .userData(params.userDataBase64())
+            .blockDeviceMappings(BlockDeviceMapping.builder()
+                .deviceName(rootDeviceName(params.amiId()))
+                .ebs(EbsBlockDevice.builder()
+                    .volumeSize(params.diskGb())
+                    .volumeType(VolumeType.GP3)
+                    .encrypted(true)
+                    .deleteOnTermination(true)
+                    .build())
+                .build())
             .minCount(1)
             .maxCount(1)
             .tagSpecifications(TagSpecification.builder()
@@ -64,6 +78,19 @@ public class DefaultEc2Operations implements Ec2Operations, AutoCloseable {
 
         RunInstancesResponse response = client.runInstances(request);
         return response.instances().get(0).instanceId();
+    }
+
+    private String rootDeviceName(String amiId) {
+        String rootDeviceName = client.describeImages(DescribeImagesRequest.builder().imageIds(amiId).build())
+            .images().stream()
+            .findFirst()
+            .map(Image::rootDeviceName)
+            .orElse(null);
+        if (rootDeviceName == null) {
+            throw new IllegalStateException("Cannot size the root volume: AMI " + amiId
+                + " was not found or has no root device name");
+        }
+        return rootDeviceName;
     }
 
     @Override

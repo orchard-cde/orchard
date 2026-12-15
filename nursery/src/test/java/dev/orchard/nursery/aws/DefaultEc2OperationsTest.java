@@ -13,11 +13,15 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails;
 import software.amazon.awssdk.awscore.exception.AwsServiceException;
 import software.amazon.awssdk.services.ec2.Ec2Client;
+import software.amazon.awssdk.services.ec2.model.BlockDeviceMapping;
+import software.amazon.awssdk.services.ec2.model.DescribeImagesRequest;
+import software.amazon.awssdk.services.ec2.model.DescribeImagesResponse;
 import software.amazon.awssdk.services.ec2.model.DescribeInstancesRequest;
 import software.amazon.awssdk.services.ec2.model.DescribeInstancesResponse;
 import software.amazon.awssdk.services.ec2.model.DescribeRegionsRequest;
 import software.amazon.awssdk.services.ec2.model.DescribeRegionsResponse;
 import software.amazon.awssdk.services.ec2.model.Ec2Exception;
+import software.amazon.awssdk.services.ec2.model.Image;
 import software.amazon.awssdk.services.ec2.model.Instance;
 import software.amazon.awssdk.services.ec2.model.InstanceState;
 import software.amazon.awssdk.services.ec2.model.InstanceStateName;
@@ -27,6 +31,7 @@ import software.amazon.awssdk.services.ec2.model.RunInstancesResponse;
 import software.amazon.awssdk.services.ec2.model.StartInstancesRequest;
 import software.amazon.awssdk.services.ec2.model.StopInstancesRequest;
 import software.amazon.awssdk.services.ec2.model.TerminateInstancesRequest;
+import software.amazon.awssdk.services.ec2.model.VolumeType;
 
 import java.util.List;
 import java.util.Map;
@@ -34,6 +39,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -51,13 +57,14 @@ class DefaultEc2OperationsTest {
 
     @Test
     void runInstance_passesAllFieldsToRequest() {
+        stubRootDevice("ami-1", "/dev/xvda");
         when(client.runInstances(any(RunInstancesRequest.class))).thenReturn(
             RunInstancesResponse.builder()
                 .instances(Instance.builder().instanceId("i-abc123").build())
                 .build());
 
         RunInstanceParams params = new RunInstanceParams(
-            "ami-1", "t3.small", "key-1", "sg-1", "subnet-1", "BASE64DATA",
+            "ami-1", "t3.small", "key-1", "sg-1", "subnet-1", "BASE64DATA", 40,
             Map.of("Name", "orchard-x", "orchard:grove-id", "g1"));
 
         String id = ops.runInstance(params);
@@ -79,6 +86,54 @@ class DefaultEc2OperationsTest {
         assertThat(req.tagSpecifications().get(0).tags())
             .extracting(t -> t.key() + "=" + t.value())
             .containsExactlyInAnyOrder("Name=orchard-x", "orchard:grove-id=g1");
+    }
+
+    @Test
+    void runInstance_mapsTheRootVolumeToTheRequestedSize() {
+        stubRootDevice("ami-1", "/dev/xvda");
+        when(client.runInstances(any(RunInstancesRequest.class))).thenReturn(
+            RunInstancesResponse.builder()
+                .instances(Instance.builder().instanceId("i-abc123").build())
+                .build());
+
+        ops.runInstance(new RunInstanceParams(
+            "ami-1", "t3.small", "key-1", "sg-1", "subnet-1", "BASE64DATA", 40, Map.of("Name", "x")));
+
+        ArgumentCaptor<DescribeImagesRequest> describe = ArgumentCaptor.forClass(DescribeImagesRequest.class);
+        verify(client).describeImages(describe.capture());
+        assertThat(describe.getValue().imageIds()).containsExactly("ami-1");
+
+        ArgumentCaptor<RunInstancesRequest> captor = ArgumentCaptor.forClass(RunInstancesRequest.class);
+        verify(client).runInstances(captor.capture());
+        assertThat(captor.getValue().blockDeviceMappings()).hasSize(1);
+        BlockDeviceMapping mapping = captor.getValue().blockDeviceMappings().get(0);
+        assertThat(mapping.deviceName()).isEqualTo("/dev/xvda");
+        assertThat(mapping.ebs().volumeSize()).isEqualTo(40);
+        assertThat(mapping.ebs().volumeType()).isEqualTo(VolumeType.GP3);
+        assertThat(mapping.ebs().encrypted()).isTrue();
+        assertThat(mapping.ebs().deleteOnTermination()).isTrue();
+    }
+
+    @Test
+    void runInstance_amiNotFound_failsNamingTheAmi() {
+        when(client.describeImages(any(DescribeImagesRequest.class)))
+            .thenReturn(DescribeImagesResponse.builder().images(List.of()).build());
+
+        assertThatThrownBy(() -> ops.runInstance(paramsFor("ami-missing")))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("ami-missing");
+        verify(client, never()).runInstances(any(RunInstancesRequest.class));
+    }
+
+    private static RunInstanceParams paramsFor(String amiId) {
+        return new RunInstanceParams(amiId, "t3.small", "key-1", "sg-1", "subnet-1", "BASE64DATA", 40, Map.of());
+    }
+
+    private void stubRootDevice(String amiId, String rootDeviceName) {
+        when(client.describeImages(any(DescribeImagesRequest.class))).thenReturn(
+            DescribeImagesResponse.builder()
+                .images(Image.builder().imageId(amiId).rootDeviceName(rootDeviceName).build())
+                .build());
     }
 
     @Test

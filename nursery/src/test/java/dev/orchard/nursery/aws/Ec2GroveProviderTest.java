@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -187,6 +188,9 @@ class Ec2GroveProviderTest {
         assertThat(result.sshPort()).isEqualTo(22);
         verify(waiter).awaitRunning("i-abc");
         verify(waiter).awaitSshReady("1.2.3.4", 22);
+        ArgumentCaptor<RunInstanceParams> params = ArgumentCaptor.forClass(RunInstanceParams.class);
+        verify(ops).runInstance(params.capture());
+        assertThat(params.getValue().diskGb()).isEqualTo(germinated.spec().diskGb());
     }
 
     @Test

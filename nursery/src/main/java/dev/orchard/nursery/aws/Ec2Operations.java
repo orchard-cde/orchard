@@ -67,6 +67,7 @@ public interface Ec2Operations {
         String securityGroupId,
         String subnetId,
         String userDataBase64,
+        int diskGb,
         Map<String, String> tags
     ) {}
 
