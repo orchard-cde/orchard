@@ -97,7 +97,7 @@ public class BeeService {
     }
 
     private Optional<BeeEntity> findInGrove(UUID groveId, UUID beeId) {
-        return beeRepository.findById(beeId).filter(entity -> groveId.equals(entity.toModel().groveId()));
+        return beeRepository.findById(beeId).filter(entity -> groveId.equals(entity.getGroveId()));
     }
 
     @Transactional(readOnly = true)
