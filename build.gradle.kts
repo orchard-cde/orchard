@@ -61,7 +61,7 @@ tasks.register<Copy>("install") {
 
     val installDir = File(System.getProperty("user.home"), ".orchard/bin")
 
-    dependsOn(":trellis:bootJar", ":trowel:nativeCompile")
+    dependsOn(":trowel:nativeCompile")
 
     from(tasks.getByPath(":trellis:bootJar")) {
         rename { "orchard-server.jar" }

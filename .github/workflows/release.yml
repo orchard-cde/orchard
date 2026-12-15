@@ -15,9 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS arm64 is intentionally omitted: it needs a macOS runner for the native trowel
-        # binary, and larger runners are billed. macOS binaries are produced out-of-band
-        # until a self-hosted/larger Mac runner is available.
+        # The matrix builds the native trowel for Linux only; macOS binaries are not
+        # published yet (see the README).
         include:
           - label: linux-amd64
             runner: ubuntu-latest
@@ -54,6 +53,13 @@ jobs:
       - name: Build orchard-server, fence, gateway and trowel jars
         if: matrix.arch == 'amd64'
         run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :trellis:bootJar :fence:bootJar :gateway:bootJar :trowel:fatJar
+
+      - name: Check orchard-server jar version
+        if: matrix.arch == 'amd64'
+        run: |
+          unzip -p trellis/build/libs/trellis-${{ steps.version.outputs.version }}.jar META-INF/build-info.properties \
+            | grep -Fx "build.version=${{ steps.version.outputs.version }}"
+          echo "orchard-server jar carries the tag version"
 
       - name: Smoke test trowel
         run: |
