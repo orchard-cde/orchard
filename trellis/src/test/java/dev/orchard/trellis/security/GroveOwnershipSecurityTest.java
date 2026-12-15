@@ -1,0 +1,201 @@
+package dev.orchard.trellis.security;
+
+import com.jayway.jsonpath.JsonPath;
+import dev.orchard.core.model.Bee;
+import dev.orchard.core.model.BeeSpec;
+import dev.orchard.core.model.BeeState;
+import dev.orchard.core.model.BeeType;
+import dev.orchard.core.model.Grove;
+import dev.orchard.core.model.GroveState;
+import dev.orchard.core.model.PlotState;
+import dev.orchard.core.model.VmPlot;
+import dev.orchard.core.model.VmSpec;
+import dev.orchard.roots.entity.BeeEntity;
+import dev.orchard.roots.entity.GroveEntity;
+import dev.orchard.roots.repository.BeeRepository;
+import dev.orchard.roots.repository.GroveRepository;
+import dev.orchard.trellis.OrchardApplication;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = OrchardApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureMockMvc
+@ActiveProfiles("devserver")
+class GroveOwnershipSecurityTest {
+
+    private static final String ALICE_EMAIL = "alice@example.test";
+    private static final String BOB_EMAIL = "bob@example.test";
+    private static final UUID PROVIDER_ID = UUID.fromString("4b7d6e5f-8091-42a3-bcdf-3a4b5c6d7e8f");
+
+    @DynamicPropertySource
+    static void overrideProperties(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> "jdbc:h2:mem:orchard-ownership-" + System.nanoTime());
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
+        registry.add("orchard.security.oauth2.enabled", () -> "true");
+        registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> "http://localhost:7779");
+    }
+
+    @LocalServerPort
+    private int port;
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private GroveRepository groveRepository;
+
+    @Autowired
+    private BeeRepository beeRepository;
+
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
+
+    private final RequestPostProcessor alice =
+        jwt().jwt(j -> j.subject("alice").claim("email", ALICE_EMAIL));
+    private final RequestPostProcessor bob =
+        jwt().jwt(j -> j.subject("bob").claim("email", BOB_EMAIL));
+
+    private UUID aliceId;
+    private UUID bobId;
+    private Grove aliceGrove;
+    private Grove bobGrove;
+    private Bee aliceBee;
+    private Bee bobBee;
+
+    @BeforeEach
+    void fixture() throws Exception {
+        aliceId = cultivatorId(alice);
+        bobId = cultivatorId(bob);
+        aliceGrove = persistGrove(aliceId, "alice-grove");
+        bobGrove = persistGrove(bobId, "bob-grove");
+        aliceBee = persistBee(aliceGrove);
+        bobBee = persistBee(bobGrove);
+    }
+
+    private UUID cultivatorId(RequestPostProcessor identity) throws Exception {
+        String body = mockMvc.perform(get("/api/me").with(identity))
+            .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return UUID.fromString(JsonPath.read(body, "$.id"));
+    }
+
+    private Grove persistGrove(UUID owner, String name) {
+        Grove planted = Grove.plant(owner, name, "https://example.invalid/r.git", "main");
+        VmPlot plot = new VmPlot(UUID.randomUUID(), planted.id(), PROVIDER_ID, "vm-1", PlotState.ROOTED,
+            Instant.now(), null, "127.0.0.1", 22, List.of(), VmSpec.small());
+        Grove grove = planted.withState(GroveState.FLOURISHING).withPlot(plot);
+        groveRepository.save(GroveEntity.fromModel(grove));
+        return grove;
+    }
+
+    private Bee persistBee(Grove grove) {
+        Bee bee = Bee.hatching(grove.id(), BeeSpec.of(BeeType.CLAUDE_CODE)).withState(BeeState.BUZZING);
+        beeRepository.save(BeeEntity.fromModel(bee));
+        return bee;
+    }
+
+    private GroveState stateOf(Grove grove) {
+        return groveRepository.findById(grove.id()).orElseThrow().getState();
+    }
+
+    @Test
+    void currentCultivatorIsResolvedThroughTheRealWiring() throws Exception {
+        mockMvc.perform(get("/api/me").with(alice))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.email").value(ALICE_EMAIL))
+            .andExpect(jsonPath("$.id").value(aliceId.toString()));
+        mockMvc.perform(get("/api/me").with(bob))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.email").value(BOB_EMAIL))
+            .andExpect(jsonPath("$.id").value(bobId.toString()));
+        mockMvc.perform(get("/api/me"))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void anotherCultivatorCannotSeeOrClearTheGrove() throws Exception {
+        mockMvc.perform(get("/api/groves/{id}", aliceGrove.id()).with(alice))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/groves/{id}", aliceGrove.id()).with(bob))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(delete("/api/groves/{id}", aliceGrove.id()).with(bob))
+            .andExpect(status().isNotFound());
+
+        assertThat(stateOf(aliceGrove)).isEqualTo(GroveState.FLOURISHING);
+        mockMvc.perform(get("/api/groves/{id}", aliceGrove.id()).with(alice))
+            .andExpect(status().isOk());
+    }
+
+    @Test
+    void beesAreReachableOnlyThroughTheirOwnGrove() throws Exception {
+        mockMvc.perform(get("/api/groves/{g}/bees/{b}", aliceGrove.id(), aliceBee.id()).with(alice))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(get("/api/groves/{g}/bees/{b}", aliceGrove.id(), aliceBee.id()).with(bob))
+            .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/groves/{g}/bees/{b}", aliceGrove.id(), bobBee.id()).with(alice))
+            .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/groves/{g}/bees/{b}/actions/smoke", aliceGrove.id(), bobBee.id()).with(alice))
+            .andExpect(status().isNotFound());
+
+        assertThat(beeRepository.findById(bobBee.id()).orElseThrow().getState()).isEqualTo(BeeState.BUZZING);
+    }
+
+    @Test
+    void serviceTokenWithoutEmailIsRejected() throws Exception {
+        mockMvc.perform(get("/api/groves/{id}", aliceGrove.id())
+                .with(jwt().jwt(j -> j.subject("gateway"))))
+            .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void paddedGroveIdFromAnotherCultivatorIsRefused() throws Exception {
+        when(jwtDecoder.decode("bob-token")).thenReturn(Jwt.withTokenValue("bob-token")
+            .header("alg", "none").subject("bob").claim("email", BOB_EMAIL)
+            .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
+        HttpClient client = HttpClient.newHttpClient();
+
+        assertThat(send(client, "GET", "/api/groves/%20" + aliceGrove.id())).isEqualTo(404);
+        assertThat(send(client, "DELETE", "/api/groves/%20" + aliceGrove.id())).isEqualTo(404);
+        assertThat(stateOf(aliceGrove)).isEqualTo(GroveState.FLOURISHING);
+    }
+
+    private int send(HttpClient client, String method, String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create("http://localhost:" + port + path))
+            .header("Authorization", "Bearer bob-token")
+            .method(method, HttpRequest.BodyPublishers.noBody())
+            .build();
+        return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+}
