@@ -16,13 +16,17 @@ public class CurrentCultivatorResolver implements HandlerMethodArgumentResolver 
 
     @Override
     public boolean supportsParameter(MethodParameter parameter) {
-        return parameter.hasParameterAnnotation(CurrentCultivator.class)
-            && UUID.class.equals(parameter.getParameterType());
+        return parameter.hasParameterAnnotation(CurrentCultivator.class);
     }
 
     @Override
     public Object resolveArgument(MethodParameter parameter, ModelAndViewContainer mavContainer,
                                   NativeWebRequest webRequest, WebDataBinderFactory binderFactory) {
+        if (!UUID.class.equals(parameter.getParameterType())) {
+            throw new IllegalStateException("@CurrentCultivator parameter " + parameter.getParameterIndex() + " of "
+                + parameter.getExecutable().toGenericString() + " must be a UUID, not "
+                + parameter.getParameterType().getSimpleName());
+        }
         return require(webRequest.getNativeRequest(HttpServletRequest.class));
     }
 

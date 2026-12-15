@@ -28,10 +28,23 @@ class CurrentCultivatorResolverTest {
     }
 
     @Test
-    void supportsParameter_onlyForAnnotatedUuid() throws Exception {
+    void supportsParameter_forEveryAnnotatedParameterAndNoOther() throws Exception {
         assertTrue(resolver.supportsParameter(parameter(0)));
         assertFalse(resolver.supportsParameter(parameter(1)));
-        assertFalse(resolver.supportsParameter(parameter(2)));
+        assertTrue(resolver.supportsParameter(parameter(2)));
+    }
+
+    @Test
+    void resolveArgument_forAMistypedParameter_refusesInsteadOfReadingTheRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(CurrentCultivatorResolver.ATTRIBUTE, UUID.randomUUID());
+        request.setParameter("cultivatorId", "client-chosen");
+
+        IllegalStateException refused = assertThrows(IllegalStateException.class, () ->
+            resolver.resolveArgument(parameter(2), null, new ServletWebRequest(request), null));
+
+        assertTrue(refused.getMessage().contains("handler"));
+        assertTrue(refused.getMessage().contains("String"));
     }
 
     @Test
