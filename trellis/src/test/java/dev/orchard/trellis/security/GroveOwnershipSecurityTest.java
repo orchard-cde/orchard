@@ -1,6 +1,7 @@
 package dev.orchard.trellis.security;
 
 import com.jayway.jsonpath.JsonPath;
+import dev.orchard.api.controller.GroveSseRegistry;
 import dev.orchard.core.model.Bee;
 import dev.orchard.core.model.BeeSpec;
 import dev.orchard.core.model.BeeState;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -29,7 +31,11 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.web.servlet.HandlerExecutionChain;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -37,8 +43,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -82,6 +92,16 @@ class GroveOwnershipSecurityTest {
 
     @Autowired
     private BeeRepository beeRepository;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    private RequestMappingHandlerMapping handlerMapping;
+
+    @Autowired
+    private GroveOwnershipInterceptor ownershipInterceptor;
+
+    @Autowired
+    private GroveSseRegistry sseRegistry;
 
     @MockitoBean
     private JwtDecoder jwtDecoder;
@@ -204,6 +224,42 @@ class GroveOwnershipSecurityTest {
         assertThat(stateOf(aliceGrove)).isEqualTo(GroveState.FLOURISHING);
     }
 
+    @Test
+    void everyGroveOrBeeScopedRouteSitsBehindTheOwnershipCheck() throws Exception {
+        List<String> exemptPrefixes = List.of("/api/gateway/");
+        List<String> checked = new ArrayList<>();
+        List<String> unguarded = new ArrayList<>();
+
+        for (RequestMappingInfo info : handlerMapping.getHandlerMethods().keySet()) {
+            for (String pattern : info.getPathPatternsCondition().getPatternValues()) {
+                boolean scoped = pattern.contains("{groveId}") || pattern.contains("{beeId}");
+                if (!scoped || exemptPrefixes.stream().anyMatch(pattern::startsWith)) {
+                    continue;
+                }
+                checked.add(pattern);
+                if (!ownershipInterceptorApplies(info, pattern)) {
+                    unguarded.add(pattern);
+                }
+            }
+        }
+
+        assertThat(checked).contains("/api/groves/{groveId}", "/api/groves/{groveId}/bees/{beeId}");
+        assertThat(unguarded).as("grove- or bee-scoped routes outside the ownership interceptor").isEmpty();
+    }
+
+    private boolean ownershipInterceptorApplies(RequestMappingInfo info, String pattern) throws Exception {
+        String method = info.getMethodsCondition().getMethods().stream()
+            .findFirst().map(Enum::name).orElse("GET");
+        MockHttpServletRequest request = new MockHttpServletRequest(method, pattern.replaceAll("\\{[^}]+}", UUID.randomUUID().toString()));
+        info.getConsumesCondition().getConsumableMediaTypes().stream().findFirst()
+            .ifPresent(type -> request.setContentType(type.toString()));
+        info.getProducesCondition().getProducibleMediaTypes().stream().findFirst()
+            .ifPresent(type -> request.addHeader("Accept", type.toString()));
+        HandlerExecutionChain chain = handlerMapping.getHandler(request);
+        assertThat(chain).as("handler resolved for " + pattern).isNotNull();
+        return chain.getInterceptorList().contains(ownershipInterceptor);
+    }
+
     private HttpResponse<String> send(HttpClient client, String method, String path, String token) throws Exception {
         return client.send(requestFor(method, path, token, "application/json"), HttpResponse.BodyHandlers.ofString());
     }
@@ -246,9 +302,15 @@ class GroveOwnershipSecurityTest {
         stubToken("alice-token", "alice", ALICE_EMAIL);
         HttpClient client = HttpClient.newHttpClient();
 
-        HttpResponse<java.io.InputStream> events = client.send(
+        CompletableFuture<HttpResponse<java.io.InputStream>> pending = client.sendAsync(
             requestFor("GET", "/api/groves/" + aliceGrove.id() + "/events", "alice-token", "text/event-stream"),
             HttpResponse.BodyHandlers.ofInputStream());
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!pending.isDone() && System.nanoTime() < deadline) {
+            sseRegistry.broadcast(aliceGrove.id(), "probe", Map.of("probe", "headers"));
+            Thread.sleep(50);
+        }
+        HttpResponse<java.io.InputStream> events = pending.get(1, TimeUnit.SECONDS);
         events.body().close();
 
         assertThat(events.statusCode()).isEqualTo(200);
