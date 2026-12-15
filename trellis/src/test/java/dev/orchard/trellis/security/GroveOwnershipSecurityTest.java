@@ -205,11 +205,53 @@ class GroveOwnershipSecurityTest {
     }
 
     private HttpResponse<String> send(HttpClient client, String method, String path, String token) throws Exception {
-        HttpRequest request = HttpRequest.newBuilder()
+        return client.send(requestFor(method, path, token, "application/json"), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest requestFor(String method, String path, String token, String accept) {
+        return HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + path))
             .header("Authorization", "Bearer " + token)
+            .header("Accept", accept)
             .method(method, HttpRequest.BodyPublishers.noBody())
             .build();
-        return client.send(request, HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void stubToken(String token, String subject, String email) {
+        when(jwtDecoder.decode(token)).thenReturn(Jwt.withTokenValue(token)
+            .header("alg", "none").subject(subject).claim("email", email)
+            .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
+    }
+
+    @Test
+    void textRoutesRefuseANonOwnerWithTheRealAcceptHeaders() throws Exception {
+        stubToken("bob-token", "bob", BOB_EMAIL);
+        HttpClient client = HttpClient.newHttpClient();
+
+        HttpResponse<String> events = client.send(
+            requestFor("GET", "/api/groves/" + aliceGrove.id() + "/events", "bob-token", "text/event-stream"),
+            HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> sshConfig = client.send(
+            requestFor("GET", "/api/groves/" + aliceGrove.id() + "/ssh-config", "bob-token", "text/plain"),
+            HttpResponse.BodyHandlers.ofString());
+
+        assertThat(events.statusCode()).isEqualTo(404);
+        assertThat(events.body()).isEmpty();
+        assertThat(sshConfig.statusCode()).isEqualTo(404);
+        assertThat(sshConfig.body()).isEmpty();
+    }
+
+    @Test
+    void ownerEventStreamIsAccepted() throws Exception {
+        stubToken("alice-token", "alice", ALICE_EMAIL);
+        HttpClient client = HttpClient.newHttpClient();
+
+        HttpResponse<java.io.InputStream> events = client.send(
+            requestFor("GET", "/api/groves/" + aliceGrove.id() + "/events", "alice-token", "text/event-stream"),
+            HttpResponse.BodyHandlers.ofInputStream());
+        events.body().close();
+
+        assertThat(events.statusCode()).isEqualTo(200);
+        assertThat(events.headers().firstValue("Content-Type").orElse("")).startsWith("text/event-stream");
     }
 }

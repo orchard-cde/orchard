@@ -13,12 +13,12 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
 
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.UUID;
 
 /**
- * Answers 404 for any grove-scoped route whose grove is absent or belongs to another cultivator,
- * with the same body in both cases so a caller cannot probe which grove ids exist.
+ * Answers 404 with an empty body for any grove-scoped route whose grove is absent or belongs to another
+ * cultivator, so a caller cannot probe which grove ids exist and the answer never depends on the response
+ * type the client accepts. An id that does not convert is answered 400; no request passes unchecked.
  */
 @Component
 public class GroveOwnershipInterceptor implements HandlerInterceptor {
@@ -41,21 +41,24 @@ public class GroveOwnershipInterceptor implements HandlerInterceptor {
         if (variables == null || variables.isEmpty()) {
             return true;
         }
-        String raw = variables.get(GROVE_ID);
-        UUID groveId;
-        try {
-            groveId = raw == null ? null : conversionService.getObject().convert(raw, UUID.class);
-        } catch (ConversionException e) {
-            // Converts with the conversion service MVC binding uses; the controller then fails too and answers 400.
-            return true;
-        }
         UUID caller = CurrentCultivatorResolver.require(request);
+        String raw = variables.get(GROVE_ID);
+        UUID groveId = null;
+        if (raw != null) {
+            try {
+                groveId = conversionService.getObject().convert(raw, UUID.class);
+            } catch (ConversionException e) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+                return false;
+            }
+        }
         boolean owned = groveId != null && groveService.getGrove(groveId)
             .map(Grove::cultivatorId)
             .filter(caller::equals)
             .isPresent();
         if (!owned) {
-            throw new NoSuchElementException("Grove not found: " + (groveId != null ? groveId : raw));
+            response.setStatus(HttpServletResponse.SC_NOT_FOUND);
+            return false;
         }
         return true;
     }

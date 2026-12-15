@@ -57,6 +57,14 @@ class GroveOwnershipTest {
             this(name, method, path, null);
         }
 
+        MediaType accept() {
+            return switch (name) {
+                case "events" -> MediaType.TEXT_EVENT_STREAM;
+                case "sshConfig" -> MediaType.TEXT_PLAIN;
+                default -> MediaType.APPLICATION_JSON;
+            };
+        }
+
         @Override
         public String toString() {
             return name;
@@ -103,7 +111,7 @@ class GroveOwnershipTest {
 
     private MockHttpServletRequestBuilder request(Route route, UUID groveId, UUID caller) {
         MockHttpServletRequestBuilder builder =
-            MockMvcRequestBuilders.request(route.method(), route.path(), groveId, BEE);
+            MockMvcRequestBuilders.request(route.method(), route.path(), groveId, BEE).accept(route.accept());
         if (caller != null) {
             builder.requestAttr("cultivatorId", caller);
         }
@@ -151,9 +159,10 @@ class GroveOwnershipTest {
         ownedGrove();
         stubControllersToSucceed();
 
-        mockMvc.perform(request(route, GROVE.id(), OTHER))
-            .andExpect(status().isNotFound());
+        MvcResult result = mockMvc.perform(request(route, GROVE.id(), OTHER))
+            .andExpect(status().isNotFound()).andReturn();
 
+        assertThat(result.getResponse().getContentAsString()).isEmpty();
         verify(groveService).getGrove(GROVE.id());
         verifyNoMoreInteractions(groveService, beeService, gatewayGroveService, secretService, registry, sseRegistry);
     }
@@ -170,14 +179,9 @@ class GroveOwnershipTest {
         MvcResult absent = mockMvc.perform(request(route, unknown, OWNER))
             .andExpect(status().isNotFound()).andReturn();
 
-        assertThat(comparable(absent, unknown)).isEqualTo(comparable(notOwner, GROVE.id()));
-        assertThat(absent.getResponse().getContentAsString()).contains("Grove not found: " + unknown);
-    }
-
-    private static String comparable(MvcResult result, UUID groveId) throws Exception {
-        return result.getResponse().getContentAsString()
-            .replace(groveId.toString(), "<id>")
-            .replaceAll("\"timestamp\":\"[^\"]*\"", "\"timestamp\":\"<t>\"");
+        assertThat(absent.getResponse().getContentAsString()).isEmpty();
+        assertThat(notOwner.getResponse().getContentAsString()).isEmpty();
+        assertThat(absent.getResponse().getContentType()).isEqualTo(notOwner.getResponse().getContentType());
     }
 
     @ParameterizedTest(name = "{0}")
@@ -248,5 +252,28 @@ class GroveOwnershipTest {
     void malformedGroveId_gets400() throws Exception {
         mockMvc.perform(MockMvcRequestBuilders.get("/api/groves/not-a-uuid").requestAttr("cultivatorId", OWNER))
             .andExpect(status().isBadRequest());
+    }
+
+    private MockHttpServletRequestBuilder malformedIdRequest(Route route) {
+        return MockMvcRequestBuilders
+            .request(route.method(), route.path().replace("{g}", "not-a-uuid").replace("{b}", BEE.toString()))
+            .accept(route.accept())
+            .contentType(MediaType.APPLICATION_JSON).content(route.body() == null ? "" : route.body());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("routes")
+    void malformedGroveId_gets400_whateverTheAccept(Route route) throws Exception {
+        mockMvc.perform(malformedIdRequest(route).requestAttr("cultivatorId", OWNER))
+            .andExpect(status().isBadRequest());
+
+        verifyNoMoreInteractions(groveService, beeService, gatewayGroveService, secretService, registry, sseRegistry);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("routes")
+    void malformedGroveId_withoutCultivator_gets401(Route route) throws Exception {
+        mockMvc.perform(malformedIdRequest(route))
+            .andExpect(status().isUnauthorized());
     }
 }
