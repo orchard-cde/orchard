@@ -90,7 +90,7 @@ Trowel communicates with the Trellis backend over **HTTP/1.1 REST with JSON** pa
 | `provider default` | PUT | `/api/nursery/providers/{id}/default` | Make an instance the default |
 | `provider remove` | DELETE | `/api/nursery/providers/{id}` | Delete a provider instance |
 
-Bees and fruits are grove-scoped. Bees live under `/api/groves/{id}/bees` (see [Bee Architecture §7](bee-architecture.md#7-rest-api)); fruits have no endpoint of their own and are returned as the `fruits` array of `GET /api/groves/{id}`. There is no `/api/bees` collection and no `/api/groves/{id}/fruits`.
+Bees and fruits are grove-scoped. Bees live under `/api/groves/{id}/bees` (see [Bee Architecture §7](bee-architecture.md#7-rest-api)); fruits have no endpoint of their own and are returned as the `fruits` array of `GET /api/groves/{id}`. There is no `/api/bees` collection and no `/api/groves/{id}/fruits`. Every route under `/api/groves/{groveId}` answers 404 with an empty body, identical for an unknown id and another cultivator's grove, unless the grove belongs to the caller (400 for an id that is not a UUID); `GroveOwnershipInterceptor` enforces this before the controller runs, and the bee routes additionally answer 404 for a bee that is not in the grove named in the path.
 
 ```mermaid
 sequenceDiagram
@@ -174,7 +174,8 @@ The platform supports two authentication modes, controlled by `orchard.security.
 
 **Production mode** (`true`):
 - `SecurityConfig.securedFilterChain()` validates JWT tokens
-- `/api/health/**`, `/actuator/**`, `/ws/**` are open; `/api/**` requires authentication
+- `/api/health/**` and `/actuator/**` are open; `/api/**` requires authentication
+- `/ws/**` is open: it is unauthenticated and applies no grove ownership check; ownership is enforced on the REST and SSE routes only
 - `CultivatorAuthFilter` extracts identity from JWT claims (`sub`, `email`, `preferred_username`, `name`, `picture`)
 - Cultivator auto-created via `CultivatorService.findOrCreateCultivator()`
 - Cultivator ID stored as request attribute for downstream controllers

@@ -40,7 +40,7 @@ public class DevCultivatorAuthFilter extends OncePerRequestFilter {
                 throw e;
             }
         }
-        request.setAttribute("cultivatorId", defaultCultivatorId);
+        request.setAttribute(CurrentCultivatorResolver.ATTRIBUTE, defaultCultivatorId);
         filterChain.doFilter(request, response);
     }
 }

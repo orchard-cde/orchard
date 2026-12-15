@@ -3,7 +3,7 @@ package dev.orchard.api.controller;
 import dev.orchard.api.dto.CultivatorResponse;
 import dev.orchard.api.service.CultivatorService;
 import dev.orchard.core.model.Cultivator;
-import jakarta.servlet.http.HttpServletRequest;
+import dev.orchard.trellis.security.CurrentCultivator;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -32,13 +32,7 @@ public class CultivatorController {
      */
     @GetMapping("/me")
     public ResponseEntity<CultivatorResponse> getCurrentCultivator(
-            HttpServletRequest request) {
-
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-
-        if (cultivatorId == null) {
-            return ResponseEntity.status(401).build();
-        }
+            @CurrentCultivator UUID cultivatorId) {
 
         Optional<Cultivator> cultivator = cultivatorService.findById(cultivatorId);
         return cultivator

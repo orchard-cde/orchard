@@ -5,7 +5,7 @@ import dev.orchard.api.dto.CreateBeeRequest;
 import dev.orchard.api.dto.SwarmStatusResponse;
 import dev.orchard.api.service.BeeService;
 import dev.orchard.core.model.Bee;
-import jakarta.servlet.http.HttpServletRequest;
+import dev.orchard.trellis.security.CurrentCultivator;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -27,13 +27,9 @@ public class BeeController {
 
     @PostMapping
     public ResponseEntity<BeeResponse> createBee(
-            HttpServletRequest request,
             @PathVariable UUID groveId,
-            @Valid @RequestBody CreateBeeRequest createBeeRequest) {
-        UUID cultivatorId = (UUID) request.getAttribute("cultivatorId");
-        if (cultivatorId == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
+            @Valid @RequestBody CreateBeeRequest createBeeRequest,
+            @CurrentCultivator UUID cultivatorId) {
         Bee bee = beeService.attachBee(groveId, cultivatorId, createBeeRequest);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(BeeResponse.fromModel(bee));
     }
@@ -50,7 +46,7 @@ public class BeeController {
     public ResponseEntity<BeeResponse> getBee(
             @PathVariable UUID groveId,
             @PathVariable UUID beeId) {
-        return beeService.getBee(beeId)
+        return beeService.getBee(groveId, beeId)
             .map(bee -> ResponseEntity.ok(BeeResponse.fromModel(bee)))
             .orElse(ResponseEntity.notFound().build());
     }
@@ -78,7 +74,7 @@ public class BeeController {
     public ResponseEntity<BeeResponse> wakeBee(
             @PathVariable UUID groveId,
             @PathVariable UUID beeId) {
-        return beeService.wake(beeId)
+        return beeService.wake(groveId, beeId)
             .map(bee -> ResponseEntity.ok(BeeResponse.fromModel(bee)))
             .orElse(ResponseEntity.notFound().build());
     }
@@ -87,7 +83,7 @@ public class BeeController {
     public ResponseEntity<BeeResponse> smokeBee(
             @PathVariable UUID groveId,
             @PathVariable UUID beeId) {
-        return beeService.smoke(beeId)
+        return beeService.smoke(groveId, beeId)
             .map(bee -> ResponseEntity.ok(BeeResponse.fromModel(bee)))
             .orElse(ResponseEntity.notFound().build());
     }

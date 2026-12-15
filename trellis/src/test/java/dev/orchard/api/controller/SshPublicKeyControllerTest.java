@@ -2,6 +2,9 @@ package dev.orchard.api.controller;
 
 import dev.orchard.api.service.SshPublicKeyService;
 import dev.orchard.core.model.SshPublicKey;
+import dev.orchard.trellis.config.WebConfig;
+import dev.orchard.trellis.security.GroveOwnershipInterceptor;
+import dev.orchard.api.service.GroveService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -26,7 +29,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(SshPublicKeyController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import({SshPublicKeyController.class, GlobalExceptionHandler.class})
+@Import({SshPublicKeyController.class, GlobalExceptionHandler.class, WebConfig.class, GroveOwnershipInterceptor.class})
 class SshPublicKeyControllerTest {
 
     private static final String KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINu3uCEBEcYqqjErEWRewbGZw8qrfWt/0inp+HfZR7MR test@orchard.dev";
@@ -36,6 +39,9 @@ class SshPublicKeyControllerTest {
 
     @MockitoBean
     private SshPublicKeyService service;
+
+    @MockitoBean
+    private GroveService groveService;
 
     private final UUID cultivatorId = UUID.randomUUID();
 
