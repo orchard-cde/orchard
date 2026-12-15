@@ -120,9 +120,9 @@ class GroveOwnershipTest {
     private void stubControllersToSucceed() {
         Bee bee = Bee.hatching(GROVE.id(), BeeSpec.of(BeeType.OPENCODE));
         when(beeService.attachBee(any(), any(), any())).thenReturn(bee);
-        when(beeService.getBee(BEE)).thenReturn(Optional.of(bee));
-        when(beeService.wake(BEE)).thenReturn(Optional.of(bee));
-        when(beeService.smoke(BEE)).thenReturn(Optional.of(bee));
+        when(beeService.getBee(GROVE.id(), BEE)).thenReturn(Optional.of(bee));
+        when(beeService.wake(GROVE.id(), BEE)).thenReturn(Optional.of(bee));
+        when(beeService.smoke(GROVE.id(), BEE)).thenReturn(Optional.of(bee));
         when(beeService.removeBee(GROVE.id(), BEE)).thenReturn(true);
         when(groveService.stopGrove(GROVE.id())).thenReturn(Optional.of(GROVE));
         when(groveService.startGrove(GROVE.id())).thenReturn(Optional.of(GROVE));
@@ -136,10 +136,10 @@ class GroveOwnershipTest {
             case "startGrove" -> verify(groveService).startGrove(GROVE.id());
             case "createBee" -> verify(beeService).attachBee(eq(GROVE.id()), eq(OWNER), any());
             case "listBees", "swarmStatus" -> verify(beeService).listBees(GROVE.id());
-            case "getBee" -> verify(beeService).getBee(BEE);
+            case "getBee" -> verify(beeService).getBee(GROVE.id(), BEE);
             case "removeBee" -> verify(beeService).removeBee(GROVE.id(), BEE);
-            case "wakeBee" -> verify(beeService).wake(BEE);
-            case "smokeBee" -> verify(beeService).smoke(BEE);
+            case "wakeBee" -> verify(beeService).wake(GROVE.id(), BEE);
+            case "smokeBee" -> verify(beeService).smoke(GROVE.id(), BEE);
             case "events" -> verify(sseRegistry).subscribe(GROVE.id());
             default -> throw new AssertionError("unmapped route " + route);
         }
@@ -241,7 +241,7 @@ class GroveOwnershipTest {
         mockMvc.perform(paddedRequest(route, "%20{id}", OWNER))
             .andExpect(status().isOk());
 
-        verify(beeService).getBee(BEE);
+        verify(beeService).getBee(GROVE.id(), BEE);
     }
 
     @Test

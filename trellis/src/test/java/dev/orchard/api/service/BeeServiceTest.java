@@ -225,7 +225,7 @@ class BeeServiceTest {
         Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE));
         when(entity.toModel()).thenReturn(bee);
 
-        Optional<Bee> result = beeService.getBee(beeId);
+        Optional<Bee> result = beeService.getBee(groveId, beeId);
 
         assertThat(result).isPresent().contains(bee);
     }
@@ -234,7 +234,51 @@ class BeeServiceTest {
     void getBee_notFound_returnsEmpty() {
         when(beeRepository.findById(any())).thenReturn(Optional.empty());
 
-        assertThat(beeService.getBee(UUID.randomUUID())).isEmpty();
+        assertThat(beeService.getBee(groveId, UUID.randomUUID())).isEmpty();
+    }
+
+    private BeeEntity beeEntityInAnotherGrove(UUID beeId, BeeState state) {
+        BeeEntity entity = mock(BeeEntity.class);
+        UUID otherGroveId = UUID.randomUUID();
+        Bee bee = Bee.hatching(otherGroveId, BeeSpec.of(BeeType.CLAUDE_CODE)).withState(state);
+        when(beeRepository.findById(beeId)).thenReturn(Optional.of(entity));
+        lenient().when(entity.toModel()).thenReturn(bee);
+        return entity;
+    }
+
+    @Test
+    void getBee_beeInAnotherGrove_isEmpty() {
+        UUID beeId = UUID.randomUUID();
+        beeEntityInAnotherGrove(beeId, BeeState.BUZZING);
+
+        assertThat(beeService.getBee(groveId, beeId)).isEmpty();
+    }
+
+    @Test
+    void wake_beeInAnotherGrove_isEmptyAndDoesNotRelease() {
+        UUID beeId = UUID.randomUUID();
+        beeEntityInAnotherGrove(beeId, BeeState.HIBERNATING);
+        BeeKeeper keeper = mock(BeeKeeper.class);
+        lenient().when(beeKeeperRegistry.get(BeeType.CLAUDE_CODE)).thenReturn(Optional.of(keeper));
+
+        assertThat(beeService.wake(groveId, beeId)).isEmpty();
+
+        verify(keeper, never()).release(any(), any(), any());
+        verifyNoInteractions(keeper);
+    }
+
+    @Test
+    void smoke_beeInAnotherGrove_isEmptyAndDoesNotSmoke() {
+        UUID beeId = UUID.randomUUID();
+        BeeEntity entity = beeEntityInAnotherGrove(beeId, BeeState.BUZZING);
+        BeeKeeper keeper = mock(BeeKeeper.class);
+        lenient().when(beeKeeperRegistry.get(BeeType.CLAUDE_CODE)).thenReturn(Optional.of(keeper));
+
+        assertThat(beeService.smoke(groveId, beeId)).isEmpty();
+
+        verify(beeRepository, never()).save(any());
+        verify(entity, never()).setState(any());
+        verifyNoInteractions(keeper);
     }
 
     @Test
@@ -260,7 +304,7 @@ class BeeServiceTest {
         when(beeRepository.findById(beeId)).thenReturn(Optional.of(entity));
         when(entity.toModel()).thenReturn(bee);
 
-        Optional<Bee> result = beeService.wake(beeId);
+        Optional<Bee> result = beeService.wake(groveId, beeId);
 
         assertThat(result).isPresent();
         assertThat(result.get().state()).isEqualTo(BeeState.HATCHING);
@@ -293,7 +337,7 @@ class BeeServiceTest {
                     return null;
                 });
 
-            beeService.wake(beeId);
+            beeService.wake(groveId, beeId);
 
             verify(keeper, timeout(500)).release(eq(bee), any(CommandRunner.class), eq(VM_WORKSPACE));
         }
@@ -317,7 +361,7 @@ class BeeServiceTest {
                     return null;
                 });
 
-            Optional<Bee> result = beeService.smoke(beeId);
+            Optional<Bee> result = beeService.smoke(groveId, beeId);
 
             assertThat(result).isPresent();
             assertThat(result.get().state()).isEqualTo(BeeState.SMOKED);
@@ -351,7 +395,7 @@ class BeeServiceTest {
                     return null;
                 });
 
-            beeService.smoke(beeId);
+            beeService.smoke(groveId, beeId);
 
             verify(keeper, timeout(500)).smoke(eq(bee), any(CommandRunner.class));
         }
@@ -377,7 +421,7 @@ class BeeServiceTest {
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
-            beeService.wake(beeId);
+            beeService.wake(groveId, beeId);
 
             tsm.verify(() -> TransactionSynchronizationManager.registerSynchronization(any()), never());
         }
@@ -404,7 +448,7 @@ class BeeServiceTest {
                     return null;
                 });
 
-            Optional<Bee> result = beeService.smoke(beeId);
+            Optional<Bee> result = beeService.smoke(groveId, beeId);
 
             assertThat(result.orElseThrow().state()).isEqualTo(BeeState.SMOKED);
         }
@@ -647,7 +691,7 @@ class BeeServiceTest {
                     return null;
                 });
 
-            beeService.wake(bee.id());
+            beeService.wake(bee.groveId(), bee.id());
 
             ArgumentCaptor<BeeStateChangedEvent> published =
                 ArgumentCaptor.forClass(BeeStateChangedEvent.class);
@@ -919,7 +963,7 @@ class BeeServiceTest {
 
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
-            assertThatThrownBy(() -> beeService.wake(bee.id()))
+            assertThatThrownBy(() -> beeService.wake(bee.groveId(), bee.id()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("container grove has no fruit workspace yet");
             tsm.verify(() -> TransactionSynchronizationManager.registerSynchronization(any()), never());
@@ -941,7 +985,7 @@ class BeeServiceTest {
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
             stubActiveTransaction(tsm, registered);
-            beeService.smoke(bee.id());
+            beeService.smoke(bee.groveId(), bee.id());
             CommandRunner after = stubCommandRunner();
 
             List.copyOf(registered).forEach(TransactionSynchronization::afterCommit);

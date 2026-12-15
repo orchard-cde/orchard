@@ -96,9 +96,13 @@ public class BeeService {
         return bee;
     }
 
+    private Optional<BeeEntity> findInGrove(UUID groveId, UUID beeId) {
+        return beeRepository.findById(beeId).filter(entity -> groveId.equals(entity.toModel().groveId()));
+    }
+
     @Transactional(readOnly = true)
-    public Optional<Bee> getBee(UUID beeId) {
-        return beeRepository.findById(beeId).map(BeeEntity::toModel);
+    public Optional<Bee> getBee(UUID groveId, UUID beeId) {
+        return findInGrove(groveId, beeId).map(BeeEntity::toModel);
     }
 
     @Transactional(readOnly = true)
@@ -109,8 +113,8 @@ public class BeeService {
     }
 
     @Transactional
-    public Optional<Bee> wake(UUID beeId) {
-        return beeRepository.findById(beeId).map(entity -> {
+    public Optional<Bee> wake(UUID groveId, UUID beeId) {
+        return findInGrove(groveId, beeId).map(entity -> {
             Bee bee = entity.toModel();
             if (bee.state() != BeeState.HIBERNATING) {
                 log.warn("Cannot wake bee {} in state {}", beeId, bee.state());
@@ -152,8 +156,8 @@ public class BeeService {
     }
 
     @Transactional
-    public Optional<Bee> smoke(UUID beeId) {
-        return beeRepository.findById(beeId).map(entity -> {
+    public Optional<Bee> smoke(UUID groveId, UUID beeId) {
+        return findInGrove(groveId, beeId).map(entity -> {
             Bee bee = entity.toModel();
             BeeState previousState = bee.state();
 

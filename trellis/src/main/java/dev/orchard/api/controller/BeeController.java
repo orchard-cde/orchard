@@ -46,7 +46,7 @@ public class BeeController {
     public ResponseEntity<BeeResponse> getBee(
             @PathVariable UUID groveId,
             @PathVariable UUID beeId) {
-        return beeService.getBee(beeId)
+        return beeService.getBee(groveId, beeId)
             .map(bee -> ResponseEntity.ok(BeeResponse.fromModel(bee)))
             .orElse(ResponseEntity.notFound().build());
     }
@@ -74,7 +74,7 @@ public class BeeController {
     public ResponseEntity<BeeResponse> wakeBee(
             @PathVariable UUID groveId,
             @PathVariable UUID beeId) {
-        return beeService.wake(beeId)
+        return beeService.wake(groveId, beeId)
             .map(bee -> ResponseEntity.ok(BeeResponse.fromModel(bee)))
             .orElse(ResponseEntity.notFound().build());
     }
@@ -83,7 +83,7 @@ public class BeeController {
     public ResponseEntity<BeeResponse> smokeBee(
             @PathVariable UUID groveId,
             @PathVariable UUID beeId) {
-        return beeService.smoke(beeId)
+        return beeService.smoke(groveId, beeId)
             .map(bee -> ResponseEntity.ok(BeeResponse.fromModel(bee)))
             .orElse(ResponseEntity.notFound().build());
     }

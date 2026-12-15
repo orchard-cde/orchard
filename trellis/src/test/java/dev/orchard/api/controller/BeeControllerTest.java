@@ -22,6 +22,7 @@ import java.util.UUID;
 import static org.hamcrest.Matchers.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -111,7 +112,7 @@ class BeeControllerTest {
     @Test
     void getBee_found() throws Exception {
         Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE));
-        when(beeService.getBee(beeId)).thenReturn(Optional.of(bee));
+        when(beeService.getBee(groveId, beeId)).thenReturn(Optional.of(bee));
 
         mockMvc.perform(get("/api/groves/{groveId}/bees/{beeId}", groveId, beeId)
                 .requestAttr("cultivatorId", cultivatorId))
@@ -121,7 +122,7 @@ class BeeControllerTest {
 
     @Test
     void getBee_notFound_returns404() throws Exception {
-        when(beeService.getBee(beeId)).thenReturn(Optional.empty());
+        when(beeService.getBee(groveId, beeId)).thenReturn(Optional.empty());
 
         mockMvc.perform(get("/api/groves/{groveId}/bees/{beeId}", groveId, beeId)
                 .requestAttr("cultivatorId", cultivatorId))
@@ -132,7 +133,7 @@ class BeeControllerTest {
     void wakeBee_found() throws Exception {
         Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE))
             .withState(BeeState.BUZZING);
-        when(beeService.wake(beeId)).thenReturn(Optional.of(bee));
+        when(beeService.wake(groveId, beeId)).thenReturn(Optional.of(bee));
 
         mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/wake", groveId, beeId)
                 .requestAttr("cultivatorId", cultivatorId))
@@ -144,12 +145,48 @@ class BeeControllerTest {
     void smokeBee_found() throws Exception {
         Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE))
             .withState(BeeState.SMOKED);
-        when(beeService.smoke(beeId)).thenReturn(Optional.of(bee));
+        when(beeService.smoke(groveId, beeId)).thenReturn(Optional.of(bee));
 
         mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/smoke", groveId, beeId)
                 .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.state").value("SMOKED"));
+    }
+
+    @Test
+    void getBee_beeOfAnotherGrove_returns404() throws Exception {
+        UUID foreignBeeId = UUID.randomUUID();
+        when(beeService.getBee(groveId, foreignBeeId)).thenReturn(Optional.empty());
+
+        mockMvc.perform(get("/api/groves/{groveId}/bees/{beeId}", groveId, foreignBeeId)
+                .requestAttr("cultivatorId", cultivatorId))
+            .andExpect(status().isNotFound());
+
+        verify(beeService).getBee(groveId, foreignBeeId);
+    }
+
+    @Test
+    void wakeBee_beeOfAnotherGrove_returns404() throws Exception {
+        UUID foreignBeeId = UUID.randomUUID();
+        when(beeService.wake(groveId, foreignBeeId)).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/wake", groveId, foreignBeeId)
+                .requestAttr("cultivatorId", cultivatorId))
+            .andExpect(status().isNotFound());
+
+        verify(beeService).wake(groveId, foreignBeeId);
+    }
+
+    @Test
+    void smokeBee_beeOfAnotherGrove_returns404() throws Exception {
+        UUID foreignBeeId = UUID.randomUUID();
+        when(beeService.smoke(groveId, foreignBeeId)).thenReturn(Optional.empty());
+
+        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/smoke", groveId, foreignBeeId)
+                .requestAttr("cultivatorId", cultivatorId))
+            .andExpect(status().isNotFound());
+
+        verify(beeService).smoke(groveId, foreignBeeId);
     }
 
     @Test
