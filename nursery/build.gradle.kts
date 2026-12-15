@@ -5,8 +5,7 @@ plugins {
 
 configurations.all {
     // AWS SDK service modules pull apache-client and netty-nio-client transitively.
-    // We use UrlConnectionHttpClient (smallest native-image surface), so exclude both
-    // to keep the classpath minimal and avoid HTTP-client ambiguity.
+    // We use UrlConnectionHttpClient, so exclude both to keep the classpath minimal and avoid HTTP-client ambiguity.
     exclude(group = "software.amazon.awssdk", module = "apache-client")
     exclude(group = "software.amazon.awssdk", module = "netty-nio-client")
 }
@@ -15,8 +14,7 @@ dependencies {
     api(project(":core"))
     api(project(":vine"))
 
-    // DevcontainerCliConfig is a Spring @ConfigurationProperties record with @ImportRuntimeHints.
-    // spring-context provides the annotation; spring-boot provides @ConfigurationProperties.
+    // DevcontainerCliConfig is a Spring @ConfigurationProperties record; spring-boot provides the annotation.
     // Versions resolved via the Spring Boot BOM applied in the root build.
     implementation("org.springframework.boot:spring-boot")
 

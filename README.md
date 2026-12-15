@@ -28,7 +28,7 @@ Orchard is a cloud development environment (CDE) platform that provisions ready-
 
 ### Prerequisites
 
-- Java 25+
+- Java 25+, with a Java 25 `java` on `PATH`: `trowel dev-server` runs orchard-server, fence and the gateway with `java -jar`
 - Docker & Docker Compose
 - QEMU for the seeded `qemu-local` provider instance, or a reachable docker or podman engine for the seeded `container` instance; the container provider builds groves on that engine with the devcontainer CLI (`npm install -g @devcontainers/cli@0.87.0`)
 
@@ -44,6 +44,14 @@ docker compose up -d postgres
 
 # Build the project
 ./gradlew build -x test
+
+# Install the orchard-server jar (and the native trowel) into ~/.orchard/bin
+./gradlew install
+
+# Or install only the server jar
+./gradlew :trellis:bootJar
+mkdir -p ~/.orchard/bin
+cp trellis/build/libs/trellis-<version>.jar ~/.orchard/bin/orchard-server.jar
 
 # Start the dev server — runs orchard core (:17778) + the Canopy UI BFF (:17777)
 trowel dev-server start        # open http://localhost:17777
@@ -102,14 +110,19 @@ java -jar trowel/build/libs/trowel-0.1.0-SNAPSHOT-all.jar grove list
 java -jar trowel/build/libs/trowel-0.1.0-SNAPSHOT-all.jar grove connect <grove-id>
 ```
 
-## Download Native Binaries
+## Downloads
 
-Pre-built native binaries are available for each [release](https://github.com/orchard-cde/orchard/releases):
+Pre-built artifacts are available for each [release](https://github.com/orchard-cde/orchard/releases):
 
-| Binary | linux-amd64 | linux-arm64 |
+| Artifact | linux-amd64 | linux-arm64 |
 |---|---|---|
-| **orchard-server** | `orchard-server-linux-amd64.tar.gz` | `orchard-server-linux-arm64.tar.gz` |
-| **trowel** | `trowel-linux-amd64.tar.gz` | `trowel-linux-arm64.tar.gz` |
+| **trowel** (native binary) | `trowel-linux-amd64.tar.gz` | `trowel-linux-arm64.tar.gz` |
+
+| Artifact | File | Requires |
+|---|---|---|
+| **orchard-server** (jar) | `orchard-server-<version>.jar` | Java 25 |
+
+`trowel dev-server start` looks for the server jar at `~/.orchard/bin/orchard-server.jar`.
 
 macOS binaries are not published yet ([#146](https://github.com/orchard-cde/orchard/issues/146)).
 On macOS, build from source with `./gradlew :trowel:fatJar` (see [Using the CLI](#using-the-cli-trowel)).

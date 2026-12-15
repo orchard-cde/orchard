@@ -60,7 +60,7 @@ public class DevServerCommand implements Callable<Integer> {
     }
 
     static Path serverBinary() {
-        return orchardHome().resolve("bin").resolve("orchard-server");
+        return orchardHome().resolve("bin").resolve("orchard-server.jar");
     }
 
     static Path uiPidFile() {
@@ -191,15 +191,18 @@ public class DevServerCommand implements Callable<Integer> {
                 }
 
                 Path coreBinary = serverBinary();
-                if (!Files.isExecutable(coreBinary)) {
-                    System.err.println("Orchard server binary not found at: " + coreBinary);
+                if (!Files.isRegularFile(coreBinary) || !Files.isReadable(coreBinary)) {
+                    System.err.println("Orchard server JAR not found at: " + coreBinary);
                     System.err.println();
                     System.err.println("Build it from source with:");
-                    System.err.println("  ./gradlew :trellis:nativeCompile");
+                    System.err.println("  ./gradlew :trellis:bootJar");
                     System.err.println();
                     System.err.println("Then install it:");
                     System.err.println("  mkdir -p " + coreBinary.getParent());
-                    System.err.println("  cp trellis/build/native/nativeCompile/orchard-server " + coreBinary);
+                    System.err.println("  cp trellis/build/libs/trellis-<version>.jar " + coreBinary);
+                    System.err.println();
+                    System.err.println("Or build and install it in one step with:");
+                    System.err.println("  ./gradlew install");
                     return 1;
                 }
 
@@ -278,9 +281,11 @@ public class DevServerCommand implements Callable<Integer> {
             }
         }
 
-        ArrayList<String> buildCommand(Path binary) {
+        ArrayList<String> buildCommand(Path jar) {
             var command = new ArrayList<String>();
-            command.add(binary.toString());
+            command.add("java");
+            command.add("-jar");
+            command.add(jar.toString());
             command.add("--spring.profiles.active=devserver");
             command.add("--server.port=" + corePort);
             command.add("--orchard.gateway.ssh-port=" + gatewaySshPort);
@@ -352,7 +357,13 @@ public class DevServerCommand implements Callable<Integer> {
                 client.setDefaultProvider(instance.get().id());
                 System.out.println("  default provider instance: " + name);
             } catch (Exception e) {
-                System.out.println("  could not select the default provider instance: " + e.getMessage());
+                String message = e.getMessage();
+                if (message != null
+                    && (message.startsWith("Server returned 401") || message.startsWith("Server returned 403"))) {
+                    System.out.println("  --provider needs a login: run trowel login, then trowel provider default " + name);
+                    return;
+                }
+                System.out.println("  could not select the default provider instance: " + message);
             }
         }
 

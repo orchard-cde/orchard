@@ -3,7 +3,6 @@ package dev.orchard.trellis.websocket;
 import dev.orchard.nursery.event.FruitProgressEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
@@ -21,7 +20,6 @@ import org.springframework.stereotype.Component;
  * cause a Fruit grow to fail.
  */
 @Component
-@RegisterReflectionForBinding(FruitProgressEvent.class)
 public class FruitProgressBroadcaster {
 
     private static final Logger log = LoggerFactory.getLogger(FruitProgressBroadcaster.class);

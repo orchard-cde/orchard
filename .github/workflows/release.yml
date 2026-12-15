@@ -15,10 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS arm64 is intentionally omitted: GraalVM native-image of the Spring Boot
-        # orchard-server peaks at ~11 GB RSS, which does not fit GitHub's standard macOS
-        # runner (~7 GB), and larger runners are billed. macOS binaries are produced
-        # out-of-band until a self-hosted/larger Mac runner is available.
+        # The matrix builds the native trowel for Linux only; macOS binaries are not
+        # published yet (see the README).
         include:
           - label: linux-amd64
             runner: ubuntu-latest
@@ -48,13 +46,20 @@ jobs:
         run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build native images
-        run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :trellis:nativeCompile :trowel:nativeCompile
+        run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :trowel:nativeCompile
 
       # The jars are architecture-independent; one leg builds them so the merged
       # download never holds two files with the same name.
-      - name: Build fence, gateway and trowel jars
+      - name: Build orchard-server, fence, gateway and trowel jars
         if: matrix.arch == 'amd64'
-        run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :fence:bootJar :gateway:bootJar :trowel:fatJar
+        run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :trellis:bootJar :fence:bootJar :gateway:bootJar :trowel:fatJar
+
+      - name: Check orchard-server jar version
+        if: matrix.arch == 'amd64'
+        run: |
+          unzip -p trellis/build/libs/trellis-${{ steps.version.outputs.version }}.jar META-INF/build-info.properties \
+            | grep -Fx "build.version=${{ steps.version.outputs.version }}"
+          echo "orchard-server jar carries the tag version"
 
       - name: Smoke test trowel
         run: |
@@ -66,20 +71,10 @@ jobs:
           file $BIN
           $BIN --help
 
-      - name: Smoke test orchard-server
-        run: |
-          echo "=== orchard-server binary verification ==="
-          file trellis/build/native/nativeCompile/orchard-server
-          strings trellis/build/native/nativeCompile/orchard-server | grep -q "${{ steps.version.outputs.version }}" && echo "Version string found in binary"
-
       - name: Package artifacts
         run: |
           mkdir -p artifacts
           cd artifacts
-
-          cp ../trellis/build/native/nativeCompile/orchard-server .
-          tar czf orchard-server-${{ matrix.os }}-${{ matrix.arch }}.tar.gz orchard-server
-          rm orchard-server
 
           cp ../trowel/build/native/nativeCompile/trowel .
           tar czf trowel-${{ matrix.os }}-${{ matrix.arch }}.tar.gz trowel
@@ -88,6 +83,7 @@ jobs:
       - name: Package jars
         if: matrix.arch == 'amd64'
         run: |
+          cp trellis/build/libs/trellis-${{ steps.version.outputs.version }}.jar artifacts/orchard-server-${{ steps.version.outputs.version }}.jar
           cp fence/build/libs/fence-${{ steps.version.outputs.version }}.jar artifacts/
           cp gateway/build/libs/gateway-${{ steps.version.outputs.version }}.jar artifacts/
           cp trowel/build/libs/trowel-${{ steps.version.outputs.version }}-all.jar artifacts/
@@ -122,7 +118,7 @@ jobs:
       - name: Checksum artifacts
         run: |
           ls -la
-          for jar in fence-*.jar gateway-*.jar trowel-*-all.jar; do unzip -tq "$jar"; done
+          for jar in orchard-server-*.jar fence-*.jar gateway-*.jar trowel-*-all.jar; do unzip -tq "$jar"; done
           sha256sum *.tar.gz *.jar | tee checksums-sha256.txt
 
       - name: Create GitHub Release
@@ -130,10 +126,9 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            orchard-server-linux-amd64.tar.gz
-            orchard-server-linux-arm64.tar.gz
             trowel-linux-amd64.tar.gz
             trowel-linux-arm64.tar.gz
+            orchard-server-*.jar
             fence-*.jar
             gateway-*.jar
             trowel-*-all.jar

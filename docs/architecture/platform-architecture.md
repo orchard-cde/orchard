@@ -53,6 +53,8 @@ graph TD
 
 **Key**: Solid arrows are compile-time module dependencies. Dashed arrows are runtime network communication. `api/` is not a separate module — its controllers/services/DTOs live at `trellis/src/main/java/dev/orchard/api/`. `fence` and `gateway` are standalone Spring Boot apps with no compile-time dependency from `trellis`; `gateway` reaches both over HTTP at runtime. Canopy is a separate Next.js application in the [`orchard-cde/orchard-ui`](https://github.com/orchard-cde/orchard-ui) repository.
 
+**Packaging**: Trellis ships as a Spring Boot jar (`orchard-server-<version>.jar`, built by `:trellis:bootJar`, run with Java 25), as do `fence` and `gateway`. Trowel ships as a native binary (`:trowel:nativeCompile`) and as a fat jar.
+
 ---
 
 ## 1. Client-Server Communication
@@ -291,7 +293,7 @@ A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.
 | `nursery` | `ProviderConfigurations` (binds the map to the type's config record via `bind(type, map)`; `configClass(type)` names the record), `ProviderFactory` (builds a `GroveProvider` from an instance), `ProviderInstanceRegistry` (instances by UUID; builds providers lazily; closes a displaced provider after the grace period of §2.2) |
 | `harvest` | `ProviderConfigSerializer` (config map to and from the JSON column) |
 | `roots` | table `provider_instances` (V1), `ProviderInstanceEntity` (config stored as JSON), `ProviderInstanceRepository` |
-| `trellis` | `ProviderInstanceService` (the only writer of repository and registry), `ProviderInstanceController`, `ProviderInstanceBootstrap` (`config`, seeding), `ProviderInstanceChangedEvent` event consumed by `GroveReconciler`, `ProviderReflectionConfig` (native-image hints) |
+| `trellis` | `ProviderInstanceService` (the only writer of repository and registry), `ProviderInstanceController`, `ProviderInstanceBootstrap` (`config`, seeding), `ProviderInstanceChangedEvent` event consumed by `GroveReconciler` |
 | `trowel` | `OrchardClient` provider methods, `ProviderOptions` (typed per-type options), `trowel provider` |
 
 **Endpoints** (`/api/nursery/providers`; authenticated like every `/api/**` route, enforced by the security chain, not by the handlers):

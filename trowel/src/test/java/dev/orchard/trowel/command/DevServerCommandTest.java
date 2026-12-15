@@ -48,6 +48,51 @@ class DevServerCommandTest {
         System.setProperty("user.home", originalHome);
     }
 
+    private static final String FAKE_SERVER_SOURCE = """
+            import java.nio.file.Files;
+            import java.nio.file.Path;
+
+            public final class FakeServerMain {
+                public static void main(String[] args) throws Exception {
+                    Path jar = Path.of(FakeServerMain.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+                    Files.createFile(jar.resolveSibling("core-ran"));
+                    System.out.println("fake");
+                }
+            }
+            """;
+
+    private static Path fakeServerJar(Path bin) throws java.io.IOException {
+        Path classes = Files.createDirectories(bin.resolveSibling("fake-server-classes"));
+        Path source = classes.resolve("FakeServerMain.java");
+        Files.writeString(source, FAKE_SERVER_SOURCE);
+        var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        assertThat(compiler).as("these tests compile a fake server and need a JDK, not a JRE").isNotNull();
+        int compiled = compiler.run(null, null, null, "--release", "11", "-d", classes.toString(), source.toString());
+        assertThat(compiled).as("fake server compilation").isZero();
+
+        Path jar = bin.resolve("orchard-server.jar");
+        var manifest = new java.util.jar.Manifest();
+        manifest.getMainAttributes().put(java.util.jar.Attributes.Name.MANIFEST_VERSION, "1.0");
+        manifest.getMainAttributes().put(java.util.jar.Attributes.Name.MAIN_CLASS, "FakeServerMain");
+        try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar), manifest)) {
+            out.putNextEntry(new java.util.jar.JarEntry("FakeServerMain.class"));
+            out.write(Files.readAllBytes(classes.resolve("FakeServerMain.class")));
+            out.closeEntry();
+        }
+        return jar;
+    }
+
+    private static boolean markerAppearsWithin(Path marker, java.time.Duration wait) throws InterruptedException {
+        long deadline = System.nanoTime() + wait.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (Files.exists(marker)) {
+                return true;
+            }
+            Thread.sleep(50);
+        }
+        return Files.exists(marker);
+    }
+
     private int execute(String... args) {
         return new CommandLine(new Trowel()).execute(args);
     }
@@ -94,8 +139,11 @@ class DevServerCommandTest {
 
         assertThat(exitCode).isEqualTo(1);
         String errOutput = errContent.toString();
-        assertThat(errOutput).contains("server binary not found");
-        assertThat(errOutput).contains("./gradlew :trellis:nativeCompile");
+        assertThat(errOutput).contains("server JAR not found");
+        assertThat(errOutput).contains("./gradlew :trellis:bootJar");
+        assertThat(errOutput).contains("./gradlew install");
+        assertThat(errOutput).contains("orchard-server.jar");
+        assertThat(errOutput).doesNotContain("nativeCompile");
     }
 
     @Test
@@ -233,7 +281,7 @@ class DevServerCommandTest {
         DevServerCommand.Start start = new DevServerCommand.Start();
         start.setCultivatorIdForTest("4fbe48ac-dcfd-41ac-a817-6b400e2b34ec");
 
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server"));
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
 
         assertThat(cmd).contains("--orchard.dev.default-cultivator-id=4fbe48ac-dcfd-41ac-a817-6b400e2b34ec");
     }
@@ -243,7 +291,7 @@ class DevServerCommandTest {
         DevServerCommand.Start start = new DevServerCommand.Start();
         start.setCultivatorIdForTest(null);
 
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server"));
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
 
         assertThat(cmd).noneMatch(a -> a.startsWith("--orchard.dev.default-cultivator-id="));
     }
@@ -253,8 +301,9 @@ class DevServerCommandTest {
         DevServerCommand.Start start = new DevServerCommand.Start();
         start.setCultivatorIdForTest(null);
 
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server"));
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
 
+        assertThat(cmd.subList(0, 3)).containsExactly("java", "-jar", "/bin/orchard-server.jar");
         assertThat(cmd).contains("--server.port=17778");
     }
 
@@ -264,7 +313,7 @@ class DevServerCommandTest {
         start.setCultivatorIdForTest(null);
         start.setCorePortForTest(9001);
 
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server"));
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
 
         assertThat(cmd).contains("--server.port=9001");
     }
@@ -329,10 +378,7 @@ class DevServerCommandTest {
     void start_failedUiResolve_leavesNoCoreProcess() throws Exception {
         Path bin = tempDir.resolve(".orchard").resolve("bin");
         Files.createDirectories(bin);
-        Path core = bin.resolve("orchard-server");
-        Path ranMarker = tempDir.resolve("CORE_RAN");
-        Files.writeString(core, "#!/bin/sh\ntouch '" + ranMarker + "'\nsleep 60\n");
-        core.toFile().setExecutable(true, false);
+        fakeServerJar(bin);
         // fence.jar and gateway.jar must exist for auth mode (default) to pass the
         // binary checks and reach the UI-resolve failure path being exercised here.
         Files.writeString(bin.resolve("fence.jar"), "");
@@ -343,7 +389,9 @@ class DevServerCommandTest {
             assertThat(exit).isEqualTo(1);
             Path corePid = tempDir.resolve(".orchard").resolve("run").resolve("orchard-server.pid");
             assertThat(Files.exists(corePid)).isFalse();
-            assertThat(Files.exists(ranMarker)).isFalse();
+            assertThat(markerAppearsWithin(bin.resolve("core-ran"), java.time.Duration.ofMillis(1500)))
+                .as("a launched core JVM would have written its marker by now")
+                .isFalse();
         } finally {
             System.clearProperty("orchard.ui.releaseBase");
         }
@@ -450,9 +498,7 @@ class DevServerCommandTest {
     void start_failsWhenFenceJarNotFound() throws Exception {
         Path bin = tempDir.resolve(".orchard").resolve("bin");
         Files.createDirectories(bin);
-        Path core = bin.resolve("orchard-server");
-        Files.writeString(core, "#!/bin/sh\necho fake\n");
-        core.toFile().setExecutable(true, false);
+        fakeServerJar(bin);
         // No fence.jar created -> should fail with fence JAR error
 
         int exitCode = execute("dev-server", "start");
@@ -469,7 +515,7 @@ class DevServerCommandTest {
         start.setCorePortForTest(17778);
         start.noAuth = true;
 
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server"));
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
 
         assertThat(cmd).contains("--orchard.security.oauth2.enabled=false");
         assertThat(cmd).noneMatch(a -> a.contains("issuer-uri"));
@@ -481,7 +527,7 @@ class DevServerCommandTest {
         start.setCultivatorIdForTest(null);
         start.setCorePortForTest(17778);
 
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server"));
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
 
         assertThat(cmd).contains("--spring.security.oauth2.resourceserver.jwt.issuer-uri=http://localhost:17779");
     }
@@ -493,7 +539,7 @@ class DevServerCommandTest {
         start.setCorePortForTest(17778);
         start.setFencePortForTest(8888);
 
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server"));
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
 
         assertThat(cmd).contains("--spring.security.oauth2.resourceserver.jwt.issuer-uri=http://localhost:8888");
     }
@@ -729,9 +775,7 @@ class DevServerCommandTest {
     void start_failsWhenGatewayJarNotFound() throws Exception {
         Path bin = tempDir.resolve(".orchard").resolve("bin");
         Files.createDirectories(bin);
-        Path core = bin.resolve("orchard-server");
-        Files.writeString(core, "#!/bin/sh\necho fake\n");
-        core.toFile().setExecutable(true, false);
+        fakeServerJar(bin);
         Files.writeString(bin.resolve("fence.jar"), "");
 
         int exitCode = execute("dev-server", "start");
@@ -745,24 +789,21 @@ class DevServerCommandTest {
     void start_noAuth_skipsGatewayAndSaysSo() throws Exception {
         Path bin = tempDir.resolve(".orchard").resolve("bin");
         Files.createDirectories(bin);
-        Path core = bin.resolve("orchard-server");
-        Files.writeString(core, "#!/bin/sh\necho fake\n");
-        core.toFile().setExecutable(true, false);
+        fakeServerJar(bin);
         // No fence.jar/gateway.jar needed: --no-auth skips both checks.
 
         int exitCode = execute("dev-server", "start", "--no-auth", "--foreground");
 
         assertThat(exitCode).isZero();
         assertThat(outContent.toString()).contains("Skipping gateway");
+        assertThat(Files.exists(bin.resolve("core-ran"))).isTrue();
     }
 
     @Test
     void start_noGatewayAlone_skipsGatewayAndSaysSo() throws Exception {
         Path bin = tempDir.resolve(".orchard").resolve("bin");
         Files.createDirectories(bin);
-        Path core = bin.resolve("orchard-server");
-        Files.writeString(core, "#!/bin/sh\necho fake\n");
-        core.toFile().setExecutable(true, false);
+        fakeServerJar(bin);
         // fence.jar is still required: --no-gateway alone leaves auth enabled. It's a
         // dummy (not a real jar), so fence startup fails fast after the skip message
         // is printed - that failure isn't what this test is about.
@@ -778,9 +819,7 @@ class DevServerCommandTest {
     void start_noGatewayOption_parsesWithoutError() throws Exception {
         Path bin = tempDir.resolve(".orchard").resolve("bin");
         Files.createDirectories(bin);
-        Path core = bin.resolve("orchard-server");
-        Files.writeString(core, "#!/bin/sh\necho fake\n");
-        core.toFile().setExecutable(true, false);
+        fakeServerJar(bin);
 
         int exitCode = execute("dev-server", "start", "--no-auth", "--no-gateway", "--foreground");
 
@@ -857,7 +896,7 @@ class DevServerCommandTest {
         start.setCultivatorIdForTest(null);
         new CommandLine(start).parseArgs("--provider", provider);
 
-        assertThat(start.buildCommand(Path.of("/bin/orchard-server")))
+        assertThat(start.buildCommand(Path.of("/bin/orchard-server.jar")))
             .noneMatch(arg -> arg.startsWith("--orchard.nursery.provider"));
     }
 
@@ -866,7 +905,7 @@ class DevServerCommandTest {
         DevServerCommand.Start start = new DevServerCommand.Start();
         start.setGatewaySshPortForTest(12222);
 
-        assertThat(start.buildCommand(Path.of("/bin/orchard-server")))
+        assertThat(start.buildCommand(Path.of("/bin/orchard-server.jar")))
             .contains("--orchard.gateway.ssh-port=12222");
     }
 
@@ -947,6 +986,20 @@ class DevServerCommandTest {
             .contains("connect needs a registered key: run trowel login, then trowel ssh-key add");
         var config = dev.orchard.trowel.config.ConfigLoader.load();
         assertThat(config == null || config.targets().values().stream().allMatch(t -> t.sshKey() == null)).isTrue();
+    }
+
+    @Test
+    void selectDefaultProvider_unauthorized_printsLoginHint() throws Exception {
+        var client = org.mockito.Mockito.mock(dev.orchard.trowel.client.OrchardClient.class);
+        org.mockito.Mockito.when(client.listProviders())
+            .thenThrow(new java.io.IOException("Server returned 401: "));
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        start.provider = "container";
+
+        start.selectDefaultProvider(client);
+
+        assertThat(outContent.toString())
+            .contains("  --provider needs a login: run trowel login, then trowel provider default container");
     }
 
     private static void saveActiveTarget(String server) throws java.io.IOException {

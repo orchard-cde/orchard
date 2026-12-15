@@ -7,7 +7,6 @@ import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.ShellQuote;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.aot.hint.annotation.RegisterReflectionForBinding;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -25,7 +24,6 @@ import java.util.function.Consumer;
  * field. We parse the outcome line for the result and pass every line through to a
  * Consumer for callers who want to derive progress events.
  */
-@RegisterReflectionForBinding({DevcontainerCliResult.class, CliError.class, DevcontainerCli.Outcome.class})
 public class DevcontainerCli {
 
     private static final Logger log = LoggerFactory.getLogger(DevcontainerCli.class);
