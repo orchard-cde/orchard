@@ -4,6 +4,9 @@ import dev.orchard.api.service.GroveService;
 import dev.orchard.core.model.Grove;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.core.convert.ConversionException;
+import org.springframework.core.convert.ConversionService;
+import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
@@ -19,6 +22,9 @@ import java.util.UUID;
 @Component
 public class GroveOwnershipInterceptor implements HandlerInterceptor {
 
+    private static final String GROVE_ID = "groveId";
+    private static final ConversionService CONVERSION = DefaultConversionService.getSharedInstance();
+
     private final GroveService groveService;
 
     public GroveOwnershipInterceptor(GroveService groveService) {
@@ -30,29 +36,25 @@ public class GroveOwnershipInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         Map<String, String> variables =
             (Map<String, String>) request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
-        UUID groveId = parse(variables == null ? null : variables.get("groveId"));
-        if (groveId == null) {
+        if (variables == null || variables.isEmpty()) {
+            return true;
+        }
+        String raw = variables.get(GROVE_ID);
+        UUID groveId;
+        try {
+            groveId = raw == null ? null : CONVERSION.convert(raw, UUID.class);
+        } catch (ConversionException e) {
+            // Controller binding uses the same conversion, fails too and answers 400.
             return true;
         }
         UUID caller = CurrentCultivatorResolver.require(request);
-        boolean owned = groveService.getGrove(groveId)
+        boolean owned = groveId != null && groveService.getGrove(groveId)
             .map(Grove::cultivatorId)
             .filter(caller::equals)
             .isPresent();
         if (!owned) {
-            throw new NoSuchElementException("Grove not found: " + groveId);
+            throw new NoSuchElementException("Grove not found: " + (groveId != null ? groveId : raw));
         }
         return true;
-    }
-
-    private static UUID parse(String value) {
-        if (value == null) {
-            return null;
-        }
-        try {
-            return UUID.fromString(value);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
     }
 }

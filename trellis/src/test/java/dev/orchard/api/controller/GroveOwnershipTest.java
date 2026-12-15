@@ -13,6 +13,7 @@ import dev.orchard.trellis.config.WebConfig;
 import dev.orchard.trellis.security.GroveOwnershipInterceptor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -26,12 +27,14 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
+import java.net.URI;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -131,7 +134,7 @@ class GroveOwnershipTest {
             case "clearGrove" -> verify(groveService).clearGrove(GROVE.id());
             case "stopGrove" -> verify(groveService).stopGrove(GROVE.id());
             case "startGrove" -> verify(groveService).startGrove(GROVE.id());
-            case "createBee" -> verify(beeService).attachBee(any(), any(), any());
+            case "createBee" -> verify(beeService).attachBee(eq(GROVE.id()), eq(OWNER), any());
             case "listBees", "swarmStatus" -> verify(beeService).listBees(GROVE.id());
             case "getBee" -> verify(beeService).getBee(BEE);
             case "removeBee" -> verify(beeService).removeBee(GROVE.id(), BEE);
@@ -196,6 +199,49 @@ class GroveOwnershipTest {
 
         assertThat(status).isNotIn(401, 404);
         verifyControllerReached(route);
+    }
+
+    static List<Arguments> paddedRoutes() {
+        return routes().stream()
+            .flatMap(route -> java.util.stream.Stream.of("%20{id}", "{id}%20", "%09{id}")
+                .map(padding -> Arguments.of(route, padding)))
+            .toList();
+    }
+
+    private MockHttpServletRequestBuilder paddedRequest(Route route, String padding, UUID caller) {
+        String paddedId = padding.replace("{id}", GROVE.id().toString());
+        String path = route.path().replace("{g}", paddedId).replace("{b}", BEE.toString());
+        MockHttpServletRequestBuilder builder = MockMvcRequestBuilders.request(route.method(), URI.create(path));
+        builder.requestAttr("cultivatorId", caller);
+        if (route.body() != null) {
+            builder.contentType(MediaType.APPLICATION_JSON).content(route.body());
+        }
+        return builder;
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @MethodSource("paddedRoutes")
+    void paddedGroveId_fromNonOwner_gets404(Route route, String padding) throws Exception {
+        ownedGrove();
+        stubControllersToSucceed();
+
+        mockMvc.perform(paddedRequest(route, padding, OTHER))
+            .andExpect(status().isNotFound());
+
+        verify(groveService).getGrove(GROVE.id());
+        verifyNoMoreInteractions(groveService, beeService, gatewayGroveService, secretService, registry, sseRegistry);
+    }
+
+    @Test
+    void paddedGroveId_fromOwner_isNotBlocked() throws Exception {
+        ownedGrove();
+        stubControllersToSucceed();
+        Route route = new Route("getBee", HttpMethod.GET, "/api/groves/{g}/bees/{b}");
+
+        mockMvc.perform(paddedRequest(route, "%20{id}", OWNER))
+            .andExpect(status().isOk());
+
+        verify(beeService).getBee(BEE);
     }
 
     @Test
