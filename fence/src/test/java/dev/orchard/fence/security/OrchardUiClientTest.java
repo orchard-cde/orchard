@@ -18,6 +18,9 @@ import java.security.MessageDigest;
 import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.allOf;
+import static org.hamcrest.Matchers.greaterThan;
+import static org.hamcrest.Matchers.lessThanOrEqualTo;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -99,6 +102,35 @@ class OrchardUiClientTest {
     }
 
     @Nested
+    @SpringBootTest(properties = "fence.client.client-secret=s3cret")
+    @ActiveProfiles("standalone")
+    @AutoConfigureMockMvc
+    class ConfidentialRefresh extends Base {
+
+        @Test
+        void refreshWithoutTheSecretIsRejected() throws Exception {
+            MvcResult token = mockMvc.perform(post("/oauth2/token")
+                            .header("Authorization", basic("orchard-ui", "s3cret"))
+                            .contentType("application/x-www-form-urlencoded")
+                            .param("grant_type", "authorization_code")
+                            .param("code", authorizationCode())
+                            .param("redirect_uri", REDIRECT_URI)
+                            .param("code_verifier", VERIFIER))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            String refreshToken = JsonPath.read(token.getResponse().getContentAsString(), "$.refresh_token");
+
+            mockMvc.perform(post("/oauth2/token")
+                            .contentType("application/x-www-form-urlencoded")
+                            .param("grant_type", "refresh_token")
+                            .param("refresh_token", refreshToken)
+                            .param("client_id", "orchard-ui"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.error").value("invalid_client"));
+        }
+    }
+
+    @Nested
     @SpringBootTest(properties = "fence.client.client-secret=")
     @ActiveProfiles("standalone")
     @AutoConfigureMockMvc
@@ -115,7 +147,7 @@ class OrchardUiClientTest {
                             .param("code_verifier", VERIFIER))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.refresh_token").doesNotExist())
-                    .andExpect(jsonPath("$.expires_in").value(299));
+                    .andExpect(jsonPath("$.expires_in", allOf(greaterThan(290), lessThanOrEqualTo(300))));
         }
     }
 

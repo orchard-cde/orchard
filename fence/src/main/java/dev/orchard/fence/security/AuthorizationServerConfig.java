@@ -36,9 +36,9 @@ public class AuthorizationServerConfig {
         OAuth2AuthorizationServerConfigurer authorizationServerConfigurer =
                 new OAuth2AuthorizationServerConfigurer();
 
-        // trowel-cli and orchard-ui are public clients (no client secret) and can't
-        // authenticate via any of Spring Authorization Server's built-in methods; the device
-        // authorization, device-code and refresh-token requests only ever carry a client_id.
+        // trowel-cli is always a public client, and orchard-ui is one unless a client secret
+        // is configured; neither can use a built-in authentication method, because their
+        // device-authorization, device-code and refresh-token requests only carry a client_id.
         PublicClientAuthenticationConverter publicClientAuthenticationConverter =
                 new PublicClientAuthenticationConverter(
                         authorizationServerSettings.getDeviceAuthorizationEndpoint(),
