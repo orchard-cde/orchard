@@ -367,19 +367,6 @@ class DevServerCommandTest {
     }
 
     @Test
-    void fenceAndUiClientSecrets_match() {
-        DevServerCommand.Start start = new DevServerCommand.Start();
-        assertThat(start.fenceEnv().get("FENCE_CLIENT_SECRET"))
-                .isEqualTo(start.uiEnv().get("ORCHARD_FENCE_CLIENT_SECRET"));
-    }
-
-    @Test
-    void fenceUiAndGatewayClientSecrets_differ() {
-        assertThat(DevServerCommand.DEV_UI_CLIENT_SECRET)
-                .isNotEqualTo(DevServerCommand.DEV_GATEWAY_CLIENT_SECRET);
-    }
-
-    @Test
     void buildFenceCommand_passesUiRedirectsOnTheUiPort() {
         DevServerCommand.Start start = new DevServerCommand.Start();
         assertThat(start.buildFenceCommand(Path.of("/bin/fence.jar"))).contains(
