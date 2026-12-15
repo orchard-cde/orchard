@@ -114,7 +114,7 @@ Canopy is a **separate Next.js application** in the [`orchard-cde/orchard-ui`](h
 
 **REST API** — Same `/api/*` endpoints as Trowel, for CRUD operations.
 
-**Authentication**: Same `X-Cultivator-Id` header as Trowel in dev mode. Configured via environment variables:
+**Authentication**: Under `trowel dev-server`, the UI signs users in through fence (authorization code with PKCE; the `orchard-ui` client is confidential, authenticating with a dev-only client secret that selects its registration and protects nothing). With `--no-auth`, fence is not started and the UI talks to core directly. In dev mode the `X-Cultivator-Id` header is the same as Trowel's. Configured via environment variables:
 - `NEXT_PUBLIC_API_URL` — Trellis backend URL (defaults to `http://localhost:8080`)
 - `NEXT_PUBLIC_CULTIVATOR_ID` — Dev-mode cultivator UUID
 

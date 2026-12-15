@@ -10,6 +10,8 @@ import org.springframework.security.oauth2.server.authorization.client.Registere
 import org.springframework.security.oauth2.server.authorization.settings.ClientSettings;
 import org.springframework.security.oauth2.server.authorization.settings.TokenSettings;
 
+import org.springframework.util.StringUtils;
+
 import java.util.UUID;
 
 @Configuration
@@ -20,9 +22,8 @@ public class RegisteredClientRepositoryConfig {
             FenceClientProperties clientProperties,
             FenceGatewayClientProperties gatewayClientProperties) {
 
-        // Both clients are public (no client secret): trowel-cli is a CLI that can't
-        // safely hold a secret, and orchard-ui runs entirely in the browser. Neither
-        // can authenticate with CLIENT_SECRET_BASIC, so both use NONE.
+        // trowel-cli is always public: a CLI can't safely hold a secret. orchard-ui is
+        // confidential when a client secret is configured and public when it is blank.
         RegisteredClient trowelCli = RegisteredClient.withId(UUID.randomUUID().toString())
                 .clientId("trowel-cli")
                 .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
@@ -35,21 +36,30 @@ public class RegisteredClientRepositoryConfig {
                 .tokenSettings(rotatingRefreshTokens())
                 .build();
 
-        RegisteredClient orchardUi = RegisteredClient.withId(UUID.randomUUID().toString())
+        boolean confidential = StringUtils.hasText(clientProperties.getClientSecret());
+        RegisteredClient.Builder orchardUiBuilder = RegisteredClient.withId(UUID.randomUUID().toString())
                 .clientId(clientProperties.getClientId())
-                .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
                 .authorizationGrantType(AuthorizationGrantType.AUTHORIZATION_CODE)
                 .authorizationGrantType(AuthorizationGrantType.REFRESH_TOKEN)
                 .redirectUri(clientProperties.getRedirectUri())
+                .postLogoutRedirectUri(clientProperties.getPostLogoutRedirectUri())
                 .scope("openid")
                 .scope("profile")
                 .scope("email")
                 .clientSettings(ClientSettings.builder()
                         .requireAuthorizationConsent(false)
                         .requireProofKey(true)
-                        .build())
-                .tokenSettings(rotatingRefreshTokens())
-                .build();
+                        .build());
+        if (confidential) {
+            orchardUiBuilder
+                    .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                    .clientSecret("{noop}" + clientProperties.getClientSecret());
+        } else {
+            orchardUiBuilder
+                    .clientAuthenticationMethod(ClientAuthenticationMethod.NONE)
+                    .tokenSettings(rotatingRefreshTokens());
+        }
+        RegisteredClient orchardUi = orchardUiBuilder.build();
 
         // Confidential client: the SSH gateway authenticates with client_id +
         // client_secret (CLIENT_SECRET_BASIC) to mint its own client_credentials

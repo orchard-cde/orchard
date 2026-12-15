@@ -338,10 +338,53 @@ class DevServerCommandTest {
     }
 
     @Test
-    void uiEnv_pointsAtCorePort() {
+    void uiEnv_carriesCoreIssuerAndSecret() {
         DevServerCommand.Start start = new DevServerCommand.Start();
         start.setCorePortForTest(17778);
-        assertThat(start.uiEnv()).containsEntry("ORCHARD_CORE_BASE_URL", "http://localhost:17778");
+        assertThat(start.uiEnv()).containsOnly(
+                java.util.Map.entry("ORCHARD_CORE_BASE_URL", "http://localhost:17778"),
+                java.util.Map.entry("ORCHARD_FENCE_ISSUER_URI", "http://localhost:17779"),
+                java.util.Map.entry("ORCHARD_FENCE_CLIENT_SECRET", "orchard-dev-ui-secret"));
+
+        start.setFencePortForTest(4444);
+        assertThat(start.uiEnv()).containsEntry("ORCHARD_FENCE_ISSUER_URI", "http://localhost:4444");
+    }
+
+    @Test
+    void uiEnv_noAuth_isOnlyTheCoreUrl() {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        start.noAuth = true;
+        start.setCorePortForTest(17778);
+        assertThat(start.uiEnv()).containsOnly(
+                java.util.Map.entry("ORCHARD_CORE_BASE_URL", "http://localhost:17778"));
+    }
+
+    @Test
+    void fenceEnv_carriesTheUiClientSecret() {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        assertThat(start.fenceEnv()).containsOnly(
+                java.util.Map.entry("FENCE_CLIENT_SECRET", "orchard-dev-ui-secret"));
+    }
+
+    @Test
+    void buildFenceCommand_passesUiRedirectsOnTheUiPort() {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        assertThat(start.buildFenceCommand(Path.of("/bin/fence.jar"))).contains(
+                "--fence.client.redirect-uri=http://localhost:17777/login/oauth2/code/fence",
+                "--fence.client.post-logout-redirect-uri=http://localhost:17777/");
+
+        start.port = 18000;
+        assertThat(start.buildFenceCommand(Path.of("/bin/fence.jar"))).contains(
+                "--fence.client.redirect-uri=http://localhost:18000/login/oauth2/code/fence",
+                "--fence.client.post-logout-redirect-uri=http://localhost:18000/");
+    }
+
+    @Test
+    void buildFenceCommand_carriesNoClientSecret() {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        assertThat(start.buildFenceCommand(Path.of("/bin/fence.jar")))
+                .noneMatch(arg -> arg.startsWith("--fence.client.client-secret"))
+                .noneMatch(arg -> arg.contains(DevServerCommand.DEV_UI_CLIENT_SECRET));
     }
 
     @Test

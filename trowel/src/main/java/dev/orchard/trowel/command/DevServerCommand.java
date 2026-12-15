@@ -39,6 +39,9 @@ public class DevServerCommand implements Callable<Integer> {
     // or the gateway's token exchange against fence will fail with invalid_client.
     static final String DEV_GATEWAY_CLIENT_SECRET = "orchard-dev-gateway-secret";
 
+    // Only selects fence's client_secret_basic registration for orchard-ui; it protects nothing.
+    static final String DEV_UI_CLIENT_SECRET = "orchard-dev-ui-secret";
+
     // The gateway's admin/actuator port (server.port), separate from its SSH port.
     static final int GATEWAY_ADMIN_PORT = 18081;
 
@@ -416,8 +419,18 @@ public class DevServerCommand implements Callable<Integer> {
             return command;
         }
 
+        java.util.Map<String, String> fenceEnv() {
+            return java.util.Map.of("FENCE_CLIENT_SECRET", DEV_UI_CLIENT_SECRET);
+        }
+
         java.util.Map<String, String> uiEnv() {
-            return java.util.Map.of("ORCHARD_CORE_BASE_URL", "http://localhost:" + corePort);
+            if (noAuth) {
+                return java.util.Map.of("ORCHARD_CORE_BASE_URL", "http://localhost:" + corePort);
+            }
+            return java.util.Map.of(
+                    "ORCHARD_CORE_BASE_URL", "http://localhost:" + corePort,
+                    "ORCHARD_FENCE_ISSUER_URI", "http://localhost:" + fencePort,
+                    "ORCHARD_FENCE_CLIENT_SECRET", DEV_UI_CLIENT_SECRET);
         }
 
         private int runForeground(ArrayList<String> command, Process fenceProcess) throws IOException, InterruptedException {
@@ -625,6 +638,8 @@ public class DevServerCommand implements Callable<Integer> {
             command.add("--fence.issuer=http://localhost:" + fencePort);
             command.add("--spring.profiles.active=standalone");
             command.add("--fence.gateway-client.client-secret=" + DEV_GATEWAY_CLIENT_SECRET);
+            command.add("--fence.client.redirect-uri=http://localhost:" + port + "/login/oauth2/code/fence");
+            command.add("--fence.client.post-logout-redirect-uri=http://localhost:" + port + "/");
             return command;
         }
 
@@ -633,6 +648,7 @@ public class DevServerCommand implements Callable<Integer> {
             System.out.println("  Fence: starting on port " + fencePort);
 
             ProcessBuilder pb = new ProcessBuilder(buildFenceCommand(fenceJar));
+            pb.environment().putAll(fenceEnv());
             pb.redirectOutput(ProcessBuilder.Redirect.appendTo(fenceLogFile().toFile()));
             pb.redirectErrorStream(true);
             Process process = pb.start();

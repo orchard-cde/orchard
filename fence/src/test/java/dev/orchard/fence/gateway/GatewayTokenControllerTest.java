@@ -31,7 +31,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "fence.signing-key.path=${java.io.tmpdir}/fence-gateway-token-test/signing-key.jwk",
         "fence.issuer=http://localhost:7779",
         "fence.client.client-id=orchard-ui",
-        "fence.client.client-secret=test-secret",
         "fence.gateway-client.client-id=orchard-gateway",
         "fence.gateway-client.client-secret=test-secret"
 })

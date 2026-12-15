@@ -18,7 +18,7 @@ trowel dev-server start --provider container  # make the seeded container instan
 
 It runs `~/.orchard/bin/orchard-server.jar`. Install it with `./gradlew install`, or build it with `./gradlew :trellis:bootJar` and copy `trellis/build/libs/trellis-<version>.jar` there.
 
-Open <http://localhost:17777> for the UI. The CLI's default `server` (written by `trowel config init`) is `http://localhost:17778`, so it talks to this core automatically. See the [README](../../README.md#start-the-platform) for details.
+Open <http://localhost:17777> for the UI. It signs in through the dev-server's fence unless you pass `--no-auth`. The CLI's default `server` (written by `trowel config init`) is `http://localhost:17778`, so it talks to this core automatically. See the [README](../../README.md#start-the-platform) for details.
 
 The rest of this guide covers the **manual contributor workflow** — running Trellis from source — which is useful when developing the server itself.
 

@@ -76,6 +76,7 @@ class FenceLoginE2ETest {
                         "--fence.signing-key.path=${java.io.tmpdir}/orchard-fence-e2e-test/signing-key.jwk",
                         "--fence.client.client-id=orchard-ui",
                         "--fence.client.redirect-uri=http://localhost:3000/callback",
+                        "--fence.client.post-logout-redirect-uri=http://localhost:3000/",
                         "--fence.gateway-client.client-id=orchard-gateway",
                         "--fence.gateway-client.client-secret=test-gateway-secret",
                         "--fence.upstream.registration-id=google",

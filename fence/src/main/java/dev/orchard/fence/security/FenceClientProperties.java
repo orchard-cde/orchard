@@ -8,6 +8,7 @@ public class FenceClientProperties {
     private String clientId;
     private String clientSecret;
     private String redirectUri;
+    private String postLogoutRedirectUri;
 
     public String getClientId() {
         return clientId;
@@ -31,5 +32,13 @@ public class FenceClientProperties {
 
     public void setRedirectUri(String redirectUri) {
         this.redirectUri = redirectUri;
+    }
+
+    public String getPostLogoutRedirectUri() {
+        return postLogoutRedirectUri;
+    }
+
+    public void setPostLogoutRedirectUri(String postLogoutRedirectUri) {
+        this.postLogoutRedirectUri = postLogoutRedirectUri;
     }
 }
