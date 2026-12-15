@@ -269,6 +269,40 @@ class GatewayGroveServiceTest {
         }
     }
 
+    @Test
+    void sshConfig_routableGrove_pointsAtTheGateway() {
+        Grove vm = groveWith(GroveState.FLOURISHING, vmPlot(PlotState.ROOTED, "127.0.0.1"));
+        Grove container = containerGrove(GroveState.FLOURISHING, PlotState.ROOTED,
+            fruit(FruitState.RIPE, "abc123", "vscode", "/w"));
+
+        for (Grove grove : List.of(vm, container)) {
+            assertThat(service.sshConfig(grove)).contains("""
+                # Orchard Grove: demo
+                Host orchard-demo
+                  HostName localhost
+                  Port 2222
+                  User %s
+                """.formatted(grove.id()));
+        }
+    }
+
+    @Test
+    void sshConfig_unroutableGrove_isEmpty() {
+        assertThat(service.sshConfig(groveWith(GroveState.FLOURISHING, vmPlot(PlotState.ROOTED, null)))).isEmpty();
+    }
+
+    @Test
+    void sshConfig_neverWeakensHostChecks() {
+        Grove vm = groveWith(GroveState.FLOURISHING, vmPlot(PlotState.ROOTED, "127.0.0.1"));
+        Grove container = containerGrove(GroveState.FLOURISHING, PlotState.ROOTED,
+            fruit(FruitState.RIPE, "abc123", "vscode", "/w"));
+
+        for (Grove grove : List.of(vm, container)) {
+            assertThat(service.sshConfig(grove).orElseThrow())
+                .doesNotContain("StrictHostKeyChecking", "UserKnownHostsFile", "ForwardAgent", "IdentityFile");
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7})
     void connectionString_presentIffRoutable(int index) {
