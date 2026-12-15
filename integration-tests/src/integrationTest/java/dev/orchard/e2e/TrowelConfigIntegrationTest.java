@@ -230,11 +230,11 @@ class TrowelConfigIntegrationTest {
     }
 
     @Test
-    void devServerStart_failsNoBinary() {
+    void devServerStart_failsNoServerJar() {
         int exitCode = execute("dev-server", "start");
 
         assertThat(exitCode).isEqualTo(1);
-        assertThat(errContent.toString()).contains("binary not found");
+        assertThat(errContent.toString()).contains("server JAR not found");
     }
 
     private void givenStagingTarget() {
