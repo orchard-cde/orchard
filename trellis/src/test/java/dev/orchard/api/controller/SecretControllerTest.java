@@ -3,6 +3,8 @@ package dev.orchard.api.controller;
 import dev.orchard.api.service.SecretService;
 import dev.orchard.core.model.Secret;
 import dev.orchard.trellis.config.WebConfig;
+import dev.orchard.trellis.security.GroveOwnershipInterceptor;
+import dev.orchard.api.service.GroveService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,12 +39,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(SecretController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import({SecretController.class, GlobalExceptionHandler.class, WebConfig.class})
+@Import({SecretController.class, GlobalExceptionHandler.class, WebConfig.class, GroveOwnershipInterceptor.class})
 @ExtendWith(OutputCaptureExtension.class)
 class SecretControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
+    private GroveService groveService;
 
     @MockitoBean
     private SecretService service;

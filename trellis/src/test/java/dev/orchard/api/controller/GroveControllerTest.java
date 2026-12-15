@@ -16,6 +16,7 @@ import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.config.WebConfig;
+import dev.orchard.trellis.security.GroveOwnershipInterceptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -43,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(GroveController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import({GroveController.class, GlobalExceptionHandler.class, WebConfig.class})
+@Import({GroveController.class, GlobalExceptionHandler.class, WebConfig.class, GroveOwnershipInterceptor.class})
 class GroveControllerTest {
 
     @Autowired
@@ -60,6 +61,8 @@ class GroveControllerTest {
 
     @MockitoBean
     private ProviderInstanceRegistry registry;
+
+    private static final UUID OWNER = UUID.randomUUID();
 
     private static final UUID QEMU_ID = UUID.fromString("7ea09182-b324-45d6-8f02-6d7e8f900112");
 
@@ -86,7 +89,8 @@ class GroveControllerTest {
         when(secretService.missingFor(eq(grove.cultivatorId()), any()))
             .thenReturn(List.of(new SecretWarning("GITHUB_TOKEN", "a token", "https://docs.example/t")));
 
-        mockMvc.perform(get("/api/groves/{groveId}", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.missingSecrets[0].name").value("GITHUB_TOKEN"))
             .andExpect(jsonPath("$.missingSecrets[0].description").value("a token"))
@@ -99,7 +103,8 @@ class GroveControllerTest {
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
         when(secretService.missingFor(any(), any())).thenReturn(List.of());
 
-        mockMvc.perform(get("/api/groves/{groveId}", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.missingSecrets").isArray())
             .andExpect(jsonPath("$.missingSecrets").isEmpty());
@@ -112,7 +117,8 @@ class GroveControllerTest {
         when(registry.get(QEMU_ID)).thenReturn(Optional.of(new ProviderInstance(QEMU_ID, "qemu-local",
             ProviderType.QEMU_LOCAL, java.util.Map.of(), true, 1, Instant.EPOCH, Instant.EPOCH)));
 
-        mockMvc.perform(get("/api/groves/{groveId}", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.plot.providerId").value(QEMU_ID.toString()))
             .andExpect(jsonPath("$.plot.providerName").value("qemu-local"));
@@ -124,7 +130,8 @@ class GroveControllerTest {
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
         when(registry.get(QEMU_ID)).thenReturn(Optional.empty());
 
-        mockMvc.perform(get("/api/groves/{groveId}", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.plot.providerId").value(QEMU_ID.toString()))
             .andExpect(jsonPath("$.plot.providerName").doesNotExist());
@@ -138,7 +145,8 @@ class GroveControllerTest {
                 Instant.now(), Instant.now(), Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN,
                 new ContainerSpec(2, 4096), null))));
 
-        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isConflict());
     }
 
@@ -148,7 +156,8 @@ class GroveControllerTest {
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove.withPlot(vmPlot(grove.id(), "10.0.0.5"))));
         stubProviderKey(Optional.of(Path.of("/p/key")));
 
-        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isOk())
             .andExpect(content().string(containsString("IdentityFile /p/key")));
     }
@@ -159,7 +168,8 @@ class GroveControllerTest {
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove.withPlot(vmPlot(grove.id(), "10.0.0.5"))));
         stubProviderKey(Optional.empty());
 
-        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isOk())
             .andExpect(content().string(containsString("HostName 10.0.0.5")))
             .andExpect(content().string(org.hamcrest.Matchers.not(containsString("IdentityFile"))));
@@ -177,7 +187,8 @@ class GroveControllerTest {
         stubProviderKey(Optional.of(Path.of("/p/key")));
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove.withPlot(vmPlot(grove.id(), "10.0.0.5"))));
 
-        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isOk())
             .andExpect(content().string(containsString("HostName 10.0.0.5")))
             .andExpect(content().string(containsString("Port 2222")));
@@ -188,7 +199,8 @@ class GroveControllerTest {
         Grove grove = grove();
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove.withPlot(vmPlot(grove.id(), null))));
 
-        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isServiceUnavailable());
     }
 
@@ -198,7 +210,8 @@ class GroveControllerTest {
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(
             grove.withPlot(vmPlot(grove.id(), "10.0.0.5").withState(PlotState.WITHERED))));
 
-        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isServiceUnavailable())
             .andExpect(content().string(org.hamcrest.Matchers.not(containsString("10.0.0.5"))));
     }
@@ -208,12 +221,13 @@ class GroveControllerTest {
         Grove grove = grove();
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
 
-        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id()))
+        mockMvc.perform(get("/api/groves/{groveId}/ssh-config", grove.id())
+                .requestAttr("cultivatorId", OWNER))
             .andExpect(status().isServiceUnavailable());
     }
 
     private static Grove grove() {
-        return Grove.plant(UUID.randomUUID(), "g", "https://github.com/test/repo", "main");
+        return Grove.plant(OWNER, "g", "https://github.com/test/repo", "main");
     }
 
     private static VmPlot vmPlot(UUID groveId, String host) {

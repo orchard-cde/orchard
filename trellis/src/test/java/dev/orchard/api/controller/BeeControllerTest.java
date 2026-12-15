@@ -3,6 +3,9 @@ package dev.orchard.api.controller;
 import dev.orchard.api.service.BeeService;
 import dev.orchard.core.model.*;
 import dev.orchard.trellis.config.WebConfig;
+import dev.orchard.trellis.security.GroveOwnershipInterceptor;
+import dev.orchard.api.service.GroveService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -25,18 +28,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(BeeController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@Import({BeeController.class, GlobalExceptionHandler.class, WebConfig.class})
+@Import({BeeController.class, GlobalExceptionHandler.class, WebConfig.class, GroveOwnershipInterceptor.class})
 class BeeControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @MockitoBean
+    private GroveService groveService;
+
+    @MockitoBean
     private BeeService beeService;
 
-    private final UUID groveId = UUID.randomUUID();
-    private final UUID beeId = UUID.randomUUID();
     private final UUID cultivatorId = UUID.randomUUID();
+    private final Grove grove = Grove.plant(cultivatorId, "g", "https://github.com/test/repo", "main");
+    private final UUID groveId = grove.id();
+    private final UUID beeId = UUID.randomUUID();
+
+    @BeforeEach
+    void ownedGrove() {
+        when(groveService.getGrove(groveId)).thenReturn(Optional.of(grove));
+    }
 
     @Test
     void createBee_returns202() throws Exception {
@@ -90,7 +102,8 @@ class BeeControllerTest {
         Bee bee2 = Bee.hatching(groveId, BeeSpec.of(BeeType.GEMINI));
         when(beeService.listBees(groveId)).thenReturn(List.of(bee1, bee2));
 
-        mockMvc.perform(get("/api/groves/{groveId}/bees", groveId))
+        mockMvc.perform(get("/api/groves/{groveId}/bees", groveId)
+                .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$", hasSize(2)));
     }
@@ -100,7 +113,8 @@ class BeeControllerTest {
         Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE));
         when(beeService.getBee(beeId)).thenReturn(Optional.of(bee));
 
-        mockMvc.perform(get("/api/groves/{groveId}/bees/{beeId}", groveId, beeId))
+        mockMvc.perform(get("/api/groves/{groveId}/bees/{beeId}", groveId, beeId)
+                .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.state").value("HATCHING"));
     }
@@ -109,7 +123,8 @@ class BeeControllerTest {
     void getBee_notFound_returns404() throws Exception {
         when(beeService.getBee(beeId)).thenReturn(Optional.empty());
 
-        mockMvc.perform(get("/api/groves/{groveId}/bees/{beeId}", groveId, beeId))
+        mockMvc.perform(get("/api/groves/{groveId}/bees/{beeId}", groveId, beeId)
+                .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isNotFound());
     }
 
@@ -119,7 +134,8 @@ class BeeControllerTest {
             .withState(BeeState.BUZZING);
         when(beeService.wake(beeId)).thenReturn(Optional.of(bee));
 
-        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/wake", groveId, beeId))
+        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/wake", groveId, beeId)
+                .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.state").value("BUZZING"));
     }
@@ -130,7 +146,8 @@ class BeeControllerTest {
             .withState(BeeState.SMOKED);
         when(beeService.smoke(beeId)).thenReturn(Optional.of(bee));
 
-        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/smoke", groveId, beeId))
+        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/smoke", groveId, beeId)
+                .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.state").value("SMOKED"));
     }
@@ -139,7 +156,8 @@ class BeeControllerTest {
     void removeBee_returns204WithNoBody() throws Exception {
         when(beeService.removeBee(groveId, beeId)).thenReturn(true);
 
-        mockMvc.perform(delete("/api/groves/{groveId}/bees/{beeId}", groveId, beeId))
+        mockMvc.perform(delete("/api/groves/{groveId}/bees/{beeId}", groveId, beeId)
+                .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isNoContent())
             .andExpect(content().string(""));
     }
@@ -148,7 +166,8 @@ class BeeControllerTest {
     void removeBee_notFound_returns404() throws Exception {
         when(beeService.removeBee(groveId, beeId)).thenReturn(false);
 
-        mockMvc.perform(delete("/api/groves/{groveId}/bees/{beeId}", groveId, beeId))
+        mockMvc.perform(delete("/api/groves/{groveId}/bees/{beeId}", groveId, beeId)
+                .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isNotFound());
     }
 
@@ -158,7 +177,8 @@ class BeeControllerTest {
             "Bee " + beeId + " was not in a removable state (HIBERNATING or SMOKED) when "
                 + "removal was attempted; state now: BUZZING"));
 
-        mockMvc.perform(delete("/api/groves/{groveId}/bees/{beeId}", groveId, beeId))
+        mockMvc.perform(delete("/api/groves/{groveId}/bees/{beeId}", groveId, beeId)
+                .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.message", containsString("HIBERNATING or SMOKED")));
     }
