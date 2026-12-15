@@ -9,7 +9,6 @@ import dev.orchard.vine.SshVine;
 import dev.orchard.vine.Vine;
 
 import java.nio.file.Path;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 
@@ -53,11 +52,6 @@ public abstract class AbstractVmGroveProvider<L> extends AbstractGroveProvider<V
 
     /** The private key {@link SshVine} authenticates with when reaching this provider's VMs. */
     protected abstract Path vmSshKeyPath();
-
-    @Override
-    public final Optional<Path> sshKeyPath() {
-        return Optional.ofNullable(vmSshKeyPath());
-    }
 
     /**
      * A fresh {@link SshVine} per call, deliberately: it holds the plot's endpoint, which changes

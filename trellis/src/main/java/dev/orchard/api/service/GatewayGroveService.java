@@ -57,6 +57,21 @@ public class GatewayGroveService {
             gatewayAddress.sshPort(), grove.id(), gatewayAddress.sshHost()));
     }
 
+    /** The ssh_config block for a grove: always through the gateway, present iff routable. */
+    public Optional<String> sshConfig(Grove grove) {
+        if (!isRoutable(grove)) {
+            return Optional.empty();
+        }
+        return Optional.of("""
+            # Orchard Grove: %s
+            Host orchard-%s
+              HostName %s
+              Port %d
+              User %s
+            """.formatted(grove.name().replaceAll("\\p{Cntrl}", " "), grove.name().replaceAll("[^a-zA-Z0-9-]", "-"),
+            gatewayAddress.sshHost(), gatewayAddress.sshPort(), grove.id()));
+    }
+
     /** True when a grove with the given id exists (regardless of readiness). */
     public boolean exists(UUID groveId) {
         return groveService.getGrove(groveId).isPresent();

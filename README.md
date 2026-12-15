@@ -227,7 +227,7 @@ orchard/
 ├── greenhouse/ # Prebuild service (image caching)
 ├── apiary/     # AI assistant integration (BeeKeeper extension point)
 ├── fence/      # Authentication subsystem (OAuth2/OIDC device flow)
-├── gateway/    # SSH gateway (MINA SSHD jumphost relaying to VM plots)
+├── gateway/    # SSH gateway (MINA SSHD jumphost relaying to VM and container groves)
 ├── trellis/    # Spring Boot application (REST API + services)
 └── trowel/     # Command-line interface
 ```

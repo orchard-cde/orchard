@@ -5,12 +5,10 @@ import dev.orchard.api.dto.GroveResponse;
 import dev.orchard.api.service.GatewayGroveService;
 import dev.orchard.api.service.GroveService;
 import dev.orchard.api.service.SecretService;
-import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.Seed;
-import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.security.CurrentCultivator;
 import jakarta.validation.Valid;
@@ -87,45 +85,16 @@ public class GroveController {
     }
 
     /**
-     * Returns an SSH config block for connecting to the grove's VM plot.
-     * This is consumed by the VS Code extension to set up Remote-SSH connections.
+     * Returns an SSH config block that connects to the grove through the SSH gateway.
+     * The VS Code extension uses it for Remote-SSH; container groves get shell and exec sessions only.
      */
     @GetMapping(value = "/{groveId}/ssh-config", produces = MediaType.TEXT_PLAIN_VALUE)
     public ResponseEntity<String> getSshConfig(@PathVariable UUID groveId) {
         return groveService.getGrove(groveId)
-            .map(grove -> {
-                if (grove.plot() instanceof ContainerPlot) {
-                    throw new IllegalStateException("grove is not SSH-reachable");
-                }
-                VmPlot vm = grove.sshReachableVm().orElse(null);
-                if (vm == null) {
-                    return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
-                        .body("Grove plot is not ready yet");
-                }
-
-                String hostName = "orchard-" + grove.name().replaceAll("[^a-zA-Z0-9-]", "-");
-                String identityFileLine = registry.provider(vm.providerId()).sshKeyPath()
-                    .map(key -> "  IdentityFile " + key + "\n")
-                    .orElse("");
-                String sshConfig = String.format("""
-                    # Orchard Grove: %s
-                    Host %s
-                      HostName %s
-                      Port %d
-                      User cultivator
-                    %s  StrictHostKeyChecking no
-                      UserKnownHostsFile /dev/null
-                      ForwardAgent yes
-                    """,
-                    grove.name(),
-                    hostName,
-                    vm.host(),
-                    vm.sshPort(),
-                    identityFileLine
-                );
-
-                return ResponseEntity.ok(sshConfig);
-            })
+            .map(grove -> gatewayGroveService.sshConfig(grove)
+                .map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body("Grove plot is not ready yet")))
             .orElse(ResponseEntity.notFound().build());
     }
 

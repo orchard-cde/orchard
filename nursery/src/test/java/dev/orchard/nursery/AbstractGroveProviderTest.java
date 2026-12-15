@@ -241,10 +241,9 @@ class AbstractGroveProviderTest {
     }
 
     @Test
-    void sshKeyPath_nullVmKey_isEmptyAndVinesStillConstruct() {
+    void vines_nullVmKey_stillConstruct() {
         NullKeyProvider provider = new NullKeyProvider(executor);
 
-        assertThat(provider.sshKeyPath()).isEmpty();
         assertThat(provider.vineFor(TestPlots.fake()).commands()).isNotNull();
         assertThat(provider.hostFor(TestPlots.fake())).isNotNull();
     }

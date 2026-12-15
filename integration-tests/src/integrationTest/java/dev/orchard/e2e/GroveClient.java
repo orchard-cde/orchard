@@ -13,9 +13,11 @@ import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.DevcontainerCli;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
+import dev.orchard.trellis.config.GatewayAddress;
 import dev.orchard.vine.ShellQuote;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -273,6 +275,17 @@ final class GroveClient {
         assertThat(diff).as("%s: container layer holds the hook but not the secrets file", step)
             .contains("orchard-secrets.sh")
             .doesNotContain("secrets.env");
+    }
+
+    /** Text checks only: neither e2e suite starts a gateway, so this does not prove the gateway route works. */
+    static void assertGatewaySshConfig(TestRestTemplate rest, GatewayAddress gateway, UUID groveId) {
+        ResponseEntity<String> response = rest.getForEntity("/api/groves/" + groveId + "/ssh-config", String.class);
+
+        assertThat(response.getStatusCode()).as("ssh-config: status").isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).as("ssh-config: body")
+            .contains("Host orchard-")
+            .contains("Port " + gateway.sshPort())
+            .contains("User " + groveId);
     }
 
     static String runOnSeedling(int sshPort, String command) throws Exception {

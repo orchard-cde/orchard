@@ -5,6 +5,7 @@ import dev.orchard.api.service.GroveService;
 import dev.orchard.nursery.DevcontainerCli;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.OrchardApplication;
+import dev.orchard.trellis.config.GatewayAddress;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -52,6 +53,9 @@ class GroveLifecycleE2ETest {
 
     @Autowired
     private GroveService groveService;
+
+    @Autowired
+    private GatewayAddress gatewayAddress;
 
     @Autowired
     private ProviderInstanceRegistry providers;
@@ -110,7 +114,7 @@ class GroveLifecycleE2ETest {
         SecretLeakProbe.assertRowsFree(jdbc, secret, "flourishing");
         SecretLeakProbe.assertApiFree(restTemplate, groveId, secret, "flourishing");
 
-        assertSshConfigAvailable(groveId, sshPort);
+        GroveClient.assertGatewaySshConfig(restTemplate, gatewayAddress, groveId);
         assertThat(runOnSeedling(sshPort, "echo orchard-e2e-ok")).as("ssh: output").contains("orchard-e2e-ok");
         assertGroveListed(groveId);
 
@@ -186,17 +190,6 @@ class GroveLifecycleE2ETest {
                 + " rm -f /dev/shm/.e2e-pattern; true",
             secret.getBytes(StandardCharsets.UTF_8)))
             .as("seedling disk: pattern staged and no file contains the secret value").isEqualTo("PATTERN_OK");
-    }
-
-    private void assertSshConfigAvailable(UUID groveId, int sshPort) {
-        ResponseEntity<String> response = restTemplate.getForEntity(
-            "/api/groves/" + groveId + "/ssh-config", String.class);
-
-        assertThat(response.getStatusCode()).as("ssh-config: status").isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).as("ssh-config: body")
-            .contains("Host orchard-")
-            .contains("Port " + sshPort)
-            .contains("User cultivator");
     }
 
     private void assertGroveListed(UUID groveId) {
