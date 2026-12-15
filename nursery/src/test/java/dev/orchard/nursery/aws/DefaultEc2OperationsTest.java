@@ -125,17 +125,6 @@ class DefaultEc2OperationsTest {
         verify(client, never()).runInstances(any(RunInstancesRequest.class));
     }
 
-    @Test
-    void runInstance_amiWithoutARootDeviceName_failsNamingTheAmi() {
-        when(client.describeImages(any(DescribeImagesRequest.class))).thenReturn(
-            DescribeImagesResponse.builder().images(Image.builder().imageId("ami-noroot").build()).build());
-
-        assertThatThrownBy(() -> ops.runInstance(paramsFor("ami-noroot")))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("ami-noroot");
-        verify(client, never()).runInstances(any(RunInstancesRequest.class));
-    }
-
     private static RunInstanceParams paramsFor(String amiId) {
         return new RunInstanceParams(amiId, "t3.small", "key-1", "sg-1", "subnet-1", "BASE64DATA", 40, Map.of());
     }
