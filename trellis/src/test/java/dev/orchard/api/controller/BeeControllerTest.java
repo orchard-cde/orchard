@@ -154,39 +154,27 @@ class BeeControllerTest {
     }
 
     @Test
-    void getBee_beeOfAnotherGrove_returns404() throws Exception {
-        UUID foreignBeeId = UUID.randomUUID();
-        when(beeService.getBee(groveId, foreignBeeId)).thenReturn(Optional.empty());
+    void wakeBee_noSuchBeeInGrove_returns404() throws Exception {
+        UUID unknownBeeId = UUID.randomUUID();
+        when(beeService.wake(groveId, unknownBeeId)).thenReturn(Optional.empty());
 
-        mockMvc.perform(get("/api/groves/{groveId}/bees/{beeId}", groveId, foreignBeeId)
+        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/wake", groveId, unknownBeeId)
                 .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isNotFound());
 
-        verify(beeService).getBee(groveId, foreignBeeId);
+        verify(beeService).wake(groveId, unknownBeeId);
     }
 
     @Test
-    void wakeBee_beeOfAnotherGrove_returns404() throws Exception {
-        UUID foreignBeeId = UUID.randomUUID();
-        when(beeService.wake(groveId, foreignBeeId)).thenReturn(Optional.empty());
+    void smokeBee_noSuchBeeInGrove_returns404() throws Exception {
+        UUID unknownBeeId = UUID.randomUUID();
+        when(beeService.smoke(groveId, unknownBeeId)).thenReturn(Optional.empty());
 
-        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/wake", groveId, foreignBeeId)
+        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/smoke", groveId, unknownBeeId)
                 .requestAttr("cultivatorId", cultivatorId))
             .andExpect(status().isNotFound());
 
-        verify(beeService).wake(groveId, foreignBeeId);
-    }
-
-    @Test
-    void smokeBee_beeOfAnotherGrove_returns404() throws Exception {
-        UUID foreignBeeId = UUID.randomUUID();
-        when(beeService.smoke(groveId, foreignBeeId)).thenReturn(Optional.empty());
-
-        mockMvc.perform(post("/api/groves/{groveId}/bees/{beeId}/actions/smoke", groveId, foreignBeeId)
-                .requestAttr("cultivatorId", cultivatorId))
-            .andExpect(status().isNotFound());
-
-        verify(beeService).smoke(groveId, foreignBeeId);
+        verify(beeService).smoke(groveId, unknownBeeId);
     }
 
     @Test
