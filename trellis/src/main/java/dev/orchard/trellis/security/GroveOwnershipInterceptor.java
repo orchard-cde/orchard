@@ -4,9 +4,10 @@ import dev.orchard.api.service.GroveService;
 import dev.orchard.core.model.Grove;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.convert.ConversionException;
 import org.springframework.core.convert.ConversionService;
-import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
@@ -23,12 +24,13 @@ import java.util.UUID;
 public class GroveOwnershipInterceptor implements HandlerInterceptor {
 
     private static final String GROVE_ID = "groveId";
-    private static final ConversionService CONVERSION = DefaultConversionService.getSharedInstance();
-
     private final GroveService groveService;
+    private final ObjectProvider<ConversionService> conversionService;
 
-    public GroveOwnershipInterceptor(GroveService groveService) {
+    public GroveOwnershipInterceptor(GroveService groveService,
+                                     @Qualifier("mvcConversionService") ObjectProvider<ConversionService> conversionService) {
         this.groveService = groveService;
+        this.conversionService = conversionService;
     }
 
     @Override
@@ -42,9 +44,9 @@ public class GroveOwnershipInterceptor implements HandlerInterceptor {
         String raw = variables.get(GROVE_ID);
         UUID groveId;
         try {
-            groveId = raw == null ? null : CONVERSION.convert(raw, UUID.class);
+            groveId = raw == null ? null : conversionService.getObject().convert(raw, UUID.class);
         } catch (ConversionException e) {
-            // Controller binding uses the same conversion, fails too and answers 400.
+            // Converts with the conversion service MVC binding uses; the controller then fails too and answers 400.
             return true;
         }
         UUID caller = CurrentCultivatorResolver.require(request);
