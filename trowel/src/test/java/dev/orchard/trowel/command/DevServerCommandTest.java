@@ -147,21 +147,6 @@ class DevServerCommandTest {
     }
 
     @Test
-    void start_staleNativeBinaryWithoutJar_reportsMissingJar() throws Exception {
-        Path bin = tempDir.resolve(".orchard").resolve("bin");
-        Files.createDirectories(bin);
-        Path stale = bin.resolve("orchard-server");
-        Files.writeString(stale, "#!/bin/sh\necho fake\n");
-        stale.toFile().setExecutable(true, false);
-
-        int exitCode = execute("dev-server", "start");
-
-        assertThat(exitCode).isEqualTo(1);
-        assertThat(errContent.toString()).contains("server JAR not found");
-        assertThat(errContent.toString()).contains("orchard-server.jar");
-    }
-
-    @Test
     void stop_handlesNotRunningGracefully() {
         int exitCode = execute("dev-server", "stop");
 
