@@ -83,7 +83,7 @@ trowel grove list
 trowel grove show <grove-id>
 ```
 
-This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port; a container plot shows its runtime and has no SSH details of its own. For a routable grove of either kind, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway.
+This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port; a container plot shows its runtime and has no SSH details of its own. For a routable grove of either kind, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container grove supports shell and exec sessions; sftp and port forwarding are not available.
 
 ## Secrets
 

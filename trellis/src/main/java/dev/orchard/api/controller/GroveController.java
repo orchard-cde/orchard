@@ -86,7 +86,7 @@ public class GroveController {
 
     /**
      * Returns an SSH config block that connects to the grove through the SSH gateway.
-     * This is consumed by the VS Code extension to set up Remote-SSH connections.
+     * The VS Code extension uses it for Remote-SSH; container groves get shell and exec sessions only.
      */
     @GetMapping(value = "/{groveId}/ssh-config", produces = MediaType.TEXT_PLAIN_VALUE)
     public ResponseEntity<String> getSshConfig(@PathVariable UUID groveId) {
