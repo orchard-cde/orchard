@@ -29,13 +29,16 @@ import software.amazon.awssdk.services.ec2.model.CreateSecurityGroupRequest;
 import software.amazon.awssdk.services.ec2.model.CreateSubnetRequest;
 import software.amazon.awssdk.services.ec2.model.CreateVpcRequest;
 import software.amazon.awssdk.services.ec2.model.DescribeImagesRequest;
+import software.amazon.awssdk.services.ec2.model.DescribeInstancesRequest;
 import software.amazon.awssdk.services.ec2.model.DescribeVolumesRequest;
 import software.amazon.awssdk.services.ec2.model.Filter;
+import software.amazon.awssdk.services.ec2.model.Instance;
 import software.amazon.awssdk.services.ec2.model.Volume;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -142,6 +145,20 @@ class Ec2ProviderIntegrationTest {
         Plot planted = provider.plantSubstrate(germinated).join();
 
         assertThat(planted.state()).isIn(PlotState.ROOTED, PlotState.BLIGHTED);
+
+        List<String> instanceIds = rawClient.describeInstances(DescribeInstancesRequest.builder()
+                .filters(Filter.builder().name("tag:orchard:seedling-id").values(germinated.id().toString()).build())
+                .build()).reservations().stream()
+            .flatMap(r -> r.instances().stream())
+            .map(Instance::instanceId)
+            .toList();
+        assertThat(instanceIds).hasSize(1);
+
+        assertThat(rawClient.describeVolumes(DescribeVolumesRequest.builder()
+                .filters(Filter.builder().name("attachment.instance-id").values(instanceIds.get(0)).build())
+                .build()).volumes())
+            .extracting(Volume::size)
+            .containsExactly(SeedlingSpec.from(VmSpec.small()).diskGb());
     }
 
     @Test
