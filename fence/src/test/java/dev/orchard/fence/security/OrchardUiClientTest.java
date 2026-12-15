@@ -99,13 +99,6 @@ class OrchardUiClientTest {
                             .param("code_verifier", VERIFIER))
                     .andExpect(status().isUnauthorized());
         }
-    }
-
-    @Nested
-    @SpringBootTest(properties = "fence.client.client-secret=s3cret")
-    @ActiveProfiles("standalone")
-    @AutoConfigureMockMvc
-    class ConfidentialRefresh extends Base {
 
         @Test
         void refreshWithoutTheSecretIsRejected() throws Exception {
