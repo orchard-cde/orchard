@@ -192,7 +192,7 @@ public class DevServerCommand implements Callable<Integer> {
 
                 Path coreBinary = serverBinary();
                 if (!Files.isRegularFile(coreBinary) || !Files.isReadable(coreBinary)) {
-                    System.err.println("Orchard server binary not found at: " + coreBinary);
+                    System.err.println("Orchard server JAR not found at: " + coreBinary);
                     System.err.println();
                     System.err.println("Build it from source with:");
                     System.err.println("  ./gradlew :trellis:bootJar");
@@ -200,6 +200,9 @@ public class DevServerCommand implements Callable<Integer> {
                     System.err.println("Then install it:");
                     System.err.println("  mkdir -p " + coreBinary.getParent());
                     System.err.println("  cp trellis/build/libs/trellis-<version>.jar " + coreBinary);
+                    System.err.println();
+                    System.err.println("Or build and install it in one step with:");
+                    System.err.println("  ./gradlew install");
                     return 1;
                 }
 
@@ -357,7 +360,7 @@ public class DevServerCommand implements Callable<Integer> {
                 String message = e.getMessage();
                 if (message != null
                     && (message.startsWith("Server returned 401") || message.startsWith("Server returned 403"))) {
-                    System.out.println("  --provider needs a login: run trowel login, then start the dev-server again");
+                    System.out.println("  --provider needs a login: run trowel login, then trowel provider default " + name);
                     return;
                 }
                 System.out.println("  could not select the default provider instance: " + message);

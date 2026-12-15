@@ -127,8 +127,9 @@ class DevServerCommandTest {
 
         assertThat(exitCode).isEqualTo(1);
         String errOutput = errContent.toString();
-        assertThat(errOutput).contains("server binary not found");
+        assertThat(errOutput).contains("server JAR not found");
         assertThat(errOutput).contains("./gradlew :trellis:bootJar");
+        assertThat(errOutput).contains("./gradlew install");
         assertThat(errOutput).contains("orchard-server.jar");
         assertThat(errOutput).doesNotContain("nativeCompile");
     }
@@ -144,7 +145,7 @@ class DevServerCommandTest {
         int exitCode = execute("dev-server", "start");
 
         assertThat(exitCode).isEqualTo(1);
-        assertThat(errContent.toString()).contains("server binary not found");
+        assertThat(errContent.toString()).contains("server JAR not found");
         assertThat(errContent.toString()).contains("orchard-server.jar");
     }
 
@@ -999,7 +1000,7 @@ class DevServerCommandTest {
         start.selectDefaultProvider(client);
 
         assertThat(outContent.toString())
-            .contains("  --provider needs a login: run trowel login, then start the dev-server again");
+            .contains("  --provider needs a login: run trowel login, then trowel provider default container");
     }
 
     private static void saveActiveTarget(String server) throws java.io.IOException {

@@ -14,7 +14,7 @@ trowel dev-server start --no-ui  # core API only on :17778
 trowel dev-server start --provider container  # make the seeded container instance the default (applied only when given)
 ```
 
-`trowel dev-server start` enforces sign-in: run `trowel login` first. `--provider` and the connect-key setup need that login; without it the start prints a hint to run `trowel login` and then start the dev-server again.
+`trowel dev-server start` enforces sign-in. `trowel login` needs the running core, so run it after the start. `--provider` and the connect-key setup need that login, and the start has already tried both by then. Without a login the start prints `--provider needs a login: run trowel login, then trowel provider default <name>` and `connect needs a registered key: run trowel login, then trowel ssh-key add`. Run `trowel login`, then the command each hint names; the dev-server keeps running throughout.
 
 It runs `~/.orchard/bin/orchard-server.jar`. Install it with `./gradlew install`, or build it with `./gradlew :trellis:bootJar` and copy `trellis/build/libs/trellis-<version>.jar` there.
 
