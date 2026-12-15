@@ -66,6 +66,7 @@ class DevServerCommandTest {
         Path source = classes.resolve("FakeServerMain.java");
         Files.writeString(source, FAKE_SERVER_SOURCE);
         var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+        assertThat(compiler).as("these tests compile a fake server and need a JDK, not a JRE").isNotNull();
         int compiled = compiler.run(null, null, null, "--release", "11", "-d", classes.toString(), source.toString());
         assertThat(compiled).as("fake server compilation").isZero();
 
@@ -79,6 +80,17 @@ class DevServerCommandTest {
             out.closeEntry();
         }
         return jar;
+    }
+
+    private static boolean markerAppearsWithin(Path marker, java.time.Duration wait) throws InterruptedException {
+        long deadline = System.nanoTime() + wait.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (Files.exists(marker)) {
+                return true;
+            }
+            Thread.sleep(50);
+        }
+        return Files.exists(marker);
     }
 
     private int execute(String... args) {
@@ -392,7 +404,9 @@ class DevServerCommandTest {
             assertThat(exit).isEqualTo(1);
             Path corePid = tempDir.resolve(".orchard").resolve("run").resolve("orchard-server.pid");
             assertThat(Files.exists(corePid)).isFalse();
-            assertThat(Files.exists(bin.resolve("core-ran"))).isFalse();
+            assertThat(markerAppearsWithin(bin.resolve("core-ran"), java.time.Duration.ofMillis(1500)))
+                .as("a launched core JVM would have written its marker by now")
+                .isFalse();
         } finally {
             System.clearProperty("orchard.ui.releaseBase");
         }
