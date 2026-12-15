@@ -17,6 +17,7 @@ import dev.orchard.roots.repository.GroveRepository;
 import dev.orchard.trellis.OrchardApplication;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -34,6 +35,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -56,10 +58,15 @@ class GroveOwnershipSecurityTest {
     private static final String BOB_EMAIL = "bob@example.test";
     private static final UUID PROVIDER_ID = UUID.fromString("4b7d6e5f-8091-42a3-bcdf-3a4b5c6d7e8f");
 
+    @TempDir
+    static Path knotholeHome;
+
     @DynamicPropertySource
     static void overrideProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> "jdbc:h2:mem:orchard-ownership-" + System.nanoTime());
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "create-drop");
+        registry.add("orchard.knothole.vault-path", () -> knotholeHome.resolve("vault").toString());
+        registry.add("orchard.knothole.master-key-path", () -> knotholeHome.resolve("master.key").toString());
         registry.add("orchard.security.oauth2.enabled", () -> "true");
         registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> "http://localhost:7779");
     }
@@ -183,19 +190,26 @@ class GroveOwnershipSecurityTest {
         when(jwtDecoder.decode("bob-token")).thenReturn(Jwt.withTokenValue("bob-token")
             .header("alg", "none").subject("bob").claim("email", BOB_EMAIL)
             .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
+        when(jwtDecoder.decode("alice-token")).thenReturn(Jwt.withTokenValue("alice-token")
+            .header("alg", "none").subject("alice").claim("email", ALICE_EMAIL)
+            .issuedAt(Instant.now()).expiresAt(Instant.now().plusSeconds(300)).build());
         HttpClient client = HttpClient.newHttpClient();
 
-        assertThat(send(client, "GET", "/api/groves/%20" + aliceGrove.id())).isEqualTo(404);
-        assertThat(send(client, "DELETE", "/api/groves/%20" + aliceGrove.id())).isEqualTo(404);
+        HttpResponse<String> alicePadded = send(client, "GET", "/api/groves/%20" + aliceGrove.id(), "alice-token");
+        assertThat(alicePadded.statusCode()).isEqualTo(200);
+        assertThat((String) JsonPath.read(alicePadded.body(), "$.id")).isEqualTo(aliceGrove.id().toString());
+
+        assertThat(send(client, "GET", "/api/groves/%20" + aliceGrove.id(), "bob-token").statusCode()).isEqualTo(404);
+        assertThat(send(client, "DELETE", "/api/groves/%20" + aliceGrove.id(), "bob-token").statusCode()).isEqualTo(404);
         assertThat(stateOf(aliceGrove)).isEqualTo(GroveState.FLOURISHING);
     }
 
-    private int send(HttpClient client, String method, String path) throws Exception {
+    private HttpResponse<String> send(HttpClient client, String method, String path, String token) throws Exception {
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + path))
-            .header("Authorization", "Bearer bob-token")
+            .header("Authorization", "Bearer " + token)
             .method(method, HttpRequest.BodyPublishers.noBody())
             .build();
-        return client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+        return client.send(request, HttpResponse.BodyHandlers.ofString());
     }
 }
