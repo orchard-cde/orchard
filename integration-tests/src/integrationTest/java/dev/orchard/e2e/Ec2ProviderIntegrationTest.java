@@ -28,6 +28,10 @@ import software.amazon.awssdk.services.ec2.Ec2Client;
 import software.amazon.awssdk.services.ec2.model.CreateSecurityGroupRequest;
 import software.amazon.awssdk.services.ec2.model.CreateSubnetRequest;
 import software.amazon.awssdk.services.ec2.model.CreateVpcRequest;
+import software.amazon.awssdk.services.ec2.model.DescribeImagesRequest;
+import software.amazon.awssdk.services.ec2.model.DescribeVolumesRequest;
+import software.amazon.awssdk.services.ec2.model.Filter;
+import software.amazon.awssdk.services.ec2.model.Volume;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -55,6 +59,7 @@ class Ec2ProviderIntegrationTest {
     private static Ec2GroveProvider provider;
     private static String securityGroupId;
     private static String subnetId;
+    private static String amiId;
 
     @BeforeAll
     static void setUpAll() throws Exception {
@@ -86,6 +91,12 @@ class Ec2ProviderIntegrationTest {
             .vpcId(vpcId).build())
             .groupId();
 
+        amiId = rawClient.describeImages(DescribeImagesRequest.builder().build()).images().stream()
+            .filter(image -> image.rootDeviceName() != null)
+            .findFirst()
+            .orElseThrow(() -> new IllegalStateException("LocalStack lists no AMI with a root device name"))
+            .imageId();
+
         ops = new DefaultEc2Operations(rawClient);
 
         // No-op SSH probe — LocalStack doesn't actually run cloud-init or sshd.
@@ -97,8 +108,7 @@ class Ec2ProviderIntegrationTest {
 
         Ec2Config config = new Ec2Config(
             localstack.getRegion(),
-            // LocalStack accepts arbitrary AMI IDs as long as they look like ami-XXXXXXXX.
-            "ami-12345678",
+            amiId,
             "orchard-key",
             securityGroupId,
             subnetId,
@@ -138,10 +148,16 @@ class Ec2ProviderIntegrationTest {
     void operations_runDescribeTerminate_roundTripsViaLocalStack() {
         // Verify the SDK serialization surface end-to-end: launch, describe, terminate.
         String instanceId = ops.runInstance(new Ec2Operations.RunInstanceParams(
-            "ami-87654321", "t3.small", "k", securityGroupId, subnetId, "BASE64", 40,
+            amiId, "t3.small", "k", securityGroupId, subnetId, "BASE64", 40,
             Map.of("Name", "direct-test")));
 
         assertThat(instanceId).startsWith("i-");
+
+        assertThat(rawClient.describeVolumes(DescribeVolumesRequest.builder()
+                .filters(Filter.builder().name("attachment.instance-id").values(instanceId).build())
+                .build()).volumes())
+            .extracting(Volume::size)
+            .containsExactly(40);
 
         Ec2Operations.InstanceDescription desc = ops.describeInstance(instanceId);
         assertThat(desc.instanceId()).isEqualTo(instanceId);
