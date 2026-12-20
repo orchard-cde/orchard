@@ -2,6 +2,7 @@ package dev.orchard.api.service;
 
 import dev.orchard.api.dto.CreateGroveRequest;
 import dev.orchard.api.event.GroveStateChangedEvent;
+import dev.orchard.core.RepoUrls;
 import dev.orchard.core.model.*;
 import dev.orchard.harvest.DevcontainerParser;
 import dev.orchard.harvest.DevfileParser;
@@ -94,7 +95,8 @@ public class GroveService {
 
     @Transactional
     public Grove plantGrove(UUID cultivatorId, CreateGroveRequest request) {
-        log.info("Planting grove for cultivator {} with repo {}", cultivatorId, request.repositoryUrl());
+        RepoUrls.requirePasswordFree(request.repositoryUrl());
+        log.info("Planting grove for cultivator {} with repo {}", cultivatorId, RepoUrls.redact(request.repositoryUrl()));
 
         // Parse --spec up front so an invalid value fails before any rows are created.
         final SeedSpec seedSpec = SeedSpec.fromFlag(request.spec());
