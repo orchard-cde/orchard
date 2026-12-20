@@ -113,7 +113,8 @@ public class ImageBuilder {
     /** The lockdown entries plus an ssh command that cannot reach agents, config or default keys. */
     static Map<String, String> cloneProcessEnv() {
         Map<String, String> env = new java.util.HashMap<>(cloneEnv());
-        env.put("GIT_SSH_COMMAND", "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes");
+        env.put("GIT_SSH_COMMAND",
+            "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null");
         return env;
     }
 

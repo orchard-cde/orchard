@@ -35,6 +35,7 @@ class ImageBuilderCloneTest {
         assertThat(pb.environment())
             .doesNotContainKeys("GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "GIT_CONFIG_PARAMETERS")
             .containsEntry("GIT_TERMINAL_PROMPT", "0")
-            .containsEntry("GIT_SSH_COMMAND", "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes");
+            .containsEntry("GIT_SSH_COMMAND",
+                "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null");
     }
 }
