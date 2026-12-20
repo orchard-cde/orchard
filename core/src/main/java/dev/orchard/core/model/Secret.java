@@ -20,6 +20,9 @@ public record Secret(
     public static final Set<String> RESERVED =
         Set.of("PATH", "IFS", "ENV", "BASH_ENV", "LD_PRELOAD", "LD_LIBRARY_PATH", "HOME", "SHELL");
 
+    /** Names consumed at clone time by Trellis; a devcontainer must never have them injected into a grove. */
+    public static final Set<String> CLONE_TIME_NAMES = Set.of("GITHUB_TOKEN");
+
     public static boolean isStorableName(String name) {
         return name != null && NAME.matcher(name).matches() && !RESERVED.contains(name);
     }

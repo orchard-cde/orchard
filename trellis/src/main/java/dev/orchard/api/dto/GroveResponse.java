@@ -1,5 +1,6 @@
 package dev.orchard.api.dto;
 
+import dev.orchard.core.model.FailureReason;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.GroveState;
@@ -22,7 +23,8 @@ public record GroveResponse(
     List<FruitInfo> fruits,
     Instant plantedAt,
     Instant lastAccessedAt,
-    List<SecretWarning> missingSecrets
+    List<SecretWarning> missingSecrets,
+    FailureReason failureReason
 ) {
     public record FruitInfo(
         UUID id,
@@ -71,7 +73,8 @@ public record GroveResponse(
             fruitInfos,
             grove.plantedAt(),
             grove.lastAccessedAt(),
-            missingSecrets == null ? List.of() : missingSecrets
+            missingSecrets == null ? List.of() : missingSecrets,
+            grove.failureReason()
         );
     }
 }

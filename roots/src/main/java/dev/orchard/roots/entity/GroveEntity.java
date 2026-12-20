@@ -50,6 +50,9 @@ public class GroveEntity {
     @Column(columnDefinition = "TEXT")
     private String plotJson;
 
+    @Column(columnDefinition = "TEXT")
+    private String failureReason;
+
     protected GroveEntity() {}
 
     /**
@@ -68,6 +71,7 @@ public class GroveEntity {
         entity.seedSpec = grove.seedSpec();
         entity.plantedAt = grove.plantedAt();
         entity.lastAccessedAt = grove.lastAccessedAt();
+        entity.failureReason = grove.failureReason() == null ? null : grove.failureReason().name();
 
         entity.setPlot(grove.plot());
 
@@ -84,6 +88,7 @@ public class GroveEntity {
     public SeedSpec getSeedSpec() { return seedSpec; }
     public Instant getPlantedAt() { return plantedAt; }
     public Instant getLastAccessedAt() { return lastAccessedAt; }
+    public String getFailureReason() { return failureReason; }
 
     public void setState(GroveState state) { this.state = state; }
     public void setLastAccessedAt(Instant lastAccessedAt) { this.lastAccessedAt = lastAccessedAt; }

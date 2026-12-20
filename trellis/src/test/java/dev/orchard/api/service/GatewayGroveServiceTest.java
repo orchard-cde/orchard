@@ -76,7 +76,7 @@ class GatewayGroveServiceTest {
         // the record directly so route.get().groveId() actually equals groveId.
         return new Grove(
             groveId, cultivatorId, "demo", "https://github.com/org/demo", "main", null,
-            GroveState.FLOURISHING, SeedSpec.AUTO, plot, List.of(), Instant.now(), Instant.now()
+            GroveState.FLOURISHING, SeedSpec.AUTO, plot, List.of(), Instant.now(), Instant.now(), null
         );
     }
 
@@ -115,7 +115,7 @@ class GatewayGroveServiceTest {
         UUID groveId = UUID.randomUUID();
         return new Grove(
             groveId, UUID.randomUUID(), "demo", "https://github.com/org/demo", "main", null,
-            state, SeedSpec.AUTO, plot, List.of(), Instant.now(), Instant.now()
+            state, SeedSpec.AUTO, plot, List.of(), Instant.now(), Instant.now(), null
         );
     }
 
@@ -126,7 +126,7 @@ class GatewayGroveServiceTest {
     private static Grove named(Grove grove, String name) {
         return new Grove(grove.id(), grove.cultivatorId(), name, grove.repositoryUrl(), grove.branch(),
             grove.commitSha(), grove.state(), grove.seedSpec(), grove.plot(), grove.fruits(),
-            grove.plantedAt(), grove.lastAccessedAt());
+            grove.plantedAt(), grove.lastAccessedAt(), grove.failureReason());
     }
 
     private static VmPlot vmPlot(PlotState state, String host) {

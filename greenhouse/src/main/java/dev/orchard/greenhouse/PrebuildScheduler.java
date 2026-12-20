@@ -1,5 +1,6 @@
 package dev.orchard.greenhouse;
 
+import dev.orchard.core.RepoUrls;
 import dev.orchard.core.model.Prebuild;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,11 +50,11 @@ public class PrebuildScheduler {
         for (Prebuild prebuild : ripePrebuilds) {
             try {
                 log.info("Refreshing prebuild for {} branch {}",
-                    prebuild.repositoryUrl(), prebuild.branch());
+                    RepoUrls.redact(prebuild.repositoryUrl()), prebuild.branch());
                 prebuildService.triggerPrebuild(prebuild.repositoryUrl(), prebuild.branch());
             } catch (Exception e) {
                 log.error("Failed to refresh prebuild for {} branch {}: {}",
-                    prebuild.repositoryUrl(), prebuild.branch(), e.getMessage());
+                    RepoUrls.redact(prebuild.repositoryUrl()), prebuild.branch(), e.getMessage());
             }
         }
     }

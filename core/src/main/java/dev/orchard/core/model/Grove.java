@@ -23,7 +23,8 @@ public record Grove(
     Plot plot,
     List<Fruit> fruits,
     Instant plantedAt,
-    Instant lastAccessedAt
+    Instant lastAccessedAt,
+    FailureReason failureReason
 ) {
     public static Grove plant(UUID cultivatorId, String name, String repositoryUrl, String branch) {
         return new Grove(
@@ -38,7 +39,8 @@ public record Grove(
             null,
             List.of(),
             Instant.now(),
-            Instant.now()
+            Instant.now(),
+            null
         );
     }
 
@@ -51,22 +53,22 @@ public record Grove(
 
     public Grove withState(GroveState newState) {
         return new Grove(id, cultivatorId, name, repositoryUrl, branch, commitSha,
-            newState, seedSpec, plot, fruits, plantedAt, Instant.now());
+            newState, seedSpec, plot, fruits, plantedAt, Instant.now(), failureReason);
     }
 
     public Grove withPlot(Plot plot) {
         return new Grove(id, cultivatorId, name, repositoryUrl, branch, commitSha,
-            state, seedSpec, plot, fruits, plantedAt, Instant.now());
+            state, seedSpec, plot, fruits, plantedAt, Instant.now(), failureReason);
     }
 
     public Grove withSeedSpec(SeedSpec seedSpec) {
         return new Grove(id, cultivatorId, name, repositoryUrl, branch, commitSha,
-            state, seedSpec, plot, fruits, plantedAt, Instant.now());
+            state, seedSpec, plot, fruits, plantedAt, Instant.now(), failureReason);
     }
 
     public Grove withFruits(List<Fruit> fruits) {
         return new Grove(id, cultivatorId, name, repositoryUrl, branch, commitSha,
-            state, seedSpec, plot, fruits, plantedAt, Instant.now());
+            state, seedSpec, plot, fruits, plantedAt, Instant.now(), failureReason);
     }
 
     public Grove withFruit(Fruit fruit) {
@@ -84,12 +86,17 @@ public record Grove(
             updated.add(fruit);
         }
         return new Grove(id, cultivatorId, name, repositoryUrl, branch, commitSha,
-            state, seedSpec, plot, List.copyOf(updated), plantedAt, Instant.now());
+            state, seedSpec, plot, List.copyOf(updated), plantedAt, Instant.now(), failureReason);
     }
 
     public Grove withCommit(String sha) {
         return new Grove(id, cultivatorId, name, repositoryUrl, branch, sha,
-            state, seedSpec, plot, fruits, plantedAt, Instant.now());
+            state, seedSpec, plot, fruits, plantedAt, Instant.now(), failureReason);
+    }
+
+    public Grove withFailureReason(FailureReason reason) {
+        return new Grove(id, cultivatorId, name, repositoryUrl, branch, commitSha,
+            state, seedSpec, plot, fruits, plantedAt, Instant.now(), reason);
     }
 
     public boolean isReady() {

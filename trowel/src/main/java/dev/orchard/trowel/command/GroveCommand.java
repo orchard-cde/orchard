@@ -381,6 +381,9 @@ public class GroveCommand implements Callable<Integer> {
         System.out.println("-".repeat(50));
         System.out.println("  ID:          " + grove.id());
         System.out.println("  State:       " + getStateIcon(grove.state()) + " " + grove.state());
+        if (grove.failureReason() != null) {
+            System.out.println("  Reason:      " + grove.failureReason());
+        }
         System.out.println("  Repository:  " + grove.repositoryUrl());
         System.out.println("  Branch:      " + grove.branch());
         if (grove.commitSha() != null) {

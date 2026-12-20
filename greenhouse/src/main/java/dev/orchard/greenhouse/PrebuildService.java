@@ -1,5 +1,6 @@
 package dev.orchard.greenhouse;
 
+import dev.orchard.core.RepoUrls;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.Prebuild;
 import dev.orchard.core.model.PrebuildState;
@@ -52,7 +53,8 @@ public class PrebuildService {
      */
     @Transactional
     public Prebuild triggerPrebuild(String repositoryUrl, String branch) {
-        log.info("Triggering prebuild for {} branch {}", repositoryUrl, branch);
+        RepoUrls.requirePasswordFree(repositoryUrl);
+        log.info("Triggering prebuild for {} branch {}", RepoUrls.redact(repositoryUrl), branch);
 
         Prebuild prebuild = Prebuild.create(repositoryUrl, branch);
         prebuildRepository.save(PrebuildEntity.fromModel(prebuild));

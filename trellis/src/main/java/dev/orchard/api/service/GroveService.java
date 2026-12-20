@@ -2,6 +2,7 @@ package dev.orchard.api.service;
 
 import dev.orchard.api.dto.CreateGroveRequest;
 import dev.orchard.api.event.GroveStateChangedEvent;
+import dev.orchard.core.RepoUrls;
 import dev.orchard.core.model.*;
 import dev.orchard.harvest.DevcontainerParser;
 import dev.orchard.harvest.DevfileParser;
@@ -63,6 +64,7 @@ public class GroveService {
     private final BeeService beeService;
     private final TransactionTemplate transactionTemplate;
     private final SecretInjector secretInjector;
+    private final SecretService secretService;
 
     public GroveService(
             GroveRepository groveRepository,
@@ -75,7 +77,8 @@ public class GroveService {
             SshPublicKeyService sshPublicKeyService,
             BeeService beeService,
             TransactionTemplate transactionTemplate,
-            SecretInjector secretInjector) {
+            SecretInjector secretInjector,
+            SecretService secretService) {
         this.groveRepository = groveRepository;
         this.fruitRepository = fruitRepository;
         this.registry = registry;
@@ -90,11 +93,13 @@ public class GroveService {
         this.beeService = beeService;
         this.transactionTemplate = transactionTemplate;
         this.secretInjector = secretInjector;
+        this.secretService = secretService;
     }
 
     @Transactional
     public Grove plantGrove(UUID cultivatorId, CreateGroveRequest request) {
-        log.info("Planting grove for cultivator {} with repo {}", cultivatorId, request.repositoryUrl());
+        RepoUrls.requirePasswordFree(request.repositoryUrl());
+        log.info("Planting grove for cultivator {} with repo {}", cultivatorId, RepoUrls.redact(request.repositoryUrl()));
 
         // Parse --spec up front so an invalid value fails before any rows are created.
         final SeedSpec seedSpec = SeedSpec.fromFlag(request.spec());
@@ -166,11 +171,15 @@ public class GroveService {
             // a container plot uses the trellis host's.
             provider.verifyDevcontainerCli(plantedPlot, devcontainerCliConfig.version());
 
-            String commitSha = cloneRepository(provider, plantedPlot, grove.repositoryUrl(), grove.branch());
-            if (commitSha != null) {
-                grove = grove.withCommit(commitSha);
+            CloneResult clone = cloneRepository(provider, plantedPlot, grove.cultivatorId(),
+                grove.repositoryUrl(), grove.branch());
+            if (clone.failureReason() != null) {
+                grove = grove.withState(GroveState.BLIGHTED).withFailureReason(clone.failureReason());
                 updateGroveState(grove);
+                return;
             }
+            grove = grove.withCommit(clone.commitSha());
+            updateGroveState(grove);
 
             // Discover seed from the cloned repo, honoring the requested --spec precedence.
             Seed seed = discoverSeed(provider, plantedPlot, seedSpec);
@@ -325,31 +334,105 @@ public class GroveService {
     private static final Pattern CONTAINER_REPO_URL = Pattern.compile(
         "(?i)(https?|ssh)://.+|[A-Za-z0-9._-]+@[^/:\\s]+:.+");
 
-    /** Git run without the host user's configuration, credential helpers, hooks or prompts. */
-    private static final String LOCKED_DOWN_GIT = "env GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null "
-        + "GIT_CONFIG_NOSYSTEM=1 git -c core.hooksPath=/dev/null -c credential.helper=";
+    private static final String GITHUB_TOKEN = "GITHUB_TOKEN";
+    private static final long CLONE_TIMEOUT_SECONDS = 600;
 
-    private String cloneRepository(GroveProvider provider, Plot plot, String repoUrl, String branch) {
+    /** Git run without the host user's configuration, credential helpers, hooks or prompts. */
+    private static final String LOCKED_DOWN_GIT_PREFIX = "env GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null "
+        + "GIT_CONFIG_NOSYSTEM=1 git -c core.hooksPath=/dev/null";
+    private static final String LOCKED_DOWN_GIT = LOCKED_DOWN_GIT_PREFIX + " -c credential.helper=";
+
+    /** Answers git's credential request for https github.com only, with the token from ORCHARD_GIT_TOKEN. */
+    static final String CREDENTIAL_HELPER =
+        "!f(){ p=; h=; while IFS= read -r l && [ -n \"$l\" ]; do case \"$l\" in protocol=*) p=${l#protocol=};; host=*) h=${l#host=};; esac; done; "
+            + "[ \"$1\" = get ] && [ \"$p\" = https ] && [ \"$h\" = github.com ] || return 1; "
+            + "echo username=x-access-token; echo \"password=$ORCHARD_GIT_TOKEN\"; }; f";
+
+    /** Reads the token from stdin, so argv carries only the variable's name. */
+    private static final String READ_TOKEN = "IFS= read -r ORCHARD_GIT_TOKEN; export ORCHARD_GIT_TOKEN; ";
+
+    /** Outcome of a clone: the checked-out commit, or the grove error code when it failed. */
+    private record CloneResult(String commitSha, FailureReason failureReason) {
+    }
+
+    private static boolean isGithubHttps(String repoUrl) {
+        try {
+            java.net.URI uri = java.net.URI.create(repoUrl);
+            return "https".equalsIgnoreCase(uri.getScheme()) && "github.com".equalsIgnoreCase(uri.getHost());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    /** The clone command; with a token, git reads it from stdin and the helper names only the variable. */
+    static String cloneCommand(String git, String branch, String repoUrl, String workspace,
+                               boolean container, boolean withToken) {
+        String clone = " clone --branch %s --depth 1 -- %s %s".formatted(
+            ShellQuote.quote(branch), ShellQuote.quote(repoUrl), ShellQuote.quote(workspace));
+        if (!withToken) {
+            return (container ? LOCKED_DOWN_GIT : git) + clone;
+        }
+        String helper = " -c credential.helper=" + ShellQuote.quote(CREDENTIAL_HELPER);
+        return READ_TOKEN + (container ? LOCKED_DOWN_GIT_PREFIX : git) + helper + clone;
+    }
+
+    /** The token as stdin for {@link #cloneCommand}; null when there is no token. */
+    static byte[] cloneStdin(String token) {
+        if (token == null) {
+            return null;
+        }
+        String t = token;
+        if (t.endsWith("\r\n")) {
+            t = t.substring(0, t.length() - 2);
+        } else if (t.endsWith("\n")) {
+            t = t.substring(0, t.length() - 1);
+        }
+        if (t.indexOf('\n') >= 0 || t.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("clone token must not contain a line break");
+        }
+        return (t + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private CloneResult cloneRepository(GroveProvider provider, Plot plot, UUID cultivatorId,
+                                        String repoUrl, String branch) {
+        String safeUrl = RepoUrls.redact(repoUrl);
         boolean container = plot instanceof ContainerPlot;
         if (container && !CONTAINER_REPO_URL.matcher(repoUrl).matches()) {
-            throw new IllegalArgumentException("unsupported repository URL for a container grove: " + repoUrl);
+            throw new IllegalArgumentException("unsupported repository URL for a container grove: " + safeUrl);
         }
         String git = container ? LOCKED_DOWN_GIT : "git";
-        log.info("Cloning {} branch {} to plot {}", repoUrl, branch, plot.id());
+        log.info("Cloning {} branch {} to plot {}", safeUrl, branch, plot.id());
         try {
-            CommandRunner host = provider.host(plot);
-            String ws = ShellQuote.quote(provider.workspacePath(plot));
-            host.execute("%s clone --branch %s --depth 1 -- %s %s".formatted(
-                git, ShellQuote.quote(branch), ShellQuote.quote(repoUrl), ws));
-            String commitSha = host.execute(git + " -C " + ws + " rev-parse HEAD").trim();
-            log.info("Repository cloned, commit: {}", commitSha);
-            return commitSha;
-        } catch (IOException | InterruptedException e) {
-            log.error("Failed to clone repository {} to plot {}: {}", repoUrl, plot.id(), e.getMessage());
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
+            byte[] stdin = null;
+            if (isGithubHttps(repoUrl)) {
+                byte[] token = secretService.resolve(cultivatorId, List.of(GITHUB_TOKEN)).get(GITHUB_TOKEN);
+                if (token != null) {
+                    try {
+                        stdin = cloneStdin(new String(token, StandardCharsets.UTF_8));
+                    } catch (IllegalArgumentException e) {
+                        log.error("Stored {} for cultivator {} is not usable as a clone token", GITHUB_TOKEN, cultivatorId);
+                        return new CloneResult(null, FailureReason.GROVE_CLONE_TOKEN_INVALID);
+                    }
+                }
             }
-            return null;
+            CommandRunner host = provider.host(plot);
+            String ws = provider.workspacePath(plot);
+            String command = cloneCommand(git, branch, repoUrl, ws, container, stdin != null);
+            if (stdin != null) {
+                host.execute(command, stdin, CLONE_TIMEOUT_SECONDS);
+            } else {
+                host.execute(command, CLONE_TIMEOUT_SECONDS);
+            }
+            String commitSha = host.execute(git + " -C " + ShellQuote.quote(ws) + " rev-parse HEAD").trim();
+            log.info("Repository cloned, commit: {}", commitSha);
+            return new CloneResult(commitSha, null);
+        } catch (IOException e) {
+            log.error("Failed to clone repository {} to plot {}: {}", safeUrl, plot.id(), RepoUrls.redact(e.getMessage()));
+            return new CloneResult(null, FailureReason.fromCloneStderr(e.getMessage()));
+        } catch (InterruptedException e) {
+            log.error("Interrupted cloning repository {} to plot {}", safeUrl, plot.id());
+            Thread.currentThread().interrupt();
+            return new CloneResult(null, FailureReason.GROVE_CLONE_FAILED);
         }
     }
 
@@ -885,7 +968,8 @@ public class GroveService {
             entity.plot(),
             fruits,
             entity.getPlantedAt(),
-            entity.getLastAccessedAt()
+            entity.getLastAccessedAt(),
+            entity.getFailureReason() == null ? null : FailureReason.valueOf(entity.getFailureReason())
         );
     }
 

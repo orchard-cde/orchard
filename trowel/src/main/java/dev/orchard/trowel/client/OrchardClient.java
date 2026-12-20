@@ -1,5 +1,6 @@
 package dev.orchard.trowel.client;
 
+import dev.orchard.core.model.FailureReason;
 import dev.orchard.trowel.auth.AuthProvider;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
@@ -415,7 +416,8 @@ public class OrchardClient {
         List<FruitInfo> fruits,
         String plantedAt,
         String lastAccessedAt,
-        List<SecretWarning> missingSecrets
+        List<SecretWarning> missingSecrets,
+        FailureReason failureReason
     ) {
         /** Returns the primary fruit (first in the list) for backward compatibility. */
         public FruitInfo primaryFruit() {

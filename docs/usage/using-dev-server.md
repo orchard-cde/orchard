@@ -30,7 +30,7 @@ The rest of this guide covers the **manual contributor workflow** — running Tr
 | Docker & Docker Compose | Latest | PostgreSQL and devcontainer runtime |
 | QEMU | Latest | VM engine for the `qemu-local` instance |
 | docker or podman | Latest | Container engine for the `container` instance; groves run on it. It must be reachable (`docker info` or `podman info` succeeds) |
-| devcontainer CLI | 0.87.0 | Used by the `container` instance to build and start each grove's devcontainer on that engine: `npm install -g @devcontainers/cli@0.87.0` |
+| devcontainer CLI | 0.93.0 | Used by the `container` instance to build and start each grove's devcontainer on that engine: `npm install -g @devcontainers/cli@0.93.0` |
 | Node.js | 18+ | Web UI (Canopy) — optional |
 
 ## Starting the Backend
@@ -148,7 +148,7 @@ The key path is the `sshKeyPath` field of the `qemu-local` instance; to inject a
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| Container grove BLIGHTED at plant | No reachable engine or wrong devcontainer CLI version | Check `docker info`/`podman info` and `devcontainer --version` prints `0.87.0` |
+| Container grove BLIGHTED at plant | No reachable engine or wrong devcontainer CLI version | Check `docker info`/`podman info` and `devcontainer --version` prints `0.93.0` |
 | VM stuck in SPROUTING | QEMU not installed or base image missing | Verify `qemu-system-x86_64` is on PATH and base image exists |
 | Connection refused on :8080 | Trellis not running | Run `./gradlew :trellis:bootRun` |
 | PostgreSQL connection error | Database not started | Run `docker compose up -d postgres` |
