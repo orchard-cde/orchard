@@ -98,7 +98,15 @@ public final class SecretInjector {
         if (!unstorable.isEmpty()) {
             log.warn("Unstorable secret declarations {} for grove {}", unstorable, grove.id());
         }
-        return declared.stream().filter(Secret::isStorableName).collect(Collectors.toSet());
+        List<String> cloneTime = declared.stream().filter(Secret.CLONE_TIME_NAMES::contains).sorted().toList();
+        if (!cloneTime.isEmpty()) {
+            log.warn("Ignoring clone-time secret declarations {} for grove {}; they are never injected",
+                cloneTime, grove.id());
+        }
+        return declared.stream()
+            .filter(Secret::isStorableName)
+            .filter(n -> !Secret.CLONE_TIME_NAMES.contains(n))
+            .collect(Collectors.toSet());
     }
 
     private String ipcMode(ExecTarget exec, String containerId) throws IOException, InterruptedException {

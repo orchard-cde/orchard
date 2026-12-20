@@ -138,6 +138,33 @@ class SecretInjectorTest {
     }
 
     @Test
+    void cloneTimeNameIsNeverInjected() throws Exception {
+        Grove grove = grove(containerPlot());
+        Map<String, byte[]> stored = values("GITHUB_TOKEN", "ghp_secret", "OTHER_VAR", "o");
+        when(secrets.resolve(eq(grove.cultivatorId()), anyCollection())).thenAnswer(inv -> {
+            Map<String, byte[]> out = new HashMap<>();
+            for (Object n : (java.util.Collection<?>) inv.getArgument(1)) {
+                if (stored.containsKey(n)) {
+                    out.put((String) n, stored.get(n));
+                }
+            }
+            return out;
+        });
+
+        injector.inject(provider, grove, fruit(grove, seedDeclaring("GITHUB_TOKEN", "OTHER_VAR"), "vscode"));
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<java.util.Collection<String>> names =
+            org.mockito.ArgumentCaptor.forClass(java.util.Collection.class);
+        verify(secrets).resolve(eq(grove.cultivatorId()), names.capture());
+        assertThat(names.getValue()).containsExactly("OTHER_VAR");
+        org.mockito.ArgumentCaptor<byte[]> env = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(installer).installSecrets(eq(exec), eq(CONTAINER_ID), eq(Target.FRUIT), eq("vscode"), env.capture());
+        String delivered = new String(env.getValue(), StandardCharsets.UTF_8);
+        assertThat(delivered).contains("OTHER_VAR").doesNotContain("GITHUB_TOKEN").doesNotContain("ghp_secret");
+    }
+
+    @Test
     void inject_nullRemoteUser_throwsNamingFlag() {
         Grove grove = grove(containerPlot());
         when(secrets.resolve(eq(grove.cultivatorId()), anyCollection())).thenReturn(values("A", "a"));
