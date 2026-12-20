@@ -36,6 +36,12 @@ jobs:
           export SOURCE_DATE_EPOCH
           ./gradlew -PreleaseVersion=${GITHUB_REF_NAME#v} :trellis:bootJar :fence:bootJar :gateway:bootJar
 
+      - name: Check trellis jar version
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          unzip -p "trellis/build/libs/trellis-${v}.jar" META-INF/build-info.properties \
+            | grep -Fx "build.version=${v}"
+
       - name: Stage build contexts
         run: |
           for s in trellis fence gateway; do
