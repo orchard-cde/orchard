@@ -31,9 +31,8 @@ A single urgent fix may be released as a patch at any time. Skip a window when `
 3. Re-derive the release facts: the commit list since the last tag, the tag gaps for the cadence rule, the packages' state and the ruleset requirements. Do not carry numbers over from an earlier release.
 4. Create an annotated tag `vX.Y.Z` on the `main` commit that passed steps 1 and 2, and push it. Never move or re-point a tag after it is pushed.
 5. Watch the `Release` run. The workflow does the rest: it compiles the trowel binaries and the service jars, builds and pushes the three images for both platforms, and creates the GitHub release with checksums. It runs no tests. The `release` job needs both `build` and `images`, so a failed image publish prevents the GitHub release from being created.
-5. Check the visibility of the three packages (`orchard-trellis`, `orchard-fence`, `orchard-gateway`) after the first publish that creates them. If any is private, make it public by hand, once. Neither workflow sets visibility, and the REST API has no documented endpoint for it. On the package's page: Package settings, Danger Zone, Change visibility, Public. Once public, a package cannot be made private again. If the Public option is missing, check whether the organization allows public package creation. Later releases push new versions of existing packages and do not change their visibility, so this step is not repeated.
-6. Verify (below).
-7. Release notes are the workflow's auto-generated notes (`generate_release_notes: true`), with no hand-written upgrade section. For a release that includes breaking changes, the notes therefore carry no migration guidance: anyone upgrading must read the breaking PRs themselves.
+5. Verify (below).
+6. Release notes are the workflow's auto-generated notes (`generate_release_notes: true`), with no hand-written upgrade section. For a release that includes breaking changes, the notes therefore carry no migration guidance: anyone upgrading must read the breaking PRs themselves.
 
 ## Verification
 
@@ -43,7 +42,7 @@ After publish:
 
 - `gh release view vX.Y.Z` lists all expected assets; the workflow checks `checksums-sha256.txt`.
 - For each service, `docker buildx imagetools inspect ghcr.io/orchard-cde/orchard-<svc>:vX.Y.Z` shows both linux/amd64 and linux/arm64, and the digest matches the one in the run's step summary.
-- Each package is public: `gh api /orgs/orchard-cde/packages/container/orchard-<svc> --jq .visibility` must print `public`. The command needs the `read:packages` scope. If it prints `private`, set visibility by hand as in Procedure step 5.
+- Each package is public: `gh api /orgs/orchard-cde/packages/container/orchard-<svc> --jq .visibility` must print `public`. The command needs the `read:packages` scope. If it prints `private`, make the package public on its page (Package settings, Danger Zone, Change visibility, Public), and record that in the release notes. Once public, a package cannot be made private again.
 - Functional test: install the published image. The images are built and pushed in one step, so none is started before publish.
 
 This does not cover the images' runtime behaviour before publish, or the macOS trowel build, which the workflow excludes.
