@@ -416,7 +416,7 @@ public class OrchardClient {
         String plantedAt,
         String lastAccessedAt,
         List<SecretWarning> missingSecrets,
-        String failureReason
+        dev.orchard.core.model.FailureReason failureReason
     ) {
         /** Returns the primary fruit (first in the list) for backward compatibility. */
         public FruitInfo primaryFruit() {

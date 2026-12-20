@@ -71,7 +71,7 @@ public class GroveEntity {
         entity.seedSpec = grove.seedSpec();
         entity.plantedAt = grove.plantedAt();
         entity.lastAccessedAt = grove.lastAccessedAt();
-        entity.failureReason = grove.failureReason();
+        entity.failureReason = grove.failureReason() == null ? null : grove.failureReason().name();
 
         entity.setPlot(grove.plot());
 

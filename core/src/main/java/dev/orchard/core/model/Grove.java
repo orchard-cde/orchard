@@ -24,7 +24,7 @@ public record Grove(
     List<Fruit> fruits,
     Instant plantedAt,
     Instant lastAccessedAt,
-    String failureReason
+    FailureReason failureReason
 ) {
     public static Grove plant(UUID cultivatorId, String name, String repositoryUrl, String branch) {
         return new Grove(
@@ -94,7 +94,7 @@ public record Grove(
             state, seedSpec, plot, fruits, plantedAt, Instant.now(), failureReason);
     }
 
-    public Grove withFailureReason(String reason) {
+    public Grove withFailureReason(FailureReason reason) {
         return new Grove(id, cultivatorId, name, repositoryUrl, branch, commitSha,
             state, seedSpec, plot, fruits, plantedAt, Instant.now(), reason);
     }

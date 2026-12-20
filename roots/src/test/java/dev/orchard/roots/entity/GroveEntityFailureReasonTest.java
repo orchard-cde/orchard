@@ -1,5 +1,6 @@
 package dev.orchard.roots.entity;
 
+import dev.orchard.core.model.FailureReason;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.GroveState;
 import org.junit.jupiter.api.Test;
@@ -12,15 +13,15 @@ class GroveEntityFailureReasonTest {
     @Test
     void reasonSurvivesEntityMapping() {
         Grove grove = Grove.plant(UUID.randomUUID(), "n", "https://github.com/o/r.git", "main")
-            .withFailureReason("GROVE_CLONE_AUTH_FAILED");
+            .withFailureReason(FailureReason.GROVE_CLONE_AUTH_FAILED);
         assertThat(GroveEntity.fromModel(grove).getFailureReason()).isEqualTo("GROVE_CLONE_AUTH_FAILED");
     }
 
     @Test
     void copyMethodsForwardTheReason() {
         Grove grove = Grove.plant(UUID.randomUUID(), "n", "https://github.com/o/r.git", "main")
-            .withFailureReason("GROVE_CLONE_FAILED")
+            .withFailureReason(FailureReason.GROVE_CLONE_FAILED)
             .withState(GroveState.BLIGHTED);
-        assertThat(grove.failureReason()).isEqualTo("GROVE_CLONE_FAILED");
+        assertThat(grove.failureReason()).isEqualTo(FailureReason.GROVE_CLONE_FAILED);
     }
 }

@@ -173,8 +173,8 @@ public class GroveService {
 
             CloneResult clone = cloneRepository(provider, plantedPlot, grove.cultivatorId(),
                 grove.repositoryUrl(), grove.branch());
-            if (clone.errorCode() != null) {
-                grove = grove.withState(GroveState.BLIGHTED).withFailureReason(clone.errorCode());
+            if (clone.failureReason() != null) {
+                grove = grove.withState(GroveState.BLIGHTED).withFailureReason(clone.failureReason());
                 updateGroveState(grove);
                 return;
             }
@@ -338,7 +338,7 @@ public class GroveService {
     private static final long CLONE_TIMEOUT_SECONDS = 600;
 
     /** Outcome of a clone: the checked-out commit, or the grove error code when it failed. */
-    private record CloneResult(String commitSha, String errorCode) {
+    private record CloneResult(String commitSha, FailureReason failureReason) {
     }
 
     private static boolean isGithubHttps(String repoUrl) {
@@ -368,7 +368,7 @@ public class GroveService {
                         stdin = GitCloneCommand.stdin(new String(token, StandardCharsets.UTF_8));
                     } catch (IllegalArgumentException e) {
                         log.error("Stored {} for cultivator {} is not usable as a clone token", GITHUB_TOKEN, cultivatorId);
-                        return new CloneResult(null, "GROVE_CLONE_TOKEN_INVALID");
+                        return new CloneResult(null, FailureReason.GROVE_CLONE_TOKEN_INVALID);
                     }
                 }
             }
@@ -385,11 +385,11 @@ public class GroveService {
             return new CloneResult(commitSha, null);
         } catch (IOException e) {
             log.error("Failed to clone repository {} to plot {}: {}", safeUrl, plot.id(), RepoUrls.redact(e.getMessage()));
-            return new CloneResult(null, CloneFailure.classify(e.getMessage()).code());
+            return new CloneResult(null, FailureReason.fromCloneStderr(e.getMessage()));
         } catch (InterruptedException e) {
             log.error("Interrupted cloning repository {} to plot {}", safeUrl, plot.id());
             Thread.currentThread().interrupt();
-            return new CloneResult(null, CloneFailure.OTHER.code());
+            return new CloneResult(null, FailureReason.GROVE_CLONE_FAILED);
         }
     }
 
@@ -926,7 +926,7 @@ public class GroveService {
             fruits,
             entity.getPlantedAt(),
             entity.getLastAccessedAt(),
-            entity.getFailureReason()
+            entity.getFailureReason() == null ? null : FailureReason.valueOf(entity.getFailureReason())
         );
     }
 
