@@ -1,5 +1,6 @@
 package dev.orchard.greenhouse;
 
+import dev.orchard.core.RepoUrls;
 import dev.orchard.core.model.LifecycleCommand;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.Seed;
@@ -15,6 +16,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -43,7 +45,7 @@ public class ImageBuilder {
         String imageName = generateImageName(repositoryUrl, branch);
         String imageRef = config.imageReference(imageName);
 
-        log.info("Building image {} for repo {} branch {}", imageRef, repositoryUrl, branch);
+        log.info("Building image {} for repo {} branch {}", imageRef, RepoUrls.redact(repositoryUrl), branch);
 
         if (seed.dockerfilePath() != null) {
             buildFromDockerfile(repoDir, seed, imageRef);
@@ -78,18 +80,29 @@ public class ImageBuilder {
         Path repoDir = workDir.resolve("repo");
         Files.createDirectories(repoDir);
 
-        log.info("Cloning {} branch {} to {}", repositoryUrl, branch, repoDir);
+        log.info("Cloning {} branch {} to {}", RepoUrls.redact(repositoryUrl), branch, repoDir);
 
-        List<String> command = List.of(
-            "git", "clone", "--branch", branch, "--depth", "1", repositoryUrl, repoDir.toString()
-        );
-
-        int exitCode = executeCommand(command, workDir, 5);
+        int exitCode = executeCommand(cloneArgs(repositoryUrl, branch, repoDir), cloneEnv(), workDir, 5);
         if (exitCode != 0) {
-            throw new IOException("Failed to clone repository " + repositoryUrl + ", exit code: " + exitCode);
+            throw new IOException("Failed to clone repository " + RepoUrls.redact(repositoryUrl) + ", exit code: " + exitCode);
         }
 
         return repoDir;
+    }
+
+    static List<String> cloneArgs(String repositoryUrl, String branch, Path repoDir) {
+        return List.of(
+            "git", "-c", "credential.helper=", "-c", "core.hooksPath=/dev/null",
+            "clone", "--branch", branch, "--depth", "1", "--", repositoryUrl, repoDir.toString()
+        );
+    }
+
+    static Map<String, String> cloneEnv() {
+        return Map.of(
+            "GIT_TERMINAL_PROMPT", "0",
+            "GIT_CONFIG_GLOBAL", "/dev/null",
+            "GIT_CONFIG_NOSYSTEM", "1"
+        );
     }
 
     public String getCommitSha(Path repoDir) throws IOException, InterruptedException {
@@ -209,9 +222,14 @@ public class ImageBuilder {
     }
 
     private int executeCommand(List<String> command, Path workDir, int timeoutMinutes) throws IOException, InterruptedException {
+        return executeCommand(command, Map.of(), workDir, timeoutMinutes);
+    }
+
+    private int executeCommand(List<String> command, Map<String, String> environment, Path workDir, int timeoutMinutes) throws IOException, InterruptedException {
         log.debug("Executing: {}", String.join(" ", command));
 
         ProcessBuilder pb = new ProcessBuilder(command);
+        pb.environment().putAll(environment);
         if (workDir != null) {
             pb.directory(workDir.toFile());
         }
