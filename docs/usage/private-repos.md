@@ -2,7 +2,7 @@
 
 Orchard can plant a grove from a private GitHub repository over HTTPS using a personal access token (PAT) that you store in the Orchard secret store.
 
-> **Status:** shipped. A repository URL that embeds a password (`https://user:password@github.com/...`) is rejected; a username alone (`https://user@github.com/...`) is accepted. Store the token with `trowel secret set GITHUB_TOKEN` instead.
+Store the token with `trowel secret set GITHUB_TOKEN`. A repository URL that embeds a password (`https://user:password@github.com/...`) is rejected.
 
 ## Create a token
 
