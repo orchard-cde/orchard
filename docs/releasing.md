@@ -42,9 +42,7 @@ After publish:
 
 - `gh release view vX.Y.Z` lists all expected assets; the workflow checks `checksums-sha256.txt`.
 - For each service, `docker buildx imagetools inspect ghcr.io/orchard-cde/orchard-<svc>:vX.Y.Z` shows both linux/amd64 and linux/arm64, and the digest matches the one in the run's step summary.
-- Each package is public: `gh api /orgs/orchard-cde/packages/container/orchard-<svc> --jq .visibility` must print `public`. The command needs the `read:packages` scope. If it prints `private`, stop and get the owner's go-ahead. Then make the package public on its page (Package settings, Danger Zone, Change visibility, Public) and tell the owner. Once public, a package cannot be made private again.
-- The image jars carry the tag version: `images.yml` fails the run if the trellis jar's `build-info.properties` does not match the tag, the same check `release.yml` runs for the orchard-server jar.
-- Functional test: install the published image. The images are built and pushed in one step, so none is started before publish.
+- Each package is public: `gh api /orgs/orchard-cde/packages/container/orchard-<svc> --jq .visibility` must print `public`. The command needs the `read:packages` scope. If it prints `private`, stop and get the owner's go-ahead. Then make the package public on its page (Package settings, Danger Zone, Change visibility, Public) and tell the owner. Once public, a package cannot be made private again.- Functional test: install the published image. The images are built and pushed in one step, so none is started before publish.
 
 This does not cover the images' runtime behaviour before publish, or the macOS trowel build, which the workflow excludes.
 
