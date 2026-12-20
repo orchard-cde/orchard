@@ -6,7 +6,8 @@ import java.util.regex.Pattern;
 /** Helpers that keep credentials embedded in repository URLs out of logs and storage. */
 public final class RepoUrls {
 
-    private static final Pattern USERINFO = Pattern.compile("^(https?|ssh)://([^/@]+)@");
+    private static final Pattern USERINFO = Pattern.compile(
+        "(?i)^(\\s*(?:[a-z][a-z0-9+.-]*::)?(?:https?|ssh)://)([^/?#@]+)@");
 
     private RepoUrls() {}
 
@@ -15,7 +16,7 @@ public final class RepoUrls {
         if (url == null) {
             return null;
         }
-        return USERINFO.matcher(url).replaceFirst("$1://");
+        return USERINFO.matcher(url).replaceFirst("$1");
     }
 
     /** Rejects http(s) or ssh URLs whose userinfo carries a password. */
