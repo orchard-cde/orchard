@@ -30,6 +30,10 @@ yet available), build it locally from the sibling `orchard-ui/` checkout:
 cp backend/build/native/nativeCompile/orchard-ui-backend ~/.orchard/bin/
 ```
 
+## Releasing
+
+Releases are cut from `main` by tag; see [docs/releasing.md](docs/releasing.md).
+
 ## Code cleanup with OpenRewrite
 
 OpenRewrite artifacts are published by the [Code Genome Project](https://codegenomeproject.org/),
