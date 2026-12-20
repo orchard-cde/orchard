@@ -34,7 +34,7 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          ./gradlew :trellis:bootJar :fence:bootJar :gateway:bootJar
+          ./gradlew -PreleaseVersion=${GITHUB_REF_NAME#v} :trellis:bootJar :fence:bootJar :gateway:bootJar
 
       - name: Stage build contexts
         run: |
