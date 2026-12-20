@@ -12,3 +12,4 @@
 - [Using Orchard](usage/using-orchard.md) — End-user workflows against a deployed Orchard instance
 - [Using the Dev Server](usage/using-dev-server.md) — Running Orchard locally for development environments
 - [Using Bees](usage/using-bees.md) — Installing and managing AI coding assistant bees in a grove
+- [Private Repositories](usage/private-repos.md) — Planting groves from private GitHub repos with a stored access token
