@@ -15,7 +15,13 @@ final class GitCloneCommand {
 
     /** Reads the token from the variable, so argv carries only the variable's name. */
     private static final String CREDENTIAL_HELPER =
-        "!f(){ echo username=x-access-token; echo \"password=$ORCHARD_GIT_TOKEN\"; }; f";
+        "!f(){ p=; h=; while IFS= read -r l && [ -n \"$l\" ]; do case \"$l\" in protocol=*) p=${l#protocol=};; host=*) h=${l#host=};; esac; done; "
+            + "[ \"$1\" = get ] && [ \"$p\" = https ] && [ \"$h\" = github.com ] || return 1; "
+            + "echo username=x-access-token; echo \"password=$ORCHARD_GIT_TOKEN\"; }; f";
+
+    static String credentialHelper() {
+        return CREDENTIAL_HELPER;
+    }
 
     private static final String READ_TOKEN = "IFS= read -r ORCHARD_GIT_TOKEN; export ORCHARD_GIT_TOKEN; ";
 
