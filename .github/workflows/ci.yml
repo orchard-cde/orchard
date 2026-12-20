@@ -114,7 +114,7 @@ jobs:
 
       - name: Install the devcontainer CLI
         if: steps.changes.outputs.code == 'true'
-        run: npm install -g @devcontainers/cli@0.87.0
+        run: npm install -g @devcontainers/cli@0.93.0
 
       # The fixture is cloned from GitHub, so it must name the pushed head, not the merge preview.
       - name: Container e2e

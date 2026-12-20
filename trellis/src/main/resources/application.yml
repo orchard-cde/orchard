@@ -65,11 +65,11 @@ orchard:
     use-devcontainer-cli: true
 
     # @devcontainers/cli wrapper configuration. Cloud-init pins the same version
-    # on every Seedling; SeedlingProvider preflight
-    # asserts they match. Timeouts apply to `devcontainer up` / `devcontainer exec`
-    # respectively; defaults cover feature-heavy builds.
+    # on every VM plot; GroveProvider.verifyDevcontainerCli asserts they match.
+    # Timeouts apply to `devcontainer up` / `devcontainer exec` respectively;
+    # defaults cover feature-heavy builds.
     devcontainer-cli:
-      version: 0.87.0
+      version: 0.93.0
       up-timeout-seconds: 600
       exec-timeout-seconds: 60
 

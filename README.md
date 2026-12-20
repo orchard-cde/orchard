@@ -30,7 +30,7 @@ Orchard is a cloud development environment (CDE) platform that provisions ready-
 
 - Java 25+, with a Java 25 `java` on `PATH`: `trowel dev-server` runs orchard-server, fence and the gateway with `java -jar`
 - Docker & Docker Compose
-- QEMU for the seeded `qemu-local` provider instance, or a reachable docker or podman engine for the seeded `container` instance; the container provider builds groves on that engine with the devcontainer CLI (`npm install -g @devcontainers/cli@0.87.0`)
+- QEMU for the seeded `qemu-local` provider instance, or a reachable docker or podman engine for the seeded `container` instance; the container provider builds groves on that engine with the devcontainer CLI (`npm install -g @devcontainers/cli@0.93.0`)
 
 ### Start the Platform
 
