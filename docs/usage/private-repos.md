@@ -13,9 +13,8 @@ Use a **fine-grained personal access token** unless your organization requires c
 3. **Expiration:** pick the shortest lifetime you can live with. You will need to rotate the token when it expires.
 4. **Repository access:** choose **Only select repositories** and select only the repositories Orchard should plant. Avoid **All repositories**.
 5. **Permissions → Repository permissions → Contents:**
-   - **Read-only** to clone.
-   - **Read and write** if groves must push branches back.
-   
+   - **Read-only**. Orchard uses the token only to clone, and a grove never receives it, so write access gives a grove nothing and makes a leaked token more dangerous.
+
    Metadata (read) is added automatically and is required.
 6. Generate the token and copy it. GitHub shows it once.
 
@@ -63,7 +62,8 @@ Orchard finds `GITHUB_TOKEN` for your cultivator account and uses it only for th
 |---|---|
 | `Repository not found` | The token has no access to this repository, the token is not approved by the organization, or the repository URL is wrong. Check the token's repository selection and the organization approval. |
 | Clone fails with an authentication error | `GITHUB_TOKEN` is not stored, or the token expired or was revoked. Run `trowel secret list`, then rotate the token. |
-| Grove is planted but has no workspace | The clone failed. Check the server log for the grove ID. |
+| Grove shows BLIGHTED with a Reason | The clone failed. The Reason is one of `GROVE_CLONE_AUTH_FAILED`, `GROVE_CLONE_FAILED`, or `GROVE_CLONE_TOKEN_INVALID`; the table above explains each cause. |
+| Reason `GROVE_CLONE_TOKEN_INVALID` | The stored token contains a newline or carriage return inside its value. Store the token again with `trowel secret set GITHUB_TOKEN` from a file or prompt that contains only the token. |
 
 ## Limits of this setup
 
