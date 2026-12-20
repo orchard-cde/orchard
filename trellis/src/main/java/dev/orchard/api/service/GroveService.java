@@ -337,6 +337,20 @@ public class GroveService {
     private static final String GITHUB_TOKEN = "GITHUB_TOKEN";
     private static final long CLONE_TIMEOUT_SECONDS = 600;
 
+    /** Git run without the host user's configuration, credential helpers, hooks or prompts. */
+    private static final String LOCKED_DOWN_GIT_PREFIX = "env GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null "
+        + "GIT_CONFIG_NOSYSTEM=1 git -c core.hooksPath=/dev/null";
+    private static final String LOCKED_DOWN_GIT = LOCKED_DOWN_GIT_PREFIX + " -c credential.helper=";
+
+    /** Answers git's credential request for https github.com only, with the token from ORCHARD_GIT_TOKEN. */
+    static final String CREDENTIAL_HELPER =
+        "!f(){ p=; h=; while IFS= read -r l && [ -n \"$l\" ]; do case \"$l\" in protocol=*) p=${l#protocol=};; host=*) h=${l#host=};; esac; done; "
+            + "[ \"$1\" = get ] && [ \"$p\" = https ] && [ \"$h\" = github.com ] || return 1; "
+            + "echo username=x-access-token; echo \"password=$ORCHARD_GIT_TOKEN\"; }; f";
+
+    /** Reads the token from stdin, so argv carries only the variable's name. */
+    private static final String READ_TOKEN = "IFS= read -r ORCHARD_GIT_TOKEN; export ORCHARD_GIT_TOKEN; ";
+
     /** Outcome of a clone: the checked-out commit, or the grove error code when it failed. */
     private record CloneResult(String commitSha, FailureReason failureReason) {
     }
@@ -350,6 +364,35 @@ public class GroveService {
         }
     }
 
+    /** The clone command; with a token, git reads it from stdin and the helper names only the variable. */
+    static String cloneCommand(String git, String branch, String repoUrl, String workspace,
+                               boolean container, boolean withToken) {
+        String clone = " clone --branch %s --depth 1 -- %s %s".formatted(
+            ShellQuote.quote(branch), ShellQuote.quote(repoUrl), ShellQuote.quote(workspace));
+        if (!withToken) {
+            return (container ? LOCKED_DOWN_GIT : git) + clone;
+        }
+        String helper = " -c credential.helper=" + ShellQuote.quote(CREDENTIAL_HELPER);
+        return READ_TOKEN + (container ? LOCKED_DOWN_GIT_PREFIX : git) + helper + clone;
+    }
+
+    /** The token as stdin for {@link #cloneCommand}; null when there is no token. */
+    static byte[] cloneStdin(String token) {
+        if (token == null) {
+            return null;
+        }
+        String t = token;
+        if (t.endsWith("\r\n")) {
+            t = t.substring(0, t.length() - 2);
+        } else if (t.endsWith("\n")) {
+            t = t.substring(0, t.length() - 1);
+        }
+        if (t.indexOf('\n') >= 0 || t.indexOf('\r') >= 0) {
+            throw new IllegalArgumentException("clone token must not contain a line break");
+        }
+        return (t + "\n").getBytes(StandardCharsets.UTF_8);
+    }
+
     private CloneResult cloneRepository(GroveProvider provider, Plot plot, UUID cultivatorId,
                                         String repoUrl, String branch) {
         String safeUrl = RepoUrls.redact(repoUrl);
@@ -357,7 +400,7 @@ public class GroveService {
         if (container && !CONTAINER_REPO_URL.matcher(repoUrl).matches()) {
             throw new IllegalArgumentException("unsupported repository URL for a container grove: " + safeUrl);
         }
-        String git = container ? GitCloneCommand.LOCKED_DOWN_GIT : "git";
+        String git = container ? LOCKED_DOWN_GIT : "git";
         log.info("Cloning {} branch {} to plot {}", safeUrl, branch, plot.id());
         try {
             byte[] stdin = null;
@@ -365,7 +408,7 @@ public class GroveService {
                 byte[] token = secretService.resolve(cultivatorId, List.of(GITHUB_TOKEN)).get(GITHUB_TOKEN);
                 if (token != null) {
                     try {
-                        stdin = GitCloneCommand.stdin(new String(token, StandardCharsets.UTF_8));
+                        stdin = cloneStdin(new String(token, StandardCharsets.UTF_8));
                     } catch (IllegalArgumentException e) {
                         log.error("Stored {} for cultivator {} is not usable as a clone token", GITHUB_TOKEN, cultivatorId);
                         return new CloneResult(null, FailureReason.GROVE_CLONE_TOKEN_INVALID);
@@ -374,7 +417,7 @@ public class GroveService {
             }
             CommandRunner host = provider.host(plot);
             String ws = provider.workspacePath(plot);
-            String command = GitCloneCommand.command(git, branch, repoUrl, ws, container, stdin != null);
+            String command = cloneCommand(git, branch, repoUrl, ws, container, stdin != null);
             if (stdin != null) {
                 host.execute(command, stdin, CLONE_TIMEOUT_SECONDS);
             } else {

@@ -1924,4 +1924,87 @@ class GroveServiceTest {
         assertThat(plotStatesAtSave).containsExactly(PlotState.WITHERED);
         assertThat(entity.plot().id()).isEqualTo(grove.plot().id());
     }
+
+    private static final String CLONE_TOKEN = "gh'p$tok\"en";
+
+    @Test
+    void tokenNeverAppearsInCloneCommand() {
+        String cmd = GroveService.cloneCommand("git", "main", "https://github.com/o/r.git", "/ws", false, true);
+        assertThat(cmd).doesNotContain(CLONE_TOKEN).contains("ORCHARD_GIT_TOKEN");
+    }
+
+    @Test
+    void cloneStdinIsTokenPlusNewline() {
+        assertThat(GroveService.cloneStdin(CLONE_TOKEN))
+            .isEqualTo((CLONE_TOKEN + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void cloneStdinAcceptsOneTrailingNewlineOrCrlf() {
+        byte[] expected = (CLONE_TOKEN + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(GroveService.cloneStdin(CLONE_TOKEN + "\n")).isEqualTo(expected);
+        assertThat(GroveService.cloneStdin(CLONE_TOKEN + "\r\n")).isEqualTo(expected);
+    }
+
+    @Test
+    void cloneStdinRejectsLineBreaksInsideToken() {
+        assertThatThrownBy(() -> GroveService.cloneStdin("abc\rdef")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> GroveService.cloneStdin("abc\ndef")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void cloneStdinIsNullWithoutToken() {
+        assertThat(GroveService.cloneStdin(null)).isNull();
+    }
+
+    @Test
+    void publicCloneCommandIsUnchanged() {
+        assertThat(GroveService.cloneCommand("git", "main", "https://github.com/o/r.git", "/ws", false, false))
+            .isEqualTo("git clone --branch 'main' --depth 1 -- 'https://github.com/o/r.git' '/ws'");
+    }
+
+    @Test
+    void containerTokenCloneKeepsLockdownExceptHelper() {
+        String cmd = GroveService.cloneCommand("git", "main", "https://github.com/o/r.git", "/ws", true, true);
+        assertThat(cmd).contains("GIT_CONFIG_GLOBAL=/dev/null").contains("core.hooksPath=/dev/null")
+            .contains("ORCHARD_GIT_TOKEN").doesNotContain("credential.helper= ");
+    }
+
+    private record HelperResult(String out, int exit) {}
+
+    private static HelperResult runCredentialHelper(String op, String input) throws Exception {
+        ProcessBuilder pb = new ProcessBuilder("sh", "-c",
+            GroveService.CREDENTIAL_HELPER.substring(1) + " \"$@\"", "helper", op);
+        pb.environment().put("ORCHARD_GIT_TOKEN", "test-token-123");
+        Process p = pb.start();
+        try (var os = p.getOutputStream()) {
+            os.write(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        return new HelperResult(out, p.waitFor());
+    }
+
+    @Test
+    void credentialHelperAnswersGetForHttpsGithub() throws Exception {
+        HelperResult r = runCredentialHelper("get", "protocol=https\nhost=github.com\n\n");
+        assertThat(r.out()).contains("password=test-token-123").contains("username=x-access-token");
+        assertThat(r.exit()).isZero();
+    }
+
+    @Test
+    void credentialHelperIgnoresOtherHosts() throws Exception {
+        HelperResult r = runCredentialHelper("get", "protocol=https\nhost=gitlab.com\n\n");
+        assertThat(r.out()).isEmpty();
+        assertThat(r.exit()).isNotZero();
+    }
+
+    @Test
+    void credentialHelperIgnoresPlainHttp() throws Exception {
+        assertThat(runCredentialHelper("get", "protocol=http\nhost=github.com\n\n").out()).isEmpty();
+    }
+
+    @Test
+    void credentialHelperIgnoresStoreOperation() throws Exception {
+        assertThat(runCredentialHelper("store", "protocol=https\nhost=github.com\n\n").out()).isEmpty();
+    }
 }
