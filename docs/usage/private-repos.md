@@ -69,4 +69,4 @@ Orchard finds `GITHUB_TOKEN` for your cultivator account and uses it only for th
 
 - Each cultivator stores their own token. Groves cannot share one.
 - Prebuilt images are not used for private repositories in this version, so those groves build from source.
-- The token is used for cloning only. Whether a grove can push depends on the token's Contents permission and on the grove's git configuration.
+- The token is used for cloning only, and a grove never receives it. Read-only Contents permission is enough.
