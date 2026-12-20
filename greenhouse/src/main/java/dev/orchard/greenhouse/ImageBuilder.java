@@ -82,7 +82,7 @@ public class ImageBuilder {
 
         log.info("Cloning {} branch {} to {}", RepoUrls.redact(repositoryUrl), branch, repoDir);
 
-        int exitCode = executeCommand(cloneArgs(repositoryUrl, branch, repoDir), cloneEnv(), workDir, 5);
+        int exitCode = executeCommand(cloneArgs(repositoryUrl, branch, repoDir), cloneProcessEnv(), workDir, 5);
         if (exitCode != 0) {
             throw new IOException("Failed to clone repository " + RepoUrls.redact(repositoryUrl) + ", exit code: " + exitCode);
         }
@@ -103,6 +103,24 @@ public class ImageBuilder {
             "GIT_CONFIG_GLOBAL", "/dev/null",
             "GIT_CONFIG_NOSYSTEM", "1"
         );
+    }
+
+    private static final List<String> INHERITED_CREDENTIAL_ENV = List.of(
+        "GIT_ASKPASS", "SSH_ASKPASS", "SSH_AUTH_SOCK", "GIT_SSH_COMMAND", "GIT_SSH",
+        "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS"
+    );
+
+    /** The lockdown entries plus an ssh command that cannot reach agents, config or default keys. */
+    static Map<String, String> cloneProcessEnv() {
+        Map<String, String> env = new java.util.HashMap<>(cloneEnv());
+        env.put("GIT_SSH_COMMAND", "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes");
+        return env;
+    }
+
+    /** Drops credential sources inherited from this process, then applies {@code environment}. */
+    static void applyProcessEnv(Map<String, String> processEnv, Map<String, String> environment) {
+        INHERITED_CREDENTIAL_ENV.forEach(processEnv::remove);
+        processEnv.putAll(environment);
     }
 
     public String getCommitSha(Path repoDir) throws IOException, InterruptedException {
@@ -229,7 +247,7 @@ public class ImageBuilder {
         log.debug("Executing: {}", String.join(" ", command));
 
         ProcessBuilder pb = new ProcessBuilder(command);
-        pb.environment().putAll(environment);
+        applyProcessEnv(pb.environment(), environment);
         if (workDir != null) {
             pb.directory(workDir.toFile());
         }
