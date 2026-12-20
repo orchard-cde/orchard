@@ -48,7 +48,7 @@ To rotate the token, create a new one and run `trowel secret set GITHUB_TOKEN` a
 
 ## Plant a grove from a private repository
 
-Use the plain HTTPS URL, with no credentials in it:
+Use the plain HTTPS URL, with no credentials in it. Leave out the username as well as any password: write `https://github.com/…`, not `https://user@github.com/…`.
 
 ```bash
 trowel grove plant https://github.com/your-org/your-private-repo.git --branch main
