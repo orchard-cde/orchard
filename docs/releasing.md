@@ -26,17 +26,18 @@ A single urgent fix may be released as a patch at any time. Skip a window when `
 
 ## Procedure
 
-1. On a clean checkout of `main`, run `./gradlew build compileIntegrationTestJava`, then the integration suite from `AGENTS.md`: `./gradlew :integration-tests:integrationTest -Porchard.e2e.require-qemu=true -Porchard.e2e.require-container=true`. Record what was covered. QEMU suites do not run in CI, so this is their only coverage.
-2. Immediately before tagging, re-derive the release facts: the commit list since the last tag, the tag gaps for the cadence rule, the packages' state and the ruleset requirements. Do not carry numbers over from an earlier release.
-3. Create an annotated tag `vX.Y.Z` on the `main` commit that passed step 1 and push it. Never move or re-point a tag after it is pushed.
-4. Watch the `Release` run, including the `Container images` job. The `release` job needs both `build` and `images`, so a failed image publish prevents the GitHub release from being created.
+1. Check the latest CI runs on `main` for the commit you will tag, for example `gh run list --workflow=ci.yml --branch main --limit 3`. Every job must be `success`, including the container e2e job. CI runs `./gradlew build compileIntegrationTestJava` on every push to `main`, so it is the build and unit-test gate. Do not tag a commit whose CI run is missing, pending or red.
+2. Run the QEMU integration suite locally on that commit, from `AGENTS.md`: `./gradlew :integration-tests:integrationTest -Porchard.e2e.require-qemu=true -Porchard.e2e.require-container=true`. Record what was covered. CI does not run the QEMU suites, so this is their only coverage.
+3. Re-derive the release facts: the commit list since the last tag, the tag gaps for the cadence rule, the packages' state and the ruleset requirements. Do not carry numbers over from an earlier release.
+4. Create an annotated tag `vX.Y.Z` on the `main` commit that passed steps 1 and 2, and push it. Never move or re-point a tag after it is pushed.
+5. Watch the `Release` run. The workflow does the rest: it compiles the trowel binaries and the service jars, builds and pushes the three images for both platforms, and creates the GitHub release with checksums. It runs no tests. The `release` job needs both `build` and `images`, so a failed image publish prevents the GitHub release from being created.
 5. After the first publish creates the three packages (`orchard-trellis`, `orchard-fence`, `orchard-gateway`), make each one public by hand. Neither workflow sets visibility, and the REST API has no documented endpoint for it. On the package's page: Package settings, Danger Zone, Change visibility, Public. Once public, a package cannot be made private again. If the Public option is missing, check whether the organization allows public package creation.
 6. Verify (below).
 7. Release notes are the workflow's auto-generated notes (`generate_release_notes: true`), with no hand-written upgrade section. For a release that includes breaking changes, the notes therefore carry no migration guidance: anyone upgrading must read the breaking PRs themselves.
 
 ## Verification
 
-Before the tag: `./gradlew build compileIntegrationTestJava` is the command CI runs on every PR that changes code (`ci.yml` skips docs-only changes), so it is a proxy for the release commit, not a fresh check. The integration suite with both `require-*` flags is the only QEMU coverage.
+Before the tag: the green CI runs on the tagged commit (Procedure step 1) and the QEMU suite run (Procedure step 2). `release.yml` runs no tests, so the CI run is the only build and test evidence for the release commit.
 
 After publish:
 
