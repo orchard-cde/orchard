@@ -64,6 +64,7 @@ public class GroveService {
     private final BeeService beeService;
     private final TransactionTemplate transactionTemplate;
     private final SecretInjector secretInjector;
+    private final SecretService secretService;
 
     public GroveService(
             GroveRepository groveRepository,
@@ -76,7 +77,8 @@ public class GroveService {
             SshPublicKeyService sshPublicKeyService,
             BeeService beeService,
             TransactionTemplate transactionTemplate,
-            SecretInjector secretInjector) {
+            SecretInjector secretInjector,
+            SecretService secretService) {
         this.groveRepository = groveRepository;
         this.fruitRepository = fruitRepository;
         this.registry = registry;
@@ -91,6 +93,7 @@ public class GroveService {
         this.beeService = beeService;
         this.transactionTemplate = transactionTemplate;
         this.secretInjector = secretInjector;
+        this.secretService = secretService;
     }
 
     @Transactional
@@ -168,11 +171,15 @@ public class GroveService {
             // a container plot uses the trellis host's.
             provider.verifyDevcontainerCli(plantedPlot, devcontainerCliConfig.version());
 
-            String commitSha = cloneRepository(provider, plantedPlot, grove.repositoryUrl(), grove.branch());
-            if (commitSha != null) {
-                grove = grove.withCommit(commitSha);
+            CloneResult clone = cloneRepository(provider, plantedPlot, grove.cultivatorId(),
+                grove.repositoryUrl(), grove.branch());
+            if (clone.errorCode() != null) {
+                grove = grove.withState(GroveState.BLIGHTED).withFailureReason(clone.errorCode());
                 updateGroveState(grove);
+                return;
             }
+            grove = grove.withCommit(clone.commitSha());
+            updateGroveState(grove);
 
             // Discover seed from the cloned repo, honoring the requested --spec precedence.
             Seed seed = discoverSeed(provider, plantedPlot, seedSpec);
@@ -327,31 +334,62 @@ public class GroveService {
     private static final Pattern CONTAINER_REPO_URL = Pattern.compile(
         "(?i)(https?|ssh)://.+|[A-Za-z0-9._-]+@[^/:\\s]+:.+");
 
-    /** Git run without the host user's configuration, credential helpers, hooks or prompts. */
-    private static final String LOCKED_DOWN_GIT = "env GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null "
-        + "GIT_CONFIG_NOSYSTEM=1 git -c core.hooksPath=/dev/null -c credential.helper=";
+    private static final String GITHUB_TOKEN = "GITHUB_TOKEN";
+    private static final long CLONE_TIMEOUT_SECONDS = 600;
 
-    private String cloneRepository(GroveProvider provider, Plot plot, String repoUrl, String branch) {
+    /** Outcome of a clone: the checked-out commit, or the grove error code when it failed. */
+    private record CloneResult(String commitSha, String errorCode) {
+    }
+
+    private static boolean isGithubHttps(String repoUrl) {
+        try {
+            java.net.URI uri = java.net.URI.create(repoUrl);
+            return "https".equalsIgnoreCase(uri.getScheme()) && "github.com".equalsIgnoreCase(uri.getHost());
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private CloneResult cloneRepository(GroveProvider provider, Plot plot, UUID cultivatorId,
+                                        String repoUrl, String branch) {
+        String safeUrl = RepoUrls.redact(repoUrl);
         boolean container = plot instanceof ContainerPlot;
         if (container && !CONTAINER_REPO_URL.matcher(repoUrl).matches()) {
-            throw new IllegalArgumentException("unsupported repository URL for a container grove: " + repoUrl);
+            throw new IllegalArgumentException("unsupported repository URL for a container grove: " + safeUrl);
         }
-        String git = container ? LOCKED_DOWN_GIT : "git";
-        log.info("Cloning {} branch {} to plot {}", repoUrl, branch, plot.id());
+        String git = container ? GitCloneCommand.LOCKED_DOWN_GIT : "git";
+        log.info("Cloning {} branch {} to plot {}", safeUrl, branch, plot.id());
         try {
-            CommandRunner host = provider.host(plot);
-            String ws = ShellQuote.quote(provider.workspacePath(plot));
-            host.execute("%s clone --branch %s --depth 1 -- %s %s".formatted(
-                git, ShellQuote.quote(branch), ShellQuote.quote(repoUrl), ws));
-            String commitSha = host.execute(git + " -C " + ws + " rev-parse HEAD").trim();
-            log.info("Repository cloned, commit: {}", commitSha);
-            return commitSha;
-        } catch (IOException | InterruptedException e) {
-            log.error("Failed to clone repository {} to plot {}: {}", repoUrl, plot.id(), e.getMessage());
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
+            byte[] stdin = null;
+            if (isGithubHttps(repoUrl)) {
+                byte[] token = secretService.resolve(cultivatorId, List.of(GITHUB_TOKEN)).get(GITHUB_TOKEN);
+                if (token != null) {
+                    try {
+                        stdin = GitCloneCommand.stdin(new String(token, StandardCharsets.UTF_8));
+                    } catch (IllegalArgumentException e) {
+                        log.error("Stored {} for cultivator {} is not usable as a clone token", GITHUB_TOKEN, cultivatorId);
+                        return new CloneResult(null, "GROVE_CLONE_TOKEN_INVALID");
+                    }
+                }
             }
-            return null;
+            CommandRunner host = provider.host(plot);
+            String ws = provider.workspacePath(plot);
+            String command = GitCloneCommand.command(git, branch, repoUrl, ws, container, stdin != null);
+            if (stdin != null) {
+                host.execute(command, stdin, CLONE_TIMEOUT_SECONDS);
+            } else {
+                host.execute(command, CLONE_TIMEOUT_SECONDS);
+            }
+            String commitSha = host.execute(git + " -C " + ShellQuote.quote(ws) + " rev-parse HEAD").trim();
+            log.info("Repository cloned, commit: {}", commitSha);
+            return new CloneResult(commitSha, null);
+        } catch (IOException e) {
+            log.error("Failed to clone repository {} to plot {}: {}", safeUrl, plot.id(), RepoUrls.redact(e.getMessage()));
+            return new CloneResult(null, CloneFailure.classify(e.getMessage()).code());
+        } catch (InterruptedException e) {
+            log.error("Interrupted cloning repository {} to plot {}", safeUrl, plot.id());
+            Thread.currentThread().interrupt();
+            return new CloneResult(null, CloneFailure.OTHER.code());
         }
     }
 

@@ -59,6 +59,7 @@ class GroveServiceTest {
     @Mock private BeeService beeService;
     @Mock private PlatformTransactionManager transactionManager;
     @Mock private SecretInjector secretInjector;
+    @Mock private SecretService secretService;
 
     private static final UUID DEFAULT_ID = UUID.fromString("0d3f2a1b-4c5d-4e6f-8a7b-9c0d1e2f3a4b");
     private static final UUID OWNER_ID = UUID.fromString("1e4a3b2c-5d6e-4f70-8b9c-0d1e2f3a4b5c");
@@ -75,7 +76,7 @@ class GroveServiceTest {
             groveRepository, fruitRepository, registry, providerInstanceService,
             new DevcontainerCliConfig("0.87.0", 0, 0),
             cultivatorService, eventPublisher, sshPublicKeyService,
-            beeService, new TransactionTemplate(transactionManager), secretInjector
+            beeService, new TransactionTemplate(transactionManager), secretInjector, secretService
         );
         lenient().when(providerInstanceService.resolveForPlant(any())).thenReturn(DEFAULT_INSTANCE);
         lenient().when(registry.provider(DEFAULT_ID)).thenReturn(defaultProvider);
@@ -444,22 +445,31 @@ class GroveServiceTest {
 
     private List<String> provisionRecording(Plot plot, String repoUrl, String branch, String ws,
                                             CommandRunner runner, String configExists) throws Exception {
+        return provisionRecording(plot, repoUrl, branch, ws, runner, configExists, UUID.randomUUID());
+    }
+
+    private List<String> provisionRecording(Plot plot, String repoUrl, String branch, String ws,
+                                            CommandRunner runner, String configExists, UUID cultivatorId)
+            throws Exception {
         List<String> commands = new java.util.ArrayList<>();
-        when(runner.execute(any())).thenAnswer(inv -> {
+        org.mockito.stubbing.Answer<String> record = inv -> {
             String command = inv.getArgument(0);
             commands.add(command);
             if (command.contains("cloud-init status")) return "status: done";
             if (command.contains("rev-parse")) return "abc123";
             if (command.startsWith("test -f")) return configExists;
             return "";
-        });
+        };
+        when(runner.execute(any())).thenAnswer(record);
+        lenient().when(runner.execute(anyString(), anyLong())).thenAnswer(record);
+        lenient().when(runner.execute(anyString(), any(byte[].class), anyLong())).thenAnswer(record);
         when(ownerProvider.host(any())).thenReturn(runner);
         when(ownerProvider.workspacePath(any())).thenReturn(ws);
         when(ownerProvider.plantSubstrate(any())).thenAnswer(inv ->
             CompletableFuture.completedFuture(((Plot) inv.getArgument(0)).withState(PlotState.ROOTED)));
         when(ownerProvider.growFruit(any(), any())).thenAnswer(inv ->
             CompletableFuture.completedFuture(((Fruit) inv.getArgument(1)).withState(FruitState.RIPE)));
-        Grove grove = Grove.plant(UUID.randomUUID(), "test", repoUrl, branch).withPlot(plot);
+        Grove grove = Grove.plant(cultivatorId, "test", repoUrl, branch).withPlot(plot);
         lenient().when(sshPublicKeyService.listForCultivator(any())).thenReturn(List.of());
 
         groveService.provisionGrove(grove, SeedSpec.AUTO);
@@ -516,6 +526,7 @@ class GroveServiceTest {
             if (command.startsWith("test -f")) return "yes";
             return "";
         });
+        lenient().when(runner.execute(anyString(), anyLong())).thenReturn("");
         when(ownerProvider.host(any())).thenReturn(runner);
         when(ownerProvider.workspacePath(any())).thenReturn("/h/ws");
         when(ownerProvider.plantSubstrate(any())).thenAnswer(inv ->
@@ -593,6 +604,124 @@ class GroveServiceTest {
         assertThat(clone).contains("'" + HOSTILE_BRANCH + "'").contains("'" + HOSTILE_URL + "'");
         assertThat(clone.replace("'" + HOSTILE_BRANCH + "'", "").replace("'" + HOSTILE_URL + "'", ""))
             .doesNotContain(";").doesNotContain("$(");
+    }
+
+    private void storeToken(UUID cultivatorId, String token) {
+        when(secretService.resolve(eq(cultivatorId), anyCollection()))
+            .thenReturn(java.util.Map.of("GITHUB_TOKEN", token.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+
+    private GroveEntity lastSavedGrove() {
+        ArgumentCaptor<GroveEntity> saved = ArgumentCaptor.forClass(GroveEntity.class);
+        verify(groveRepository, atLeastOnce()).save(saved.capture());
+        return saved.getAllValues().getLast();
+    }
+
+    @Test
+    void privateGithubCloneUsesStdinToken() throws Exception {
+        UUID cultivator = UUID.randomUUID();
+        storeToken(cultivator, "ghp_secret");
+        CommandRunner runner = mock(CommandRunner.class);
+        List<String> commands = provisionRecording(containerPlot(), "https://github.com/o/r.git", "main",
+            "/h/ws", runner, "yes", cultivator);
+
+        verify(runner).execute(anyString(), eq("ghp_secret\n".getBytes(java.nio.charset.StandardCharsets.UTF_8)), anyLong());
+        assertThat(String.join("\n", commands)).doesNotContain("ghp_secret");
+    }
+
+    @Test
+    void tokenNotSentToOtherHost() throws Exception {
+        UUID cultivator = UUID.randomUUID();
+        lenient().when(secretService.resolve(eq(cultivator), anyCollection()))
+            .thenReturn(java.util.Map.of("GITHUB_TOKEN", "ghp_secret".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        CommandRunner runner = mock(CommandRunner.class);
+        provisionRecording(containerPlot(), "https://gitlab.com/o/r.git", "main", "/h/ws", runner, "yes", cultivator);
+
+        verify(runner).execute(argThat(c -> c.contains(" clone ")), anyLong());
+        verify(runner, never()).execute(anyString(), any(byte[].class), anyLong());
+    }
+
+    @Test
+    void noStoredTokenRunsPublicClone() throws Exception {
+        CommandRunner runner = mock(CommandRunner.class);
+        List<String> commands = provisionRecording(containerPlot(), "https://github.com/o/r.git", "main",
+            "/h/ws", runner);
+
+        verify(runner, never()).execute(anyString(), any(byte[].class), anyLong());
+        assertThat(commands).contains(
+            LOCKED_GIT + " clone --branch 'main' --depth 1 -- 'https://github.com/o/r.git' '/h/ws'");
+    }
+
+    private void provisionFailingClone(String message) throws Exception {
+        CommandRunner runner = mock(CommandRunner.class);
+        when(runner.execute(argThat(c -> c != null && c.contains(" clone ")), anyLong()))
+            .thenThrow(new java.io.IOException(message));
+        provisionUpToClone(runner, UUID.randomUUID());
+    }
+
+    private void provisionUpToClone(CommandRunner runner, UUID cultivatorId) throws Exception {
+        lenient().when(ownerProvider.host(any())).thenReturn(runner);
+        lenient().when(ownerProvider.workspacePath(any())).thenReturn("/h/ws");
+        when(ownerProvider.plantSubstrate(any())).thenAnswer(inv ->
+            CompletableFuture.completedFuture(((Plot) inv.getArgument(0)).withState(PlotState.ROOTED)));
+        Grove grove = Grove.plant(cultivatorId, "test", "https://github.com/o/r.git", "main")
+            .withPlot(containerPlot());
+        groveService.provisionGrove(grove, SeedSpec.AUTO);
+    }
+
+    @Test
+    void authFailureStopsProvisioning() throws Exception {
+        provisionFailingClone("fatal: Authentication failed for 'https://github.com/o/r.git/'");
+
+        GroveEntity last = lastSavedGrove();
+        assertThat(last.getState()).isEqualTo(GroveState.BLIGHTED);
+        assertThat(last.getFailureReason()).isEqualTo("GROVE_CLONE_AUTH_FAILED");
+        verify(ownerProvider, never()).growFruit(any(), any());
+    }
+
+    @Test
+    void otherCloneFailureStopsProvisioning() throws Exception {
+        provisionFailingClone("Could not resolve host");
+
+        GroveEntity last = lastSavedGrove();
+        assertThat(last.getState()).isEqualTo(GroveState.BLIGHTED);
+        assertThat(last.getFailureReason()).isEqualTo("GROVE_CLONE_FAILED");
+        verify(ownerProvider, never()).growFruit(any(), any());
+    }
+
+    @Test
+    void plantRejectsUrlWithPassword() {
+        var request = new CreateGroveRequest("https://user:pw@github.com/o/r.git", "main", null, null, null);
+
+        assertThatThrownBy(() -> groveService.plantGrove(UUID.randomUUID(), request))
+            .isInstanceOf(IllegalArgumentException.class);
+        verify(groveRepository, never()).save(any());
+    }
+
+    @Test
+    void plantAcceptsUsernameOnlyUrl() throws Exception {
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            var request = new CreateGroveRequest("ssh://git@github.com/o/r.git", "main", null, null, null);
+            Grove result = groveService.plantGrove(UUID.randomUUID(), request);
+            assertThat(result.repositoryUrl()).isEqualTo("ssh://git@github.com/o/r.git");
+        }
+        CommandRunner runner = mock(CommandRunner.class);
+        List<String> commands = provisionRecording(containerPlot(), "ssh://git@github.com/o/r.git", "main",
+            "/h/ws", runner);
+        verify(runner, never()).execute(anyString(), any(byte[].class), anyLong());
+        assertThat(commands).anyMatch(c -> c.startsWith(LOCKED_GIT + " clone "));
+    }
+
+    @Test
+    void tokenWithEmbeddedNewlineMarksGroveWithReason() throws Exception {
+        UUID cultivator = UUID.randomUUID();
+        storeToken(cultivator, "ghp_a\nghp_b");
+        provisionUpToClone(mock(CommandRunner.class), cultivator);
+
+        GroveEntity last = lastSavedGrove();
+        assertThat(last.getState()).isEqualTo(GroveState.BLIGHTED);
+        assertThat(last.getFailureReason()).isEqualTo("GROVE_CLONE_TOKEN_INVALID");
+        verify(ownerProvider, never()).growFruit(any(), any());
     }
 
     @Test
