@@ -155,7 +155,7 @@ class GroveTest {
     void primaryFruit_returnsNullWhenNull() {
         Grove grove = new Grove(UUID.randomUUID(), cultivatorId, "my-grove",
                 "https://github.com/test/repo", "main", null, GroveState.PREPARING,
-                SeedSpec.AUTO, null, null, Instant.now(), Instant.now());
+                SeedSpec.AUTO, null, null, Instant.now(), Instant.now(), null);
 
         assertThat(grove.primaryFruit()).isNull();
     }

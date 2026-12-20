@@ -22,7 +22,8 @@ public record GroveResponse(
     List<FruitInfo> fruits,
     Instant plantedAt,
     Instant lastAccessedAt,
-    List<SecretWarning> missingSecrets
+    List<SecretWarning> missingSecrets,
+    String failureReason
 ) {
     public record FruitInfo(
         UUID id,
@@ -71,7 +72,8 @@ public record GroveResponse(
             fruitInfos,
             grove.plantedAt(),
             grove.lastAccessedAt(),
-            missingSecrets == null ? List.of() : missingSecrets
+            missingSecrets == null ? List.of() : missingSecrets,
+            grove.failureReason()
         );
     }
 }

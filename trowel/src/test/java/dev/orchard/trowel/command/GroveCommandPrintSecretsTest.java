@@ -15,7 +15,7 @@ class GroveCommandPrintSecretsTest {
 
     private static String print(List<SecretWarning> missing) {
         GroveResponse grove = new GroveResponse(UUID.randomUUID(), "g", "url", "main", null,
-            "FLOURISHING", null, null, List.of(), "now", "now", missing);
+            "FLOURISHING", null, null, List.of(), "now", "now", missing, null);
         PrintStream original = System.out;
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         System.setOut(new PrintStream(out));

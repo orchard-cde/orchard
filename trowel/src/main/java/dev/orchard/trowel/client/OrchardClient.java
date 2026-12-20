@@ -415,7 +415,8 @@ public class OrchardClient {
         List<FruitInfo> fruits,
         String plantedAt,
         String lastAccessedAt,
-        List<SecretWarning> missingSecrets
+        List<SecretWarning> missingSecrets,
+        String failureReason
     ) {
         /** Returns the primary fruit (first in the list) for backward compatibility. */
         public FruitInfo primaryFruit() {

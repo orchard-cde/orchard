@@ -887,7 +887,8 @@ public class GroveService {
             entity.plot(),
             fruits,
             entity.getPlantedAt(),
-            entity.getLastAccessedAt()
+            entity.getLastAccessedAt(),
+            entity.getFailureReason()
         );
     }
 
