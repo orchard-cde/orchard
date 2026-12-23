@@ -60,7 +60,7 @@ trowel status
 
 ## Planting a Grove
 
-A grove is a workspace — a VM with a devcontainer provisioned from a Git repository.
+A grove is a workspace — a devcontainer provisioned from a Git repository, on a VM, on the server's container engine, or in a Kubernetes pod.
 
 ```bash
 trowel grove plant https://github.com/user/repo
@@ -83,7 +83,7 @@ trowel grove list
 trowel grove show <grove-id>
 ```
 
-This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port; a container plot shows its runtime and has no SSH details of its own. For a routable grove of either kind, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container grove supports shell and exec sessions; sftp and port forwarding are not available.
+This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port; a container or pod plot shows as `container` with its runtime and has no SSH details of its own. For a routable grove of either kind, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container or [Kubernetes](#kubernetes-groves) grove supports shell and exec sessions; sftp and port forwarding are not available.
 
 ## Secrets
 
@@ -116,7 +116,7 @@ Limitations:
 
 ## Providers
 
-A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), stored in the Trellis database. Instances are the only way a provider is configured; nothing reads provider settings from `application.yml`. You create, change, and remove them with `trowel provider` while the server runs.
+A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured; nothing reads provider settings from `application.yml`. You create, change, and remove them with `trowel provider` while the server runs.
 
 On first start with no instances, the server seeds two from platform defaults: `qemu-local` (type `qemu-local`, the default) and `container` (type `container`). The default is the instance `trowel grove plant` uses without `--provider`; exactly one instance is the default at a time. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance.
 
@@ -128,6 +128,8 @@ trowel provider add aws-ec2 --name ec2-east --region us-east-1 --ami-id ami-0123
     --key-pair-name orchard --security-group-id sg-0123456789abcdef0 --subnet-id subnet-0123456789abcdef0 \
     --ip-mode AUTO --ssh-key-path ~/.orchard/keys/orchard \
     --machine-type cpu-count=2,type=t3.small --machine-type cpu-count=4,type=t3.medium
+trowel provider add kubernetes --name cluster --namespace orchard-groves \
+    --host-image ghcr.io/orchard-cde/orchard-grove-host:vX.Y.Z
 trowel provider add qemu-local --name lab --qemu-binary /usr/bin/qemu-system-x86_64 ... \
     --machine-type cpu-count=2,memory-mb=4096,disk-gb=50
 trowel provider show local
@@ -140,12 +142,12 @@ trowel provider rm local
 
 An instance may be named by UUID or exact name. `list` is also `ls`, and marks the default with `* `; `show` prints `default: true|false`. `remove` is also `delete` and `rm`.
 
-- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `workspaceRoot`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
+- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `workspaceRoot`, `storageClass`, `kubeconfig`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
 - Booleans are `--enable-kvm`/`--no-enable-kvm` and `--auto-provision`/`--no-auto-provision`; `add qemu-local` needs one form of each. `--ip-mode` takes `AUTO`, `PUBLIC`, or `PRIVATE`.
 - `--machine-type` is repeatable, one CPU count per occurrence, as comma-separated `key=value` parts: `cpu-count=<int>,type=<name>` for `aws-ec2`, `azure-vm`, and `gcp-compute`; `cpu-count=<int>,memory-mb=<int>,disk-gb=<int>` for `qemu-local`; `cpu-count=<int>,memory-mb=<int>` for `container`. Integers must be positive; spaces around parts are ignored. A missing, unknown, duplicate, or non-positive part, an empty entry, or a CPU count given twice exits 2 and changes nothing.
-- `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path` and `--clear-engine-url` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
+- `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path`, `--clear-engine-url`, `--clear-storage-class` and `--clear-kubeconfig` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
 - `default <name|id>` makes an instance the default. `rm` is refused (409) for the default instance and for an instance that owns a grove that is not `CLEARED`.
-- Editing an instance is allowed while it owns groves. The provider is rebuilt and the instance's `FLOURISHING` and `DORMANT` groves are re-inspected; edits apply to the next operation on each grove. Fields that relocate existing state cannot change while the instance owns groves that are not `CLEARED` (409 otherwise): a QEMU instance's `vmStoragePath`, a container instance's `engineUrl`, an EC2 instance's `region`. Two concurrent edits of one instance are serialized by the row lock: the second waits, then applies on top of the first. A write that loses a version race anyway gets 409 "modified concurrently".
+- Editing an instance is allowed while it owns groves. The provider is rebuilt and the instance's `FLOURISHING` and `DORMANT` groves are re-inspected; edits apply to the next operation on each grove. Fields that relocate existing state cannot change while the instance owns groves that are not `CLEARED` (409 otherwise): a QEMU instance's `vmStoragePath`, a container instance's `engineUrl`, an EC2 instance's `region`, a Kubernetes instance's `namespace` and `kubeconfig`. Two concurrent edits of one instance are serialized by the row lock: the second waits, then applies on top of the first. A write that loses a version race anyway gets 409 "modified concurrently".
 - The type cannot be changed after creation: `edit` with a different type subcommand is refused. Names are unique (a clash is a 409).
 - There is no admin gating yet: any authenticated cultivator can edit instances (issue #276).
 
@@ -219,7 +221,40 @@ A grove is a privileged pod running its own dockerd. A privileged pod can take o
 | `namespace` | string | Namespace for grove pods and volumes. It must admit privileged pods. |
 | `hostImage` | string | Grove host image the pods run. |
 | `storageClass` | string | StorageClass of each grove's volume. Nullable: null (or blank) uses the cluster default. |
-| `kubeconfig` | path | Nullable: null uses the in-cluster ServiceAccount, then the environment's kubeconfig. |
+| `kubeconfig` | path | A file on the server. Nullable: null uses the in-cluster ServiceAccount, then the environment's kubeconfig. |
+
+## Kubernetes groves
+
+A `kubernetes` instance plants each grove as one privileged pod running its own dockerd, with one `ReadWriteOnce` PersistentVolumeClaim that holds the workspace and `/var/lib/docker`. The fruit runs inside the pod's dockerd.
+
+**Security.** Grove pods are privileged, so a grove can take over its node, and with it whatever else runs there. Anyone who can plant a grove, or change its devcontainer, has that reach. Use a cluster or node pool where that is acceptable. The pod does not mount a ServiceAccount token.
+
+The cluster needs:
+
+- a namespace that admits privileged pods;
+- permission for the server's identity in that namespace to create, get, list and delete `pods`; create, get and delete `persistentvolumeclaims`; `get` and `create` on `pods/exec`; and list `events` (used to explain why a pod did not start);
+- an API server that serves the `v5.channel.k8s.io` exec protocol;
+- a StorageClass, named by `storageClass` or marked as the cluster default.
+
+The release workflow publishes the grove host image for linux/amd64 and linux/arm64 as `ghcr.io/orchard-cde/orchard-grove-host:vX.Y.Z`. The pod requests and limits the grove size's CPU and memory, and the volume is created with its disk size. Planting and starting wait up to 5 minutes for the pod to become Ready, which it is once dockerd answers.
+
+| Action | Pod | Volume |
+|--------|-----|--------|
+| `grove stop` | deleted | kept |
+| `grove start` | new pod on the same volume | reused |
+| `grove clear` | deleted | claim deleted |
+
+Stopping keeps only what is on the volume: the workspace and Docker's data, including the grove's containers and images. Start fails if the claim no longer exists.
+
+### SSH into a Kubernetes grove
+
+The gateway runs `docker exec` in the grove's pod over the Kubernetes exec API, with a PTY that follows the window size when the client asks for one. It does not use the provider instance's `kubeconfig`: it has its own configuration, the in-cluster ServiceAccount or else its environment's kubeconfig. It therefore serves one cluster, and SSH reaches only groves in that cluster. Its identity needs `get` and `create` on `pods/exec` in the grove namespace.
+
+Limits:
+
+- No sftp and no port forwarding.
+- Disconnecting drops the exec connection but does not kill processes: one that does not notice keeps running in the grove.
+- Without a PTY, a command that exits while the client is still sending input without pause never returns. `yes | ssh <grove> 'exit 4'` hangs until interrupted.
 
 ## Connecting to a Grove
 
