@@ -1,10 +1,14 @@
 package dev.orchard.e2e;
 
+import dev.orchard.api.dto.BeeResponse;
+import dev.orchard.api.dto.CreateBeeRequest;
 import dev.orchard.api.dto.CreateGroveRequest;
 import dev.orchard.api.dto.GroveResponse;
 import dev.orchard.api.dto.ProviderInstanceResponse;
 import dev.orchard.api.service.GroveFileInstaller;
 import dev.orchard.api.service.GroveService;
+import dev.orchard.core.model.BeeState;
+import dev.orchard.core.model.BeeType;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.GroveState;
@@ -29,6 +33,7 @@ import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestTemplate;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.file.Files;
@@ -40,6 +45,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
+import static dev.orchard.e2e.E2ETestConstants.E2E_SECRET_NAME;
 import static dev.orchard.e2e.E2ETestConstants.GROVE_CLEARED_TIMEOUT;
 import static dev.orchard.e2e.E2ETestConstants.GROVE_DORMANT_TIMEOUT;
 import static dev.orchard.e2e.E2ETestConstants.GROVE_FLOURISHING_TIMEOUT;
@@ -47,6 +53,7 @@ import static dev.orchard.e2e.E2ETestConstants.POLL_INTERVAL;
 import static dev.orchard.e2e.E2ETestConstants.TEST_REPO_BRANCH;
 import static dev.orchard.e2e.E2ETestConstants.TEST_REPO_URL;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assumptions.assumeThat;
 import static org.awaitility.Awaitility.await;
 
 final class GroveClient {
@@ -89,6 +96,25 @@ final class GroveClient {
             .filter(instance -> name.equals(instance.name()))
             .findFirst()
             .orElseThrow(() -> new AssertionError("no provider instance named " + name));
+    }
+
+    ProviderInstanceResponse createProvider(String name, String type, Map<String, Object> config) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<ProviderInstanceResponse> response = restTemplate.exchange(
+            baseUrl + "/api/nursery/providers", HttpMethod.POST,
+            new HttpEntity<>(Map.of("name", name, "type", type, "config", config), headers),
+            ProviderInstanceResponse.class);
+        assertThat(response.getStatusCode()).as("create provider %s: status", name).isEqualTo(HttpStatus.CREATED);
+        return response.getBody();
+    }
+
+    void registerSshKey(String name, String publicKey) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<Void> response = restTemplate.exchange(baseUrl + "/api/ssh-keys", HttpMethod.POST,
+            new HttpEntity<>(Map.of("name", name, "publicKey", publicKey), headers), Void.class);
+        assertThat(response.getStatusCode()).as("register ssh key: status").isEqualTo(HttpStatus.CREATED);
     }
 
     void updateProvider(ProviderInstanceResponse current, Map<String, Object> config) {
@@ -286,6 +312,52 @@ final class GroveClient {
             .contains("Host orchard-")
             .contains("Port " + gateway.sshPort())
             .contains("User " + groveId);
+    }
+
+    /** Hatches an OpenCode bee in the fruit, checks that its server answers, and smokes it. */
+    static void smokeBee(TestRestTemplate rest, GroveProvider provider, Plot plot, UUID groveId, String secret)
+        throws Exception {
+        assumeThat(hasCurl(provider, plot)).as("fruit has curl, which bee provisioning needs").isTrue();
+
+        ResponseEntity<BeeResponse> hatched = rest.postForEntity(
+            "/api/groves/" + groveId + "/bees", new CreateBeeRequest(BeeType.OPENCODE, null, null),
+            BeeResponse.class);
+        assertThat(hatched.getStatusCode()).as("bee: hatch status").isEqualTo(HttpStatus.ACCEPTED);
+        UUID beeId = hatched.getBody().id();
+
+        await().atMost(GROVE_DORMANT_TIMEOUT).pollInterval(POLL_INTERVAL)
+            .untilAsserted(() -> assertThat(beeState(rest, groveId, beeId)).as("bee: hatched")
+                .isIn(BeeState.HIBERNATING, BeeState.BUZZING));
+        await().atMost(GROVE_DORMANT_TIMEOUT).pollInterval(POLL_INTERVAL)
+            .untilAsserted(() -> assertThat(beeState(rest, groveId, beeId)).as("bee: buzzing")
+                .isEqualTo(BeeState.BUZZING));
+        String beeLog = provider.vine(plot).commands().execute("cat /tmp/opencode.log || true");
+        assertThat(provider.vine(plot).commands().execute(
+            "curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:4096/").trim())
+            .as("bee: opencode server answers inside the fruit; log: %s", beeLog).matches("\\d{3}");
+        String pid = rest.getForObject("/api/groves/" + groveId + "/bees/" + beeId, BeeResponse.class)
+            .processId();
+        assertThat(pid).as("bee: process id").matches("\\d+");
+        assertThat(provider.vine(plot).commands().execute("cat /proc/" + pid + "/environ | tr '\\0' '\\n'").lines())
+            .as("bee: environment carries the secret").contains(E2E_SECRET_NAME + "=" + secret);
+
+        ResponseEntity<BeeResponse> smoked = rest.postForEntity(
+            "/api/groves/" + groveId + "/bees/" + beeId + "/actions/smoke", null, BeeResponse.class);
+        assertThat(smoked.getStatusCode()).as("bee: smoke status").isEqualTo(HttpStatus.OK);
+        assertThat(smoked.getBody().state()).as("bee: smoked").isEqualTo(BeeState.SMOKED);
+    }
+
+    private static BeeState beeState(TestRestTemplate rest, UUID groveId, UUID beeId) {
+        return rest.getForObject("/api/groves/" + groveId + "/bees/" + beeId, BeeResponse.class).state();
+    }
+
+    private static boolean hasCurl(GroveProvider provider, Plot plot) throws InterruptedException {
+        try {
+            provider.vine(plot).commands().execute("command -v curl");
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     static String runOnSeedling(int sshPort, String command) throws Exception {

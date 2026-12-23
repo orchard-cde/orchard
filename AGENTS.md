@@ -103,7 +103,7 @@ java -jar trowel/build/libs/trowel-0.1.0-SNAPSHOT-all.jar status
 
 CI runs `./gradlew build compileIntegrationTestJava`, which compiles the integration tests, and a
 separate "Container e2e" job that runs `ContainerGroveE2ETest` on a hosted runner; the QEMU
-suites, `FruitGrowerIT` among them, never run in CI. Before declaring a feature complete, run both of these
+suites, `FruitGrowerIT` among them, and `KubernetesGroveE2ETest` never run in CI. Before declaring a feature complete, run both of these
 locally and report the results:
 
 ```bash
@@ -121,6 +121,18 @@ downloads the base image on first run. Prerequisites: `qemu-system-*` and `qemu-
 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock` — LocalStack bind-mounts the socket,
 and the path must be the one inside the podman machine, not the host-side `DOCKER_HOST` path).
 `ContainerGroveE2ETest` plants the same fixture on the container provider; `-Porchard.e2e.require-container=true` makes a missing prerequisite fail instead of skipping. Prerequisites: a reachable docker or podman engine and `npm install -g @devcontainers/cli@0.93.0`.
+`KubernetesGroveE2ETest` plants the same fixture as a pod grove on kind and reaches it over SSH through a
+real gateway. It reads only the kubeconfig the setup script writes (`ORCHARD_E2E_KUBECONFIG`, default
+`~/.kube/orchard-e2e.config`), so run the script first; without the cluster the test is skipped unless
+`-Porchard.e2e.require-kubernetes=true`. Prerequisites: `kind`, `kubectl`, docker or podman, and the
+OpenSSH client. Cluster DNS fails on a host that has run out of inotify instances
+(`fs.inotify.max_user_instances`).
+
+```bash
+sh scripts/setup-kind-e2e.sh
+./gradlew :integration-tests:integrationTest --tests '*KubernetesGroveE2ETest' --rerun -Porchard.e2e.require-kubernetes=true
+```
+
 Every test must pass; any failure is a regression.
 
 Any change that builds an OCI image must test the built image before it is published: start it and confirm it reaches a healthy state. Report what that test covered in the PR.
