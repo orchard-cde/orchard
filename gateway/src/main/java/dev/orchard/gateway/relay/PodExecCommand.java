@@ -108,9 +108,9 @@ public class PodExecCommand extends AbstractCommandSupport {
         }
         Thread.ofVirtual().name("pod-exec-in").start(() -> forwardInput(getInputStream(), started.stdin()));
         Thread outPump = Thread.ofVirtual().name("pod-exec-out")
-                .start(() -> copy(started.stdout(), getOutputStream()));
+                .start(() -> copy(started, started.stdout(), getOutputStream()));
         Thread errPump = Thread.ofVirtual().name("pod-exec-err")
-                .start(() -> copy(started.stderr(), getErrorStream()));
+                .start(() -> copy(started, started.stderr(), getErrorStream()));
 
         int exit;
         String failure = null;
@@ -122,13 +122,13 @@ public class PodExecCommand extends AbstractCommandSupport {
         }
         outPump.join();
         errPump.join();
-        if (failure != null) {
-            log.warn("Pod exec ended without an exit status: {}", failure);
-            writeError(failure);
-        } else if (lost != null) {
+        if (lost != null) {
             log.warn("Pod exec output was lost: {}", lost);
             writeError("output was lost: " + lost);
             exit = 255;
+        } else if (failure != null) {
+            log.warn("Pod exec ended without an exit status: {}", failure);
+            writeError(failure);
         }
         close(getOutputStream());
         close(getErrorStream());
@@ -192,7 +192,8 @@ public class PodExecCommand extends AbstractCommandSupport {
         }
     }
 
-    private void copy(InputStream remote, OutputStream client) {
+    /** A client that cannot be written to ends the session: left open, it would go silent. */
+    private void copy(PodExec.Session started, InputStream remote, OutputStream client) {
         byte[] buffer = new byte[8192];
         try (remote) {
             int n;
@@ -202,6 +203,7 @@ public class PodExecCommand extends AbstractCommandSupport {
                     client.flush();
                 } catch (IOException e) {
                     lost = e.getMessage();
+                    started.close();
                     return;
                 }
             }

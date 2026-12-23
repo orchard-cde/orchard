@@ -218,6 +218,29 @@ class PodExecCommandTest {
         assertThat(err.toString()).isEqualTo("output was lost: no window space\n");
     }
 
+    /** A session left open after a failed write would take no more output and never end. */
+    @Test
+    void aFailedWriteClosesTheSessionWhileTheProcessRuns() throws Exception {
+        session.stderr = bytes("err\n");
+        PodExecCommand command = new PodExecCommand(route(null, null), RelayCommand.Mode.SHELL, null, opener);
+        CompletableFuture<Integer> exit = new CompletableFuture<>();
+        command.setInputStream(new BlockingInputStream());
+        command.setOutputStream(new ByteArrayOutputStream());
+        command.setErrorStream(new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("no window space");
+            }
+        });
+        command.setExitCallback((code, message, closeImmediately) -> exit.complete(code));
+        Environment environment = mock(Environment.class);
+        when(environment.getEnv()).thenReturn(Map.of(Environment.ENV_TERM, "xterm"));
+        command.start(mock(ChannelSession.class), environment);
+
+        assertThat(exit.get(5, TimeUnit.SECONDS)).isEqualTo(255);
+        assertThat(session.closed.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
     @Test
     void sftpIsRefusedWithoutOpening() throws Exception {
         Run run = start(route(null, null), RelayCommand.Mode.SUBSYSTEM, "sftp", "", Map.of());

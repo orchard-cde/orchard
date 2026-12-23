@@ -68,9 +68,16 @@ public class RelayCommand extends AbstractCommandSupport {
             Thread inPump = Thread.ofVirtual().name("relay-in").start(() -> copy(relayIn, serverOut));
             Thread errPump = Thread.ofVirtual().name("relay-err").start(() -> copy(channel.getInvertedErr(), getErrorStream()));
 
-            channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), TimeUnit.MINUTES.toMillis(30));
-            inPump.join(2_000);
-            errPump.join(2_000);
+            boolean closed = channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), TimeUnit.MINUTES.toMillis(30))
+                    .contains(ClientChannelEvent.CLOSED);
+            if (closed) {
+                // what the seedling sent is all here; the client may be slow to take it
+                inPump.join();
+                errPump.join();
+            } else {
+                inPump.join(2_000);
+                errPump.join(2_000);
+            }
             outPump.join(2_000);
 
             Integer exit = channel.getExitStatus();
