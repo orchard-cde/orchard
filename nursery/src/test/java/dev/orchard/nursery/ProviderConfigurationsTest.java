@@ -141,14 +141,13 @@ class ProviderConfigurationsTest {
     }
 
     @Test
-    void bind_unknownKey_rejectedNamingKey() {
+    void bind_unknownKey_isSkipped() {
         Map<String, Object> map = TestProviderConfigs.full(ProviderType.AWS_EC2);
-        map.put("regoin", "x");
+        map.put("someFutureKey", "x");
 
-        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.AWS_EC2, map))
-            .isInstanceOf(ProviderConfigurationException.class)
-            .hasMessageStartingWith("aws-ec2 config: ")
-            .hasMessageContaining("regoin");
+        Ec2Config config = (Ec2Config) ProviderConfigurations.bind(ProviderType.AWS_EC2, map);
+
+        assertThat(config.region()).isEqualTo(map.get("region"));
     }
 
     @Test

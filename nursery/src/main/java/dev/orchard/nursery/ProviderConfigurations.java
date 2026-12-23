@@ -16,9 +16,9 @@ import java.util.stream.Collectors;
 /** Binds a nested map of strings to the typed configuration record of a {@link ProviderType}. */
 public final class ProviderConfigurations {
 
+    // Unknown keys are skipped: the config map is open-ended, and a key with no binding is not an error.
     private static final JsonMapper MAPPER = JsonMapper.builder()
         .enable(
-            DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
             DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES,
             DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
         .build();
