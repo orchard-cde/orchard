@@ -1,4 +1,4 @@
-package dev.orchard.nursery.kubernetes;
+package dev.orchard.vine;
 
 import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.ConfigBuilder;
