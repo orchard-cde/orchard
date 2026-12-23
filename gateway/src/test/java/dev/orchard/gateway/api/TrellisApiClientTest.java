@@ -80,7 +80,7 @@ class TrellisApiClientTest {
     void authorizeOwner_returnsRouteForOwner() throws Exception {
         setUp("http://trellis:8080");
         UUID groveId = UUID.randomUUID();
-        GatewayRoute expected = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", RouteKind.VM, "127.0.0.1", 22, null, null, null, null, null);
+        GatewayRoute expected = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", RouteKind.VM, "127.0.0.1", 22, null, null, null, null, null, null, null);
         server.expect(requestTo("http://trellis:8080/api/gateway/authorize-owner"))
                 .andExpect(method(POST))
                 .andExpect(content().json("{\"groveId\":\"" + groveId + "\",\"email\":\"alice@example.com\"}"))
@@ -114,7 +114,7 @@ class TrellisApiClientTest {
                         """.formatted(groveId, cultivatorId), APPLICATION_JSON));
 
         assertThat(client.resolveGrove(groveId)).contains(new GatewayRoute(
-                groveId, cultivatorId, "FLOURISHING", RouteKind.VM, "10.0.5.9", 2222, null, null, null, null, null));
+                groveId, cultivatorId, "FLOURISHING", RouteKind.VM, "10.0.5.9", 2222, null, null, null, null, null, null, null));
     }
 
     @Test
@@ -134,8 +134,24 @@ class TrellisApiClientTest {
         assertThat(route).isEqualTo(new GatewayRoute(
                 groveId, cultivatorId, "FLOURISHING", RouteKind.CONTAINER, null, null,
                 ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app",
-                "unix:///run/podman/podman.sock"));
+                "unix:///run/podman/podman.sock", null, null));
         assertThat(route.sshPort()).isNull();
+    }
+
+    @Test
+    void resolveGrove_podRoute_namesThePod() {
+        setUp("http://trellis:8080");
+        UUID groveId = UUID.randomUUID();
+        server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId))
+                .andRespond(withSuccess("""
+                        {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING","kind":"container",
+                         "runtime":"DOCKER","containerId":"c0ffee","namespace":"groves","podName":"grove-1"}
+                        """.formatted(groveId, UUID.randomUUID()), APPLICATION_JSON));
+
+        GatewayRoute route = client.resolveGrove(groveId).orElseThrow();
+
+        assertThat(route.namespace()).isEqualTo("groves");
+        assertThat(route.podName()).isEqualTo("grove-1");
     }
 
     @Test

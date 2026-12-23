@@ -4,7 +4,11 @@ import dev.orchard.gateway.api.GatewayRoute;
 import dev.orchard.gateway.api.RouteKind;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
+import dev.orchard.vine.KubernetesClients;
+import dev.orchard.vine.PodExec;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier;
 import org.apache.sshd.client.session.ClientSession;
@@ -30,7 +34,8 @@ import java.util.concurrent.TimeUnit;
  * Jumphost relay. Produces the server shell/exec/subsystem factories, dispatching on the session's
  * route: a VM route is pumped through the gateway→seedling SSH client (username {@code cultivator},
  * internal key, loaded on the first VM route); a container route runs {@code <runtime> exec} on
- * the gateway host via {@link ContainerExecCommand}.
+ * the gateway host via {@link ContainerExecCommand}, or in the grove's pod via {@link PodExecCommand}
+ * when the route names one. The Kubernetes client is built on the first pod route.
  */
 @Component
 public class SeedlingRelay {
@@ -46,6 +51,7 @@ public class SeedlingRelay {
     private final ProcessLauncher launcher;
 
     private volatile KeyPair internalKey;
+    private KubernetesClient kubernetes;
 
     @Autowired
     public SeedlingRelay(SshClient sshClient, GatewayProperties properties) {
@@ -63,6 +69,24 @@ public class SeedlingRelay {
         sshClient.setServerKeyVerifier(AcceptAllServerKeyVerifier.INSTANCE);
         sshClient.start();
         log.info("SeedlingRelay up; internal key for VM routes from {}", properties.getInternalSshKeyPath());
+    }
+
+    /**
+     * The in-cluster or environment client. Its WebSocket pings are off: an SSH client that stops
+     * reading holds back the pod's output, and the pongs behind it, for as long as it likes.
+     */
+    private synchronized KubernetesClient kubernetes() {
+        if (kubernetes == null) {
+            kubernetes = KubernetesClients.create(null, config -> config.setWebsocketPingInterval(0L));
+        }
+        return kubernetes;
+    }
+
+    @PreDestroy
+    synchronized void stop() {
+        if (kubernetes != null) {
+            kubernetes.close();
+        }
     }
 
     /** The internal key, loaded on first use and then kept; a failed load is retried on the next call. */
@@ -151,6 +175,10 @@ public class SeedlingRelay {
 
     private Command command(ChannelSession channel, RelayCommand.Mode mode, String argument) {
         GatewayRoute route = channel.getSession().getAttribute(KeyAuthenticator.ROUTE_KEY);
+        if (route != null && route.kind() == RouteKind.CONTAINER && route.podName() != null) {
+            return new PodExecCommand(route, mode, argument,
+                    (pod, argv, stdin, tty) -> new PodExec(kubernetes(), pod).open(argv, stdin, tty));
+        }
         if (route != null && route.kind() == RouteKind.CONTAINER) {
             return new ContainerExecCommand(route, mode, argument, launcher);
         }

@@ -8,8 +8,9 @@ import java.util.UUID;
 /**
  * Route trellis returns for a routable grove. Mirrors trellis's GatewayGroveResponse: a {@link RouteKind#VM}
  * route sets {@code host} and {@code sshPort}; a {@link RouteKind#CONTAINER} route sets {@code runtime} and
- * {@code containerId}, with {@code user}, {@code workspaceFolder} and {@code engineUrl} optional. Unknown fields are ignored so
- * a newer trellis can add fields without breaking routing.
+ * {@code containerId}, with {@code user}, {@code workspaceFolder} and {@code engineUrl} optional. A container route
+ * for a grove that runs in a pod also sets {@code namespace} and {@code podName}. Unknown fields are ignored so a
+ * newer trellis can add fields without breaking routing.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 public record GatewayRoute(
@@ -23,5 +24,7 @@ public record GatewayRoute(
     String containerId,
     String user,
     String workspaceFolder,
-    String engineUrl
+    String engineUrl,
+    String namespace,
+    String podName
 ) {}

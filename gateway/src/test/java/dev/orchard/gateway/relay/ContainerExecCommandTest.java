@@ -34,7 +34,7 @@ class ContainerExecCommandTest {
 
     private static GatewayRoute podmanRoute(String user, String workspaceFolder) {
         return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, ContainerRuntime.PODMAN, "c0ffee", user, workspaceFolder, null);
+                null, null, ContainerRuntime.PODMAN, "c0ffee", user, workspaceFolder, null, null, null);
     }
 
     @Test
@@ -95,7 +95,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void engineUrl_setsBothEngineVariablesForTheLauncher() throws Exception {
         GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
-                RouteKind.CONTAINER, null, null, ContainerRuntime.PODMAN, "c0ffee", null, null, "tcp://10.0.0.5:2375");
+                RouteKind.CONTAINER, null, null, ContainerRuntime.PODMAN, "c0ffee", null, null, "tcp://10.0.0.5:2375", null, null);
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
         Run run = Run.start(new ContainerExecCommand(route, RelayCommand.Mode.EXEC, "true", launcher), "", null);
 
@@ -122,7 +122,7 @@ class ContainerExecCommandTest {
     void nullRuntime_exits255WithMessage() throws Exception {
         UUID groveId = UUID.randomUUID();
         GatewayRoute route = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, null, "c0ffee", null, null, null);
+                null, null, null, "c0ffee", null, null, null, null, null);
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
         Run run = Run.start(new ContainerExecCommand(route, RelayCommand.Mode.EXEC, "true", launcher), "", null);
 
@@ -170,7 +170,7 @@ class ContainerExecCommandTest {
     void argv_noUserNoWorkdir_dockerRuntime() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
         GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
-                RouteKind.CONTAINER, null, null, ContainerRuntime.DOCKER, "abc123", null, null, null);
+                RouteKind.CONTAINER, null, null, ContainerRuntime.DOCKER, "abc123", null, null, null, null, null);
         Run run = Run.start(new ContainerExecCommand(route, RelayCommand.Mode.EXEC, "true", launcher), "", null);
 
         run.awaitExit();
@@ -313,7 +313,7 @@ class ContainerExecCommandTest {
 
     private static GatewayRoute dockerRoute() {
         return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, ContainerRuntime.DOCKER, "abc123", "vscode", "/workspaces/app", null);
+                null, null, ContainerRuntime.DOCKER, "abc123", "vscode", "/workspaces/app", null, null, null);
     }
 
     /** A client that drains slowly: each write takes {@code delayMillis}. */

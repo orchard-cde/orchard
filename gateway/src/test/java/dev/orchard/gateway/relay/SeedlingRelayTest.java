@@ -149,6 +149,21 @@ class SeedlingRelayTest {
     }
 
     @Test
+    void podRoute_usesPodExecCommand() throws Exception {
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), refusingLauncher());
+        ChannelSession channel = channelFor(podRoute());
+
+        assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(PodExecCommand.class);
+        assertThat(relay.shellFactory().createShell(channel)).isInstanceOf(PodExecCommand.class);
+        assertThat(relay.subsystemFactory().createSubsystem(channel)).isInstanceOf(PodExecCommand.class);
+    }
+
+    private static GatewayRoute podRoute() {
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
+                null, null, ContainerRuntime.DOCKER, "c0ffee", null, null, null, "groves", "grove-1");
+    }
+
+    @Test
     @Timeout(10)
     void sftp_onContainerRoute_refused() throws Exception {
         List<List<String>> launched = new CopyOnWriteArrayList<>();
@@ -180,12 +195,12 @@ class SeedlingRelayTest {
 
     private static GatewayRoute vmRoute(String host, int port) {
         return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.VM,
-                host, port, null, null, null, null, null);
+                host, port, null, null, null, null, null, null, null);
     }
 
     private static GatewayRoute containerRoute() {
         return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app", null);
+                null, null, ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app", null, null, null);
     }
 
     private ChannelSession channelFor(GatewayRoute route) {
@@ -292,7 +307,7 @@ class SeedlingRelayTest {
         SeedlingRelay relay = new SeedlingRelay(client, properties());
         relay.start(); // package-private @PostConstruct equivalent; no Spring context here
 
-        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.VM, "127.0.0.1", seedling.getPort(), null, null, null, null, null);
+        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.VM, "127.0.0.1", seedling.getPort(), null, null, null, null, null, null, null);
         return new Fixture(relay, fakeServerSession(), route, connectionCount);
     }
 

@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 /** Builds Kubernetes API clients. */
 public final class KubernetesClients {
@@ -25,9 +26,15 @@ public final class KubernetesClients {
      * cluster for the environment's kubeconfig.
      */
     public static KubernetesClient create(Path kubeconfig) {
+        return create(kubeconfig, config -> { });
+    }
+
+    /** As {@link #create(Path)}, with {@code settings} applied to the configuration first. */
+    public static KubernetesClient create(Path kubeconfig, Consumer<Config> settings) {
         Config config = kubeconfig != null
             ? Config.fromKubeconfig(kubeconfig.toFile())
             : inCluster(System.getenv(), SERVICE_ACCOUNT).orElseGet(() -> Config.autoConfigure(null));
+        settings.accept(config);
         return new KubernetesClientBuilder().withConfig(config).build();
     }
 
