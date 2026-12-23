@@ -6,6 +6,7 @@ import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.SeedlingSpec;
+import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.PodRef;
@@ -512,5 +513,19 @@ class KubernetesGroveProviderTest {
         assertThat(provider.host(plot)).isSameAs(runner);
         assertThat(provider.workspacePath(plot)).isEqualTo(plot.workspacePath().toString());
         assertThat(provider.execTarget(plot).runtime()).isEqualTo(ContainerRuntime.DOCKER);
+    }
+
+    @Test
+    void containerAccessNamesThePod() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = draft(provider, groveId);
+
+        assertThat(provider.containerAccess(plot))
+            .isEqualTo(new ContainerAccess(null, NS, plot.podName()));
+    }
+
+    @Test
+    void aDormantPlotMayStillHoldAPod() {
+        assertThat(provider().dormantMayHoldCompute()).isTrue();
     }
 }

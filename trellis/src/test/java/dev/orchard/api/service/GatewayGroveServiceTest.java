@@ -20,6 +20,9 @@ import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.SshPublicKey;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
+import dev.orchard.core.model.PodPlot;
+import dev.orchard.nursery.ContainerAccess;
+import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.nursery.container.ContainerGroveProvider;
 import org.junit.jupiter.api.BeforeEach;
@@ -28,12 +31,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -63,7 +68,7 @@ class GatewayGroveServiceTest {
 
     private static ContainerGroveProvider containerProvider(String engineUrl) {
         ContainerGroveProvider provider = mock(ContainerGroveProvider.class);
-        lenient().when(provider.engineUrl()).thenReturn(engineUrl);
+        lenient().when(provider.containerAccess(any())).thenReturn(new ContainerAccess(engineUrl, null, null));
         return provider;
     }
 
@@ -171,6 +176,43 @@ class GatewayGroveServiceTest {
         assertThat(route.sshPort()).isNull();
         assertThat(route.state()).isEqualTo("FLOURISHING");
         assertThat(service.isRoutable(grove)).isTrue();
+    }
+
+    @Test
+    void podRouteCarriesNamespaceAndPod() {
+        UUID providerId = UUID.randomUUID();
+        PodPlot plot = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), providerId, "grove-1", PlotState.ROOTED,
+            Instant.now(), Instant.now(), Path.of("/workspaces/p"), ContainerRuntime.DOCKER,
+            new ContainerSpec(2, 2048), null, "groves", "grove-1", 20);
+        GroveProvider kubernetes = mock(GroveProvider.class);
+        when(kubernetes.containerAccess(plot)).thenReturn(new ContainerAccess(null, "groves", "grove-1"));
+        when(registry.provider(providerId)).thenReturn(kubernetes);
+        Grove grove = groveWith(GroveState.FLOURISHING, plot)
+            .withFruits(List.of(fruit(FruitState.RIPE, "abc123", "vscode", "/w")));
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
+
+        var route = service.resolveRoute(grove.id()).orElseThrow();
+
+        assertThat(route.kind()).isEqualTo("container");
+        assertThat(route.namespace()).isEqualTo("groves");
+        assertThat(route.podName()).isEqualTo("grove-1");
+        assertThat(route.engineUrl()).isNull();
+        assertThat(route.runtime()).isEqualTo(ContainerRuntime.DOCKER);
+        assertThat(route.containerId()).isEqualTo("abc123");
+    }
+
+    @Test
+    void localContainerRouteUnchanged() {
+        Grove grove = containerGrove(GroveState.FLOURISHING, PlotState.ROOTED,
+            fruit(FruitState.RIPE, "abc123", "vscode", "/w"));
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
+
+        var route = service.resolveRoute(grove.id()).orElseThrow();
+
+        assertThat(route.kind()).isEqualTo("container");
+        assertThat(route.engineUrl()).isEqualTo("unix:///run/podman/podman.sock");
+        assertThat(route.namespace()).isNull();
+        assertThat(route.podName()).isNull();
     }
 
     @Test

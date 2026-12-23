@@ -828,9 +828,10 @@ public class GroveService {
 
     /**
      * The async half of {@link #stopGrove}. Package-private so tests can drive it directly.
-     * A plot that already inspects {@link PlotState#DORMANT} has nothing left to stop and is
-     * recorded as such. Any other failure leaves the grove {@link GroveState#BLIGHTED} with its
-     * plot as last persisted, still {@link PlotState#ROOTED}, so stop can be retried.
+     * A plot that already inspects {@link PlotState#DORMANT} has no fruit to pick; it is
+     * powered off only if {@link GroveProvider#dormantMayHoldCompute}, then recorded. Any failure
+     * leaves the grove {@link GroveState#BLIGHTED} with its plot as last persisted, still
+     * {@link PlotState#ROOTED}, so stop can be retried.
      */
     void completeStop(Grove grove) {
         Grove current = grove;
@@ -838,7 +839,14 @@ public class GroveService {
             GroveProvider provider = registry.provider(grove.plot().providerId());
             Plot inspected = inspectQuietly(provider, current.plot());
             if (inspected != null && inspected.state() == PlotState.DORMANT) {
-                if (advance(grove.id(), GroveState.DORMANT, current.withPlot(inspected))) {
+                Plot off = inspected;
+                if (provider.dormantMayHoldCompute()) {
+                    if (!advance(grove.id(), GroveState.DORMANT, current)) {
+                        return;
+                    }
+                    off = provider.dormant(inspected).join();
+                }
+                if (advance(grove.id(), GroveState.DORMANT, current.withPlot(off))) {
                     log.info("Grove {} is DORMANT; its plot was already powered off", grove.id());
                 }
                 return;

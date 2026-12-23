@@ -8,6 +8,7 @@ import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.nursery.AbstractGroveProvider;
+import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ContainerLabels;
@@ -169,6 +170,18 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             deletePod(pod);
             return pod.withState(PlotState.DORMANT);
         });
+    }
+
+    /** DORMANT covers a ready pod with no running fruit, and a pod not yet deleted. */
+    @Override
+    public boolean dormantMayHoldCompute() {
+        return true;
+    }
+
+    @Override
+    public ContainerAccess containerAccess(Plot plot) {
+        PodPlot pod = narrow(plot);
+        return new ContainerAccess(null, pod.namespace(), pod.podName());
     }
 
     @Override

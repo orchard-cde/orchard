@@ -11,8 +11,8 @@ import dev.orchard.core.model.FruitState;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.VmPlot;
+import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.ProviderInstanceRegistry;
-import dev.orchard.nursery.container.ContainerGroveProvider;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -113,7 +113,7 @@ public class GatewayGroveService {
         }
         return grove.sshReachableVm().map(vm -> new GatewayGroveResponse(
             grove.id(), grove.cultivatorId(), grove.state().name(), "vm",
-            vm.host(), vm.sshPort(), null, null, null, null, null));
+            vm.host(), vm.sshPort(), null, null, null, null, null, null, null));
     }
 
     private Optional<GatewayGroveResponse> containerRoute(Grove grove, ContainerPlot container) {
@@ -122,10 +122,11 @@ public class GatewayGroveService {
             || fruit.state() != FruitState.RIPE || fruit.containerId() == null) {
             return Optional.empty();
         }
-        String engineUrl = ((ContainerGroveProvider) registry.provider(container.providerId())).engineUrl();
+        ContainerAccess access = registry.provider(container.providerId()).containerAccess(container);
         return Optional.of(new GatewayGroveResponse(
             grove.id(), grove.cultivatorId(), grove.state().name(), "container",
             null, null, container.runtime(), fruit.containerId(),
-            fruit.remoteUser(), fruit.workspaceFolder(), engineUrl));
+            fruit.remoteUser(), fruit.workspaceFolder(), access.engineUrl(), access.namespace(),
+            access.podName()));
     }
 }

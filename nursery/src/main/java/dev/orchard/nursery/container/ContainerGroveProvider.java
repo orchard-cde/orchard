@@ -8,6 +8,7 @@ import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.nursery.AbstractGroveProvider;
+import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ContainerCommandRunner;
@@ -51,9 +52,10 @@ public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainer
         this.engine = engine;
     }
 
-    /** The engine endpoint this provider's container CLI talks to; null for the environment's engine. */
-    public String engineUrl() {
-        return config.engineUrl();
+    @Override
+    public ContainerAccess containerAccess(Plot plot) {
+        narrow(plot);
+        return new ContainerAccess(config.engineUrl(), null, null);
     }
 
     @Override

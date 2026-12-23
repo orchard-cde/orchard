@@ -1,11 +1,12 @@
 package dev.orchard.nursery;
 
-import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.LocalContainerPlot;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.PlotSizes;
+import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.vine.CommandRunner;
@@ -68,6 +69,23 @@ public interface GroveProvider {
      * exceptionally otherwise; callers must then treat the plot as possibly still running.
      */
     CompletableFuture<Plot> dormant(Plot plot);
+
+    /**
+     * True when a plot that inspects {@link PlotState#DORMANT} may still hold compute, so callers
+     * meaning to power it off must call {@link #dormant} all the same.
+     */
+    default boolean dormantMayHoldCompute() {
+        return false;
+    }
+
+    /**
+     * How a client outside this provider reaches the engine of a container grove.
+     *
+     * @throws UnsupportedOperationException if this provider's groves are not containers
+     */
+    default ContainerAccess containerAccess(Plot plot) {
+        throw new UnsupportedOperationException(type() + " groves have no container access");
+    }
 
     /**
      * Releases the substrate (e.g. terminates the underlying VM/instance).
@@ -164,7 +182,8 @@ public interface GroveProvider {
         } catch (Exception e) {
             String remedy = switch (plot) {
                 case VmPlot vm -> "check cloud-init logs";
-                case ContainerPlot container ->
+                case PodPlot pod -> "check the provider's hostImage";
+                case LocalContainerPlot local ->
                     "install it with: npm install -g @devcontainers/cli@" + expectedVersion;
             };
             throw new SeedlingProvisioningException(

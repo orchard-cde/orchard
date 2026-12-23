@@ -1086,6 +1086,51 @@ class GroveServiceTest {
     }
 
     @Test
+    void stopOfDormantInspectingPodStillReleasesIt() {
+        Grove grove = ownerGrove(GroveState.DORMANT, PlotState.ROOTED, FruitState.RIPE);
+        List<Transition> transitions = recordTransitions(1);
+        when(ownerProvider.inspect(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Plot) inv.getArgument(0)).withState(PlotState.DORMANT)));
+        when(ownerProvider.dormantMayHoldCompute()).thenReturn(true);
+        when(ownerProvider.dormant(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Plot) inv.getArgument(0)).withState(PlotState.DORMANT)));
+
+        groveService.completeStop(grove);
+
+        verify(ownerProvider).dormant(any());
+        assertThat(transitions.getLast().plot().state()).isEqualTo(PlotState.DORMANT);
+    }
+
+    @Test
+    void stopOfDormantInspectingPodThatCannotBeReleasedIsBlightedRooted() {
+        Grove grove = ownerGrove(GroveState.DORMANT, PlotState.ROOTED, FruitState.RIPE);
+        List<Transition> transitions = recordTransitions(1);
+        when(ownerProvider.inspect(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Plot) inv.getArgument(0)).withState(PlotState.DORMANT)));
+        when(ownerProvider.dormantMayHoldCompute()).thenReturn(true);
+        when(ownerProvider.dormant(any()))
+            .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("still there")));
+
+        groveService.completeStop(grove);
+
+        assertThat(transitions.getLast().next()).isEqualTo(GroveState.BLIGHTED);
+        assertThat(transitions.getLast().plot().state()).isEqualTo(PlotState.ROOTED);
+    }
+
+    @Test
+    void stopOfDormantVmDoesNotCallDormant() {
+        Grove grove = ownerGrove(GroveState.DORMANT, PlotState.ROOTED, FruitState.RIPE);
+        List<Transition> transitions = recordTransitions(1);
+        when(ownerProvider.inspect(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Plot) inv.getArgument(0)).withState(PlotState.DORMANT)));
+
+        groveService.completeStop(grove);
+
+        verify(ownerProvider, never()).dormant(any());
+        assertThat(transitions.getLast().plot().state()).isEqualTo(PlotState.DORMANT);
+    }
+
+    @Test
     void stopGrove_hibernatesBees() {
         Grove grove = ownerGrove(GroveState.FLOURISHING, PlotState.ROOTED, FruitState.RIPE);
         stubStored(grove);
