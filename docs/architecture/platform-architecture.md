@@ -357,7 +357,7 @@ sequenceDiagram
     participant PR as ProviderInstanceRegistry
     participant SP as GroveProvider
     participant CR as CommandRunner
-    participant SSH as SshExecutor
+    participant SSH as host CommandRunner
     participant DP as DevcontainerParser
     participant FG as FruitGrower
     participant DB as GroveRepository
@@ -370,7 +370,7 @@ sequenceDiagram
     GS->>DB: updateGroveState(GROWING)
     GS->>EP: GroveStateChangedEvent
 
-    Note over GS,CR: GroveService reaches the Grove via GroveProvider.vine(plot).commands()
+    Note over GS,CR: GroveService runs commands beside the Grove via GroveProvider.host(plot)
     GS->>CR: Poll cloud-init status (every 5s, max 60 attempts)
     CR-->>GS: "done"
 
@@ -381,7 +381,6 @@ sequenceDiagram
     GS->>DP: parseJson(content)
     DP-->>GS: Seed
 
-    Note over FG,SSH: FruitGrower still constructs SshExecutor directly (see #86)
     alt Single container
         GS->>FG: grow(target, fruit)
         FG->>SSH: docker pull/build + docker run
@@ -509,7 +508,7 @@ On a VM plot, container operations run over SSH; container and pod plots run the
 
 ### Command Execution
 
-`FruitGrower` runs its commands through the `CommandRunner` it is given. Control-plane exec elsewhere (e.g. `GroveService`'s cloud-init polling, git clone, and devcontainer.json read/write in [§3.1](#31-end-to-end-sequence)) goes through `GroveProvider.vine(plot).commands()`: `SshVine` for VM plots, `ContainerVine` for container and pod plots.
+`FruitGrower` runs its commands through the `CommandRunner` it is given. Control-plane exec elsewhere (e.g. `GroveService`'s cloud-init polling, git clone, and devcontainer.json read/write in [§3.1](#31-end-to-end-sequence)) goes through `GroveProvider.host(plot)`: SSH for VM plots, the local machine for container plots, pod exec for pod plots. `GroveProvider.vine(plot)` reaches into the grove and is used for bees.
 
 `SshExecutor` itself:
 - Invokes the local `ssh` binary via `ProcessBuilder`
