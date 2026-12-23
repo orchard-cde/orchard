@@ -20,7 +20,7 @@ import java.util.function.Consumer;
 
 /**
  * Runs commands in a grove pod as user {@code orchard}, under GNU coreutils {@code timeout} so that a
- * command which overruns is killed in the pod. The image must provide {@code setpriv} and that
+ * command which overruns is killed in the pod, with the processes it started. The image must provide {@code setpriv} and that
  * {@code timeout}; BusyBox's reports a timeout differently and leaves children running.
  */
 public final class PodCommandRunner implements CommandRunner {
@@ -28,6 +28,8 @@ public final class PodCommandRunner implements CommandRunner {
     private static final Logger log = LoggerFactory.getLogger(PodCommandRunner.class);
     private static final long DEFAULT_TIMEOUT_SECONDS = 60;
     private static final int TIMEOUT_EXIT_CODE = 124;
+    /** A command that ignored SIGTERM was killed; so was one the kernel chose to reclaim memory from. */
+    private static final int KILLED_EXIT_CODE = 137;
     /** How long past the in-pod timeout to wait for the server before giving up on it. */
     private static final long SERVER_GRACE_SECONDS = 5;
     private static final long DRAIN_GRACE_MS = 2_000L;
@@ -125,10 +127,12 @@ public final class PodCommandRunner implements CommandRunner {
 
     private void run(String command, byte[] stdin, long timeoutSeconds, StdoutSink sink)
         throws IOException, InterruptedException {
+        if (timeoutSeconds <= 0) {
+            throw new IllegalArgumentException("timeoutSeconds must be positive: " + timeoutSeconds);
+        }
         log.debug("Executing Pod command: {}", command);
-        String script = stdin == null ? command : readingFromPipe(command, stdin.length);
-        List<String> argv = List.of("setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups",
-            "env", "HOME=/home/orchard", "timeout", Long.toString(timeoutSeconds), "/bin/sh", "-c", script);
+        long started = System.nanoTime();
+        List<String> argv = argv(command, stdin, timeoutSeconds);
         StringBuffer stderr = new StringBuffer();
         try (PodExec.Session session = exec.open(argv, stdin != null, false)) {
             AtomicReference<Exception> feedFailure = new AtomicReference<>();
@@ -146,7 +150,8 @@ public final class PodCommandRunner implements CommandRunner {
             int exitCode = awaitExit(session, timeoutSeconds, command);
             stdoutReader.join(DRAIN_GRACE_MS);
             stderrReader.join(DRAIN_GRACE_MS);
-            if (exitCode == TIMEOUT_EXIT_CODE) {
+            boolean limitElapsed = System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(timeoutSeconds);
+            if (exitCode == TIMEOUT_EXIT_CODE || exitCode == KILLED_EXIT_CODE && limitElapsed) {
                 throw timedOut(timeoutSeconds, command);
             }
             if (exitCode != 0) {
@@ -159,6 +164,31 @@ public final class PodCommandRunner implements CommandRunner {
                 throw new IOException("stdin feed failed: " + command, feedFailure.get());
             }
         }
+    }
+
+    /**
+     * Runs script {@code $2} under a limit of {@code $1} seconds, then kills whatever of it is left.
+     * {@code timeout} leads a process group of its own, so its pid names everything the script started,
+     * bar what detached with {@code setsid}. Its own {@code -k} is not enough: it exits as soon as the
+     * script's shell dies, leaving descendants that ignore SIGTERM. A shell starts a background job
+     * reading {@code /dev/null} and, in BusyBox, ignoring SIGINT and SIGQUIT, hence the handover of
+     * stdin and the reset of those signals.
+     */
+    static final String WATCHDOG = """
+        exec 3<&0
+        env --default-signal=INT,QUIT timeout -k 2 "$1" /bin/sh -c "$2" <&3 3<&- &
+        group=$!
+        wait "$group"
+        status=$?
+        case $status in 124|137) kill -s KILL -- "-$group" 2>/dev/null ;; esac
+        exit "$status"
+        """;
+
+    static List<String> argv(String command, byte[] stdin, long timeoutSeconds) {
+        String script = stdin == null ? command : readingFromPipe(command, stdin.length);
+        return List.of("setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups",
+            "env", "HOME=/home/orchard", "/bin/sh", "-c", WATCHDOG, "orchard-exec",
+            Long.toString(timeoutSeconds), script);
     }
 
     /**

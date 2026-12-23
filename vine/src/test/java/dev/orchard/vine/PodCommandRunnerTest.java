@@ -22,6 +22,7 @@ import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -141,7 +142,8 @@ class PodCommandRunnerTest {
 
     private static List<String> wrapped(long timeoutSeconds, String command) {
         return List.of("setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups",
-            "env", "HOME=/home/orchard", "timeout", Long.toString(timeoutSeconds), "/bin/sh", "-c", command);
+            "env", "HOME=/home/orchard", "/bin/sh", "-c", PodCommandRunner.WATCHDOG, "orchard-exec",
+            Long.toString(timeoutSeconds), command);
     }
 
     /** The drop this guards against is intermittent and needs a real cluster, so pin the transport. */
@@ -209,6 +211,36 @@ class PodCommandRunnerTest {
         assertThatThrownBy(() -> runner.execute("sleep 99", 5))
             .isInstanceOf(IOException.class)
             .hasMessage("Pod command timed out after 5s: sleep 99");
+    }
+
+    @Test
+    void killAfterTheLimitIsReportedAsTimeout() {
+        onOpen = socket -> CompletableFuture.delayedExecutor(1100, TimeUnit.MILLISECONDS)
+            .execute(() -> exit(socket, 137));
+
+        assertThatThrownBy(() -> runner.execute("trap '' TERM; sleep 99", 1))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("timed out after 1s");
+    }
+
+    @Test
+    void killBeforeTheLimitKeepsItsExitCode() {
+        onOpen = socket -> exit(socket, 137);
+
+        assertThatThrownBy(() -> runner.execute("hungry", 60))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("exit code 137");
+    }
+
+    @Test
+    void timeoutThatIsNotPositiveIsRejected() {
+        for (long timeoutSeconds : new long[] {0, -1}) {
+            assertThatThrownBy(() -> runner.execute("true", timeoutSeconds))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> runner.executeStreaming("true", line -> { }, timeoutSeconds))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(execPaths).isEmpty();
     }
 
     @Test
