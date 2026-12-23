@@ -17,6 +17,6 @@ dependencies {
     // SshExecutor logs command execution/failures over SSH.
     implementation("org.slf4j:slf4j-api")
 
-    testImplementation("io.fabric8:kubernetes-server-mock:8.0.0")
+    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.0")
     testRuntimeOnly("org.slf4j:slf4j-simple")
 }

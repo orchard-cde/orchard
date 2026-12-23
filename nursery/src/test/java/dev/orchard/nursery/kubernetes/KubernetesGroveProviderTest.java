@@ -9,6 +9,8 @@ import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.CommandRunner;
+import dev.orchard.vine.PodCommandRunner;
+import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import io.fabric8.kubernetes.api.model.EventBuilder;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
@@ -80,6 +82,7 @@ class KubernetesGroveProviderTest {
                 requests.add(request.method() + " " + request.getPath());
                 if (refused.test(request)) {
                     return new MockResponse().setResponseCode(refusalCode)
+                        .setHeader("Content-Type", "application/json")
                         .setBody("{\"kind\":\"Status\",\"code\":" + refusalCode + ",\"message\":\"refused\"}");
                 }
                 return crud.dispatch(request);
@@ -477,6 +480,19 @@ class KubernetesGroveProviderTest {
         assertThatThrownBy(() -> provider.uproot(plot).join())
             .hasMessageContaining("PersistentVolumeClaim")
             .hasMessageContaining("still exists");
+    }
+
+    @Test
+    void forbiddenExecNamesNamespaceAndChartValue() {
+        KubernetesGroveProvider provider = new KubernetesGroveProvider(providerId, "k8s",
+            new KubernetesConfig(NS, IMAGE, null, null), new FruitGrower(), client,
+            pod -> new PodCommandRunner(new PodExec(client, pod)),
+            new KubernetesGroveProvider.Timings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofMillis(10)));
+        refused = request -> request.getPath().contains("/exec?");
+
+        assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
+            .hasMessageContaining("groves.enabled=true and groves.namespace=" + NS)
+            .hasMessageContaining("pods/exec");
     }
 
     @Test
