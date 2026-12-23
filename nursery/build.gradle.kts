@@ -26,6 +26,7 @@ dependencies {
     implementation("tools.jackson.core:jackson-databind")
     runtimeOnly("software.amazon.awssdk:sts") // for default credential chain (web-identity tokens)
 
+    testImplementation("io.fabric8:kubernetes-server-mock:8.0.0")
     testRuntimeOnly("org.slf4j:slf4j-simple")
 
     // Cloud provider SDK dependencies will be added when implementations are ready:

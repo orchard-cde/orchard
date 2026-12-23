@@ -206,6 +206,12 @@ public class ProviderCommand implements Callable<Integer> {
             return create(options, args.name);
         }
 
+        @CommandLine.Command(name = "kubernetes", description = "Create a kubernetes instance")
+        int kubernetes(@CommandLine.Mixin(name = "options") ProviderOptions.Kubernetes options,
+                       @CommandLine.Mixin AddArgs args) {
+            return create(options, args.name);
+        }
+
         private int create(ProviderOptions options, String name) {
             Map<String, Object> config;
             try {
@@ -261,6 +267,18 @@ public class ProviderCommand implements Callable<Integer> {
                       @CommandLine.Mixin EditArgs args,
                       @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null") boolean clearEngineUrl) {
             return update(options, args, args.cleared(clearEngineUrl, "engineUrl"));
+        }
+
+        @CommandLine.Command(name = "kubernetes", description = "Edit a kubernetes instance")
+        int kubernetes(@CommandLine.Mixin(name = "options") ProviderOptions.Kubernetes options,
+                       @CommandLine.Mixin EditArgs args,
+                       @CommandLine.Option(names = "--clear-storage-class", description = "Set storageClass to null") boolean clearStorageClass,
+                       @CommandLine.Option(names = "--clear-kubeconfig", description = "Set kubeconfig to null") boolean clearKubeconfig) {
+            Set<String> cleared = args.cleared(clearStorageClass, "storageClass");
+            if (clearKubeconfig) {
+                cleared.add("kubeconfig");
+            }
+            return update(options, args, cleared);
         }
 
         private int update(ProviderOptions options, EditArgs args, Set<String> cleared) {

@@ -60,6 +60,12 @@ final class TestProviderConfigs {
                     "2", new LinkedHashMap<>(Map.of("memoryMb", "4096")),
                     "4", new LinkedHashMap<>(Map.of("memoryMb", "8192")))));
             }
+            case KUBERNETES -> {
+                config.put("namespace", "orchard-groves");
+                config.put("hostImage", "ghcr.io/orchard-cde/grove-host:1");
+                config.put("storageClass", "standard");
+                config.put("kubeconfig", null);
+            }
         }
         return config;
     }

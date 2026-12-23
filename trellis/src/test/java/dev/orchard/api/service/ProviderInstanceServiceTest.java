@@ -89,9 +89,9 @@ class ProviderInstanceServiceTest {
 
     @Test
     void create_unknownType_400Message() {
-        assertThatThrownBy(() -> service.create("local", "kubernetes", containerConfig()))
+        assertThatThrownBy(() -> service.create("local", "nomad", containerConfig()))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Unknown provider type 'kubernetes'");
+            .hasMessageContaining("Unknown provider type 'nomad'");
 
         verify(repository, never()).saveAndFlush(any());
         verifyNoInteractions(registry);

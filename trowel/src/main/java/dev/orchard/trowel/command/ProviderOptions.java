@@ -370,4 +370,30 @@ abstract class ProviderOptions {
             f.machineTypes(machineTypes, MachineTypes.CONTAINER_SHAPE);
         }
     }
+
+    static final class Kubernetes extends ProviderOptions {
+
+        @CommandLine.Option(names = "--namespace", description = "Namespace for grove pods and volumes")
+        String namespace;
+
+        @CommandLine.Option(names = "--host-image", description = "Grove host image the pods run")
+        String hostImage;
+
+        @CommandLine.Option(names = "--storage-class",
+            description = "StorageClass of grove volumes; omitted on add uses the cluster default")
+        String storageClass;
+
+        @CommandLine.Option(names = "--kubeconfig",
+            description = "kubeconfig path on the server; omitted on add uses the in-cluster ServiceAccount, "
+                + "then the environment's kubeconfig")
+        String kubeconfig;
+
+        @Override
+        void collect(Fields f) {
+            f.required("namespace", namespace);
+            f.required("hostImage", hostImage);
+            f.nullable("storageClass", storageClass);
+            f.nullable("kubeconfig", kubeconfig);
+        }
+    }
 }

@@ -210,6 +210,17 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
 | `machineTypeMapping` | map (int → {memoryMb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
 
+#### kubernetes
+
+A grove is a privileged pod running its own dockerd. A privileged pod can take over its node.
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `namespace` | string | Namespace for grove pods and volumes. It must admit privileged pods. |
+| `hostImage` | string | Grove host image the pods run. |
+| `storageClass` | string | StorageClass of each grove's volume. Nullable: null (or blank) uses the cluster default. |
+| `kubeconfig` | path | Nullable: null uses the in-cluster ServiceAccount, then the environment's kubeconfig. |
+
 ## Connecting to a Grove
 
 Once a grove reaches FLOURISHING, connect via SSH:

@@ -5,6 +5,7 @@ import dev.orchard.nursery.aws.Ec2Config;
 import dev.orchard.nursery.azure.AzureConfig;
 import dev.orchard.nursery.container.ContainerConfig;
 import dev.orchard.nursery.gcp.GoogleComputeConfig;
+import dev.orchard.nursery.kubernetes.KubernetesConfig;
 import dev.orchard.nursery.qemu.QemuConfig;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.type.TypeReference;
@@ -54,6 +55,7 @@ public final class ProviderConfigurations {
             case AZURE_VM -> AzureConfig.class;
             case GCP_COMPUTE -> GoogleComputeConfig.class;
             case CONTAINER -> ContainerConfig.class;
+            case KUBERNETES -> KubernetesConfig.class;
         };
     }
 
