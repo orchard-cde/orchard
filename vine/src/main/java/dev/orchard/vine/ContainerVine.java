@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 
 /**
  * {@link Vine} for container-backed groves: runs commands inside the fruit with
- * {@code <runtime> exec}, driven through a local command runner on the trellis host.
+ * {@code <runtime> exec}, driven through a command runner that reaches the plot's engine.
  *
  * <p>The container is resolved by plot label on every call, so a recreated fruit is found without
  * the vine holding a stale container id. Commands run as the plot's remote user when it has one,
@@ -21,7 +21,7 @@ public final class ContainerVine implements Vine {
 
     private final CommandRunner runner;
 
-    public ContainerVine(ContainerPlot plot, ContainerCommandRunner engine) {
+    public ContainerVine(ContainerPlot plot, CommandRunner engine) {
         this.runner = new ExecRunner(plot.runtime().cli(), plot.id(), plot.remoteUser(), engine);
     }
 
@@ -30,7 +30,7 @@ public final class ContainerVine implements Vine {
         return runner;
     }
 
-    private record ExecRunner(String cli, UUID plotId, String remoteUser, ContainerCommandRunner engine)
+    private record ExecRunner(String cli, UUID plotId, String remoteUser, CommandRunner engine)
             implements CommandRunner {
 
         @Override

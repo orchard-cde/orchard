@@ -1,6 +1,7 @@
 package dev.orchard.harvest;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.LocalContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Plot;
@@ -61,7 +62,7 @@ class PlotSerializerTest {
 
     @Test
     void roundTrip_containerPlot() {
-        ContainerPlot plot = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), PROVIDER_ID, "c-1",
+        ContainerPlot plot = new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), PROVIDER_ID, "c-1",
             PlotState.ROOTED, Instant.parse("2026-01-01T00:00:00Z"), Instant.parse("2026-01-01T00:01:00Z"),
             Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN, new ContainerSpec(2, 4096), "vscode");
 
@@ -81,14 +82,14 @@ class PlotSerializerTest {
 
     @Test
     void deserialize_unknownType_throws() {
-        String json = serializer.serialize(vmPlot(List.of())).replace("\"vm\"", "\"pod\"");
+        String json = serializer.serialize(vmPlot(List.of())).replace("\"vm\"", "\"cloud\"");
 
         assertThatThrownBy(() -> serializer.deserialize(json)).isInstanceOf(RuntimeException.class);
     }
 
     @Test
     void deserialize_unknownRuntime_throws() {
-        ContainerPlot plot = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), PROVIDER_ID, "c-1",
+        ContainerPlot plot = new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), PROVIDER_ID, "c-1",
             PlotState.ROOTED, Instant.now(), null, Path.of("/srv/g"), ContainerRuntime.DOCKER,
             new ContainerSpec(2, 4096), null);
         String json = serializer.serialize(plot).replace("\"DOCKER\"", "\"LXC\"");

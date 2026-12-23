@@ -1,9 +1,12 @@
 package dev.orchard.nursery.container;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.LocalContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
+import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
+import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.nursery.FruitGrower;
@@ -65,8 +68,18 @@ class ContainerGroveProviderTest {
 
     private ContainerPlot planted(PlotState state) {
         ContainerPlot d = draft();
-        return new ContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(), state,
+        return new LocalContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(), state,
             Instant.now(), Instant.now(), d.workspacePath(), ContainerRuntime.DOCKER, d.spec(), null);
+    }
+
+    @Test
+    void refusesAPodPlot() {
+        PodPlot pod = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "h-1",
+            PlotState.ROOTED, Instant.now(), null, root, ContainerRuntime.DOCKER, new ContainerSpec(2, 2048),
+            null, "orchard", "grove-1", 20);
+
+        assertThatThrownBy(() -> provider.water(pod))
+            .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("PodPlot");
     }
 
     @Test
@@ -139,7 +152,7 @@ class ContainerGroveProviderTest {
     @Test
     void runtime_containerPlot_returnsPlotRuntime() {
         ContainerPlot d = draft();
-        ContainerPlot plot = new ContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
+        ContainerPlot plot = new LocalContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
             PlotState.ROOTED, Instant.now(), Instant.now(), d.workspacePath(), ContainerRuntime.PODMAN, d.spec(), null);
 
         assertThat(provider.execTarget(plot).runtime()).isEqualTo(ContainerRuntime.PODMAN);
@@ -352,7 +365,7 @@ class ContainerGroveProviderTest {
     void uproot_usesPersistedPathNotCurrentConfig() throws Exception {
         Path otherRoot = root.resolve("other");
         ContainerPlot d = draft();
-        ContainerPlot plot = new ContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
+        ContainerPlot plot = new LocalContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
             PlotState.DORMANT, Instant.now(), Instant.now(),
             otherRoot.resolve(d.id().toString()).resolve(d.id().toString()), ContainerRuntime.DOCKER, d.spec(), null);
 
@@ -370,7 +383,7 @@ class ContainerGroveProviderTest {
         String id = d.id().toString();
         String workspace = path.equals("REL") ? "rel/" + id + "/" + id
             : path.replace("OTHER", UUID.randomUUID().toString()).replace("ID", id);
-        ContainerPlot plot = new ContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
+        ContainerPlot plot = new LocalContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
             PlotState.DORMANT, Instant.now(), Instant.now(), Path.of(workspace), ContainerRuntime.DOCKER, d.spec(), null);
 
         assertThatThrownBy(() -> provider.uproot(plot).get())

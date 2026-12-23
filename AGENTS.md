@@ -13,7 +13,7 @@ Everything in this project uses orchard/gardening terminology:
 | **Orchard** | The entire platform | Root project name |
 | **Grove** | A workspace | A plot plus the fruit growing on it |
 | **Cultivator** | A user/developer | Who tends the groves |
-| **Plot** | The substrate a grove is planted in: a VM, or the local container engine | `Plot` — sealed: `VmPlot`, `ContainerPlot`; holds one or more fruit |
+| **Plot** | The substrate a grove is planted in: a VM, or the local container engine | `Plot` — sealed: `VmPlot`, `ContainerPlot` (`LocalContainerPlot`, `PodPlot`); holds one or more fruit |
 | **Seedling** | What is planted into a plot | Described by `SeedlingSpec` (plot configuration plus metadata) |
 | **Sapling** | A `ROOTED` plot, ready to grow fruit | `PlotState.ROOTED` — the provider has an operational substrate |
 | **Fruit** | A devcontainer instance | Running development environment, grown on a plot |

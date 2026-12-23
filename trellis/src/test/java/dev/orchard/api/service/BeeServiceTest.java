@@ -1044,7 +1044,7 @@ class BeeServiceTest {
     }
 
     private ContainerPlot containerPlot() {
-        return new ContainerPlot(UUID.randomUUID(), groveId, P, "c-1", PlotState.ROOTED,
+        return new LocalContainerPlot(UUID.randomUUID(), groveId, P, "c-1", PlotState.ROOTED,
             Instant.now(), Instant.now(), java.nio.file.Path.of("/tmp/ws"), ContainerRuntime.DOCKER,
             new ContainerSpec(2, 2048), null);
     }

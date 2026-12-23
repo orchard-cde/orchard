@@ -1,6 +1,7 @@
 package dev.orchard.vine;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.LocalContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.PlotState;
@@ -23,7 +24,7 @@ class ContainerVineTest {
     private final UUID plotId = UUID.randomUUID();
 
     private ContainerPlot plot(ContainerRuntime runtime) {
-        return new ContainerPlot(plotId, UUID.randomUUID(), UUID.randomUUID(), "c-1", PlotState.ROOTED, Instant.now(),
+        return new LocalContainerPlot(plotId, UUID.randomUUID(), UUID.randomUUID(), "c-1", PlotState.ROOTED, Instant.now(),
             Instant.now(), Path.of("/ws"), runtime, new ContainerSpec(1, 512), null);
     }
 

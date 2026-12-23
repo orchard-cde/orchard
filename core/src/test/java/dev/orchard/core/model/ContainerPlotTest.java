@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ContainerPlotTest {
 
     private static ContainerPlot plot(Instant readyAt) {
-        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "c-1",
+        return new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "c-1",
             PlotState.GERMINATING, Instant.now(), readyAt, Path.of("/tmp/ws"),
             ContainerRuntime.PODMAN, new ContainerSpec(2, 2048), "vscode");
     }
@@ -42,7 +42,7 @@ class ContainerPlotTest {
 
     @Test
     void constructor_nullProviderId_throws() {
-        assertThatThrownBy(() -> new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), null, null,
+        assertThatThrownBy(() -> new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), null, null,
             PlotState.GERMINATING, Instant.now(), null, Path.of("/tmp/ws"),
             ContainerRuntime.PODMAN, new ContainerSpec(2, 2048), null))
             .isInstanceOf(NullPointerException.class).hasMessageContaining("providerId");

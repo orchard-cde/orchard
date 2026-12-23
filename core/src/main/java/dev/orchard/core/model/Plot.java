@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * The place a grove is planted: a VM, or a host workspace plus a container runtime. Sealed so every
+ * The place a grove is planted: a VM, or a workspace plus a container runtime. Sealed so every
  * decision that depends on the substrate is an exhaustive {@code switch} with no {@code default}.
  */
 @JsonTypeInfo(
@@ -16,7 +16,8 @@ import java.util.UUID;
     property = "@type")
 @JsonSubTypes({
     @JsonSubTypes.Type(value = VmPlot.class, name = "vm"),
-    @JsonSubTypes.Type(value = ContainerPlot.class, name = "container")
+    @JsonSubTypes.Type(value = LocalContainerPlot.class, name = "container"),
+    @JsonSubTypes.Type(value = PodPlot.class, name = "pod")
 })
 public sealed interface Plot permits VmPlot, ContainerPlot {
 

@@ -1,6 +1,7 @@
 package dev.orchard.api.service;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.LocalContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Cultivator;
@@ -137,7 +138,7 @@ class GatewayGroveServiceTest {
     }
 
     private static ContainerPlot containerPlot(PlotState state) {
-        return new ContainerPlot(
+        return new LocalContainerPlot(
             UUID.randomUUID(), UUID.randomUUID(), CONTAINER_ID, "c-1", state, Instant.now(), Instant.now(),
             null, ContainerRuntime.PODMAN, new ContainerSpec(2, 2048)
         , null);
@@ -192,7 +193,7 @@ class GatewayGroveServiceTest {
         when(registry.provider(otherId)).thenReturn(other);
         Fruit ripe = fruit(FruitState.RIPE, "abc123", "vscode", "/w");
         Grove onDefault = containerGrove(GroveState.FLOURISHING, PlotState.ROOTED, ripe);
-        ContainerPlot otherPlot = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), otherId, "c-2",
+        ContainerPlot otherPlot = new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), otherId, "c-2",
             PlotState.ROOTED, Instant.now(), Instant.now(), null, ContainerRuntime.DOCKER,
             new ContainerSpec(2, 2048), null);
         Grove onOther = groveWith(GroveState.FLOURISHING, otherPlot).withFruits(List.of(ripe));
