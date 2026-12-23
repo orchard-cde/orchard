@@ -404,7 +404,7 @@ stateDiagram-v2
 
     FLOURISHING --> DORMANT : stop
     GROWING --> DORMANT : stop
-    BLIGHTED --> DORMANT : stop (plot ROOTED)
+    BLIGHTED --> DORMANT : stop (plot ROOTED, or DORMANT pod)
     DORMANT --> BLIGHTED : stop failed
     DORMANT --> PLANTING : start (plot DORMANT)
     BLIGHTED --> PLANTING : start (plot DORMANT)
@@ -459,7 +459,7 @@ Stop powers the plot off and keeps its disk, containers and every record; start 
 
 | Operation | Allowed when | Synchronous (request transaction) | Async, after commit |
 |---|---|---|---|
-| `stopGrove` | grove `GROWING`/`FLOURISHING`, or `BLIGHTED` with plot `ROOTED` | grove `DORMANT`; `BeeService.hibernateAll` marks `HATCHING`/`BUZZING`/`POLLINATING` bees `HIBERNATING` | `inspect(plot)`: already `DORMANT` → persist it and stop there; otherwise `pickFruit` each fruit with a container → fruits `PICKED`, then `dormant(plot)` → plot `DORMANT` |
+| `stopGrove` | grove `GROWING`/`FLOURISHING`, or `BLIGHTED` with plot `ROOTED`, or `BLIGHTED` with plot `DORMANT` whose provider's `dormantMayHoldCompute` is true (Kubernetes; the plot is persisted `ROOTED` until released, so start is refused meanwhile) | grove `DORMANT`; `BeeService.hibernateAll` marks `HATCHING`/`BUZZING`/`POLLINATING` bees `HIBERNATING` | `inspect(plot)`: already `DORMANT` → persist it and stop there; otherwise `pickFruit` each fruit with a container → fruits `PICKED`, then `dormant(plot)` → plot `DORMANT` |
 | `startGrove` | plot `DORMANT` and grove `DORMANT` or `BLIGHTED` | grove `PLANTING` | `water(plot)` → plot `ROOTED`, grove `GROWING`; `ripenFruit` each fruit → fruits `RIPE`, grove `FLOURISHING`; zero fruits or a fruit without a container fails the start |
 
 The synchronous transition is itself a `transitionIfState` from the state the request read, so of two concurrent stops or starts only one proceeds; the other is refused with 409. QEMU's `water` also refuses a plot whose VM it still tracks as running.

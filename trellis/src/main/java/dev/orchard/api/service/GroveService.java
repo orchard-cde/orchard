@@ -748,7 +748,9 @@ public class GroveService {
      * Stops a grove without destroying it: the grove becomes {@link GroveState#DORMANT} at once,
      * then its fruits are picked and its plot powered off, keeping disk and containers. Allowed
      * from {@link GroveState#GROWING}, {@link GroveState#FLOURISHING}, or {@link GroveState#BLIGHTED}
-     * with a {@link PlotState#ROOTED} plot.
+     * with a {@link PlotState#ROOTED} plot, or with a {@link PlotState#DORMANT} one that
+     * {@link GroveProvider#dormantMayHoldCompute}. That last plot is persisted {@code ROOTED} until
+     * it is released, so a start cannot run against the release.
      *
      * @throws IllegalStateException if the grove cannot be stopped in its current state
      */
@@ -759,12 +761,15 @@ public class GroveService {
             Plot plot = entity.plot();
             boolean running = state == GroveState.GROWING || state == GroveState.FLOURISHING;
             boolean blightedButRooted = state == GroveState.BLIGHTED && plot.state() == PlotState.ROOTED;
-            if (!running && !blightedButRooted) {
+            boolean blightedHoldingCompute = state == GroveState.BLIGHTED && plot.state() == PlotState.DORMANT
+                && registry.provider(plot.providerId()).dormantMayHoldCompute();
+            if (!running && !blightedButRooted && !blightedHoldingCompute) {
                 throw refusal("stop", groveId, state, plot);
             }
 
             log.info("Stopping grove {}", groveId);
-            Grove grove = transitionNow(entity, plot, GroveState.DORMANT, "stop");
+            Plot accepted = blightedHoldingCompute ? plot.withState(PlotState.ROOTED) : plot;
+            Grove grove = transitionNow(entity, accepted, GroveState.DORMANT, "stop").withPlot(accepted);
             beeService.hibernateAll(groveId);
             runAfterCommit(() -> completeStop(grove));
             return grove;

@@ -1131,6 +1131,43 @@ class GroveServiceTest {
     }
 
     @Test
+    void stopOfBlightedDormantPodReleasesIt() {
+        Grove grove = ownerGrove(GroveState.BLIGHTED, PlotState.DORMANT, FruitState.RIPE);
+        stubStored(grove);
+        List<Transition> transitions = recordTransitions(1);
+        when(ownerProvider.dormantMayHoldCompute()).thenReturn(true);
+        when(ownerProvider.inspect(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Plot) inv.getArgument(0)).withState(PlotState.DORMANT)));
+        when(ownerProvider.dormant(any())).thenAnswer(inv -> CompletableFuture.completedFuture(
+            ((Plot) inv.getArgument(0)).withState(PlotState.DORMANT)));
+
+        Grove accepted;
+        try (MockedStatic<TransactionSynchronizationManager> tsm = mockStatic(TransactionSynchronizationManager.class)) {
+            accepted = groveService.stopGrove(grove.id()).orElseThrow();
+        }
+        // Start needs a DORMANT plot, so it stays refused while the pod is being released.
+        assertThat(transitions.getFirst().plot().state()).isEqualTo(PlotState.ROOTED);
+        groveService.completeStop(accepted);
+
+        verify(ownerProvider).dormant(any());
+        assertThat(transitions.getLast().next()).isEqualTo(GroveState.DORMANT);
+        assertThat(transitions.getLast().plot().state()).isEqualTo(PlotState.DORMANT);
+    }
+
+    @Test
+    void stopOfBlightedDormantVmIsRefused() {
+        Grove grove = ownerGrove(GroveState.BLIGHTED, PlotState.DORMANT, FruitState.RIPE);
+        stubStored(grove);
+
+        assertThatThrownBy(() -> groveService.stopGrove(grove.id()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("BLIGHTED")
+            .hasMessageContaining("DORMANT");
+        verify(groveRepository, never()).transitionIfState(any(), any(), any(), any());
+        verify(ownerProvider, never()).dormant(any());
+    }
+
+    @Test
     void stopGrove_hibernatesBees() {
         Grove grove = ownerGrove(GroveState.FLOURISHING, PlotState.ROOTED, FruitState.RIPE);
         stubStored(grove);
