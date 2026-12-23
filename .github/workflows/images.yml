@@ -79,6 +79,14 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
+      # The grove host Dockerfile has RUN steps, so its arm64 build needs emulation. Run directly
+      # because docker/setup-qemu-action is not on the organisation's Actions allowlist.
+      - name: Register arm64 emulation
+        run: |
+          docker run --privileged --rm \
+            tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 \
+            --install arm64
+
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
@@ -109,3 +117,22 @@ jobs:
             digest=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['containerimage.digest'])" "meta-$s.json")
             echo "- \`$ref:$GITHUB_REF_NAME\` \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
           done
+
+      - name: Build and push the grove host image
+        run: |
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          base_digest=$(sed -n 's/^FROM .*@\(sha256:[0-9a-f]*\).*/\1/p' grove-host/Dockerfile | head -n 1)
+          if ! printf '%s\n' "$base_digest" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "grove-host/Dockerfile FROM line has no valid sha256 digest (got '$base_digest')" >&2
+            exit 1
+          fi
+          ref="ghcr.io/$owner/orchard-grove-host"
+          docker buildx build -f grove-host/Dockerfile --platform linux/amd64,linux/arm64 \
+            --provenance=mode=max --sbom=true --push \
+            --metadata-file meta-grove-host.json \
+            --build-arg "VERSION=$GITHUB_REF_NAME" \
+            --build-arg "REVISION=$GITHUB_SHA" \
+            --build-arg "BASE_DIGEST=$base_digest" \
+            -t "$ref:$GITHUB_REF_NAME" grove-host
+          digest=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['containerimage.digest'])" meta-grove-host.json)
+          echo "- \`$ref:$GITHUB_REF_NAME\` \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
