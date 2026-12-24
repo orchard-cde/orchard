@@ -81,12 +81,36 @@ class GrovePodSpecTest {
         var buildkit = pod.getSpec().getInitContainers().getFirst().getResources();
         var builder = only(pod).getResources();
 
-        assertThat(buildkit.getLimits()).isEqualTo(size.getLimits());
-        assertThat(builder.getLimits()).isEqualTo(size.getLimits());
-        assertThat(buildkit.getRequests()).containsOnly(
-            Map.entry("cpu", new Quantity("500m")), Map.entry("memory", new Quantity("1024Mi")));
-        assertThat(builder.getRequests()).containsOnly(
-            Map.entry("cpu", new Quantity("100m")), Map.entry("memory", new Quantity("256Mi")));
+        assertThat(buildkit.getLimits()).containsAllEntriesOf(size.getLimits());
+        assertThat(builder.getLimits()).containsAllEntriesOf(size.getLimits());
+        assertThat(buildkit.getRequests()).containsOnly(Map.entry("cpu", new Quantity("500m")),
+            Map.entry("memory", new Quantity("1024Mi")), Map.entry("ephemeral-storage", new Quantity("1Gi")));
+        assertThat(builder.getRequests()).containsOnly(Map.entry("cpu", new Quantity("100m")),
+            Map.entry("memory", new Quantity("256Mi")), Map.entry("ephemeral-storage", new Quantity("1Gi")));
+    }
+
+    /** A repository's build writes to the node's disk, which the volume's size does not limit. */
+    @Test
+    void thePlantPodsUseOfTheNodesDiskIsBoundedByThePlotsDisk() {
+        V1Pod build = GrovePodSpec.buildPod(PLOT, CONFIG);
+        V1Pod unpack = GrovePodSpec.unpackPod(PLOT, CONFIG);
+
+        assertThat(build.getSpec().getVolumes())
+            .extracting(V1Volume::getName, v -> v.getEmptyDir().getSizeLimit())
+            .containsExactly(tuple("shared", new Quantity("64Mi")),
+                tuple("buildkit-state", new Quantity("60Gi")), tuple("out", new Quantity("40Gi")));
+        // A pod's limit is its containers' together, and covers its emptyDirs.
+        assertThat(build.getSpec().getInitContainers().getFirst().getResources().getLimits())
+            .containsEntry("ephemeral-storage", new Quantity("60Gi"));
+        assertThat(only(build).getResources().getLimits())
+            .containsEntry("ephemeral-storage", new Quantity("65Gi"));
+        assertThat(only(unpack).getResources().getLimits())
+            .containsEntry("ephemeral-storage", new Quantity("62Gi"));
+        assertThat(only(unpack).getResources().getRequests())
+            .containsEntry("ephemeral-storage", new Quantity("1Gi"));
+        // The grove's filesystem is its volume; evicting it would lose the pod.
+        assertThat(only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources().getLimits())
+            .doesNotContainKey("ephemeral-storage");
     }
 
     /** Kubernetes refuses a request above its limit. */
@@ -97,17 +121,20 @@ class GrovePodSpecTest {
             PLOT.podName(), 20);
         V1Pod pod = GrovePodSpec.buildPod(small, CONFIG);
 
-        assertThat(pod.getSpec().getInitContainers().getFirst().getResources().getRequests()).containsOnly(
+        assertThat(pod.getSpec().getInitContainers().getFirst().getResources().getRequests()).contains(
             Map.entry("cpu", new Quantity("500m")), Map.entry("memory", new Quantity("128Mi")));
-        assertThat(only(pod).getResources().getRequests()).containsOnly(
+        assertThat(only(pod).getResources().getRequests()).contains(
             Map.entry("cpu", new Quantity("100m")), Map.entry("memory", new Quantity("128Mi")));
     }
 
     /** A local volume stays on the node the unpack pod lands on, which must then have room for the grove. */
     @Test
     void theUnpackPodAsksForWhatTheGrovePodWill() {
-        assertThat(only(GrovePodSpec.unpackPod(PLOT, CONFIG)).getResources())
-            .isEqualTo(only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources());
+        var unpack = only(GrovePodSpec.unpackPod(PLOT, CONFIG)).getResources();
+        var grove = only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources();
+
+        assertThat(unpack.getRequests()).containsAllEntriesOf(grove.getRequests());
+        assertThat(unpack.getLimits()).containsAllEntriesOf(grove.getLimits());
     }
 
     @Test
@@ -152,7 +179,7 @@ class GrovePodSpecTest {
             .seccompProfile(builder.getSecurityContext().getSeccompProfile()));
         assertThat(builder.getSecurityContext().getSeccompProfile().getType()).isEqualTo("RuntimeDefault");
         Map<String, Quantity> resources = Map.of("cpu", new Quantity("2"), "memory", new Quantity("2048Mi"));
-        assertThat(builder.getResources().getLimits()).isEqualTo(resources);
+        assertThat(builder.getResources().getLimits()).containsAllEntriesOf(resources);
         assertThat(builder.getVolumeMounts()).extracting(V1VolumeMount::getName, V1VolumeMount::getMountPath)
             .containsExactly(tuple("shared", "/shared"), tuple("out", "/out"));
         assertThat(pod.getSpec().getVolumes()).extracting(V1Volume::getName)

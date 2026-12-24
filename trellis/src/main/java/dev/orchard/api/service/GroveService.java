@@ -157,6 +157,7 @@ public class GroveService {
             updateGroveState(grove);
 
             if (plantedPlot.state() == PlotState.BLIGHTED) {
+                abandonPlant(plantedPlot);
                 grove = grove.withState(GroveState.BLIGHTED);
                 updateGroveState(grove);
                 return;
@@ -174,6 +175,7 @@ public class GroveService {
             CloneResult clone = cloneRepository(provider, plantedPlot, grove.cultivatorId(),
                 grove.repositoryUrl(), grove.branch());
             if (clone.failureReason() != null) {
+                abandonPlant(plantedPlot);
                 grove = grove.withState(GroveState.BLIGHTED).withFailureReason(clone.failureReason());
                 updateGroveState(grove);
                 return;
@@ -195,8 +197,17 @@ public class GroveService {
 
         } catch (Exception e) {
             log.error("Failed to provision grove {}", grove.id(), e);
+            abandonPlant(grove.plot());
             grove = grove.withState(GroveState.BLIGHTED);
             updateGroveState(grove);
+        }
+    }
+
+    private void abandonPlant(Plot plot) {
+        try {
+            registry.provider(plot.providerId()).abandonPlant(plot);
+        } catch (RuntimeException e) {
+            log.warn("Could not abandon the plant of plot {}", plot.id(), e);
         }
     }
 

@@ -244,9 +244,15 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return plot.workspacePath().toString();
     }
 
+    /** Deletes the build pod, which {@link #growFruit} would otherwise have deleted. */
+    @Override
+    public void abandonPlant(Plot plot) {
+        deleteQuietly(buildRef(narrow(plot)));
+    }
+
     /**
      * Builds the seed's image, unpacks it onto the volume and starts the grove pod on it, then runs the
-     * lifecycle commands. Any failure returns the fruit {@link FruitState#ROTTED}.
+     * lifecycle commands. Any failure returns the fruit {@link FruitState#ROTTED} and leaves no pod.
      */
     @Override
     public CompletableFuture<Fruit> growFruit(Plot plot, Fruit fruit) {
@@ -257,8 +263,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             } catch (Exception | StackOverflowError | OutOfMemoryError e) {
                 // A repository's config can bring on either error, and its pods must still go.
                 log.error("Failed to grow fruit {} on plot {}", fruit.id(), pod.id(), e);
-                deleteQuietly(buildRef(pod));
-                deleteQuietly(unpackRef(pod));
+                for (PodRef ref : List.of(buildRef(pod), unpackRef(pod), refOf(pod))) {
+                    logEviction(ref);
+                    deleteQuietly(ref);
+                }
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
                 }
@@ -912,6 +920,18 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private void deletePod(PodRef pod) throws ApiException, InterruptedException {
         delete(() -> api.deleteNamespacedPod(pod.name(), pod.namespace()).execute(),
             () -> read(pod), "Pod " + pod.namespace() + "/" + pod.name());
+    }
+
+    /** A pod evicted for its use of the node's disk or memory only drops its execs; the pod says why. */
+    private void logEviction(PodRef ref) {
+        try {
+            V1Pod pod = read(ref);
+            if (pod != null && pod.getStatus() != null && "Evicted".equals(pod.getStatus().getReason())) {
+                log.error("Pod {}/{} was evicted: {}", ref.namespace(), ref.name(), pod.getStatus().getMessage());
+            }
+        } catch (ApiException | RuntimeException e) {
+            log.warn("Could not read pod {}/{}", ref.namespace(), ref.name(), e);
+        }
     }
 
     /** For the cleanup after a failed plant, which must not hide the failure. */

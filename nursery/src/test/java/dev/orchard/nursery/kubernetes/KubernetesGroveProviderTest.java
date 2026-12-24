@@ -42,7 +42,9 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.util.concurrent.TimeUnit;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
@@ -694,6 +696,55 @@ class KubernetesGroveProviderTest {
 
         assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.ROTTED);
         assertThat(execs).noneMatch(e -> e.command().equals(hook("post-start")));
+    }
+
+    @Test
+    void aFailingHookDeletesTheGrovePodAndKeepsTheVolume() {
+        failing = hook("on-create");
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+
+        assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.ROTTED);
+        assertThat(pod(plot)).isNull();
+        assertThat(pvc(plot)).isNotNull();
+    }
+
+    @Test
+    void anAbandonedPlantLeavesNoBuildPodAndKeepsTheVolume() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+
+        provider.abandonPlant(plot);
+
+        assertThat(buildPod(plot)).isNull();
+        assertThat(pvc(plot)).isNotNull();
+    }
+
+    /** The exec only drops; why is on the pod, which is about to be deleted. */
+    @Test
+    void anEvictionIsLoggedAsTheReasonAPlantFailed() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        String build = plot.podName() + "-build";
+        failing = "'sh' '/tmp/orchard/build.sh'";
+        server.shell = exec -> {
+            if (exec.command().startsWith(failing)) {
+                server.put("pods", build, buildPod(plot).status(new V1PodStatus().phase("Failed")
+                    .reason("Evicted").message("Usage of EmptyDir volume \"out\" exceeds the limit \"100Gi\".")));
+            }
+            return shell(exec);
+        };
+        ByteArrayOutputStream logged = new ByteArrayOutputStream();
+        PrintStream stderr = System.err;
+        System.setErr(new PrintStream(logged, true, StandardCharsets.UTF_8));
+        try {
+            assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.ROTTED);
+        } finally {
+            System.setErr(stderr);
+        }
+
+        assertThat(logged.toString(StandardCharsets.UTF_8))
+            .contains(build + " was evicted: Usage of EmptyDir volume \"out\" exceeds the limit");
     }
 
     private static final String COMPOSE_CONFIG =

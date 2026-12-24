@@ -98,6 +98,13 @@ public interface GroveProvider {
 
     CompletableFuture<Plot> inspect(Plot plot);
 
+    /**
+     * Releases whatever a plant holds only until its fruit is grown. Called when a plant fails before
+     * {@link #growFruit} or in {@link #plantSubstrate}; the plot and its disk are kept. Does not throw.
+     */
+    default void abandonPlant(Plot plot) {
+    }
+
     /** Materializes one fruit on an already-planted substrate. */
     CompletableFuture<Fruit> growFruit(Plot plot, Fruit fruit);
 

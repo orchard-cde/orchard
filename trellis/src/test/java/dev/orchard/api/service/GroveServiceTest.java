@@ -670,6 +670,37 @@ class GroveServiceTest {
     }
 
     @Test
+    void aFailedCloneAbandonsThePlant() throws Exception {
+        provisionFailingClone("fatal: Authentication failed for 'https://github.com/o/r.git/'");
+
+        verify(ownerProvider).abandonPlant(any());
+    }
+
+    @Test
+    void aFailedSeedDiscoveryAbandonsThePlant() throws Exception {
+        CommandRunner runner = mock(CommandRunner.class);
+        when(runner.execute(any())).thenReturn("abc123");
+        when(runner.readFile(anyString())).thenThrow(new IllegalStateException("cannot read"));
+
+        provisionUpToClone(runner, UUID.randomUUID());
+
+        verify(ownerProvider).abandonPlant(any());
+        verify(ownerProvider, never()).growFruit(any(), any());
+    }
+
+    @Test
+    void aBlightedSubstrateAbandonsThePlant() {
+        Grove grove = Grove.plant(UUID.randomUUID(), "test", "https://github.com/user/repo", "main")
+            .withPlot(containerPlot());
+        when(ownerProvider.plantSubstrate(any())).thenReturn(
+            CompletableFuture.completedFuture(grove.plot().withState(PlotState.BLIGHTED)));
+
+        groveService.provisionGrove(grove, SeedSpec.AUTO);
+
+        verify(ownerProvider).abandonPlant(any());
+    }
+
+    @Test
     void authFailureStopsProvisioning() throws Exception {
         provisionFailingClone("fatal: Authentication failed for 'https://github.com/o/r.git/'");
 
