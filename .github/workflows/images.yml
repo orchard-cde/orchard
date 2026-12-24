@@ -82,14 +82,6 @@ jobs:
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
 
-      # The grove host Dockerfile has RUN steps, so its arm64 build needs emulation. Run directly
-      # because docker/setup-qemu-action is not on the organisation's Actions allowlist.
-      - name: Register arm64 emulation
-        run: |
-          docker run --privileged --rm \
-            tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 \
-            --install arm64
-
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
@@ -121,7 +113,48 @@ jobs:
             echo "- \`$ref:$GITHUB_REF_NAME\` \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - name: Build and push the grove host image
+  # The grove host Dockerfile has RUN steps, so each platform builds on a runner of its own
+  # architecture and is pushed by digest; grove-host then joins the two under the release tag.
+  grove-host-platform:
+    name: Grove host image (${{ matrix.arch }})
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Require a vX.Y.Z tag
+        run: |
+          if ! printf '%s\n' "$GITHUB_REF_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "refusing to publish: '$GITHUB_REF_NAME' is not a vX.Y.Z tag" >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           owner=${GITHUB_REPOSITORY_OWNER,,}
           base_digest=$(sed -n 's/^FROM .*@\(sha256:[0-9a-f]*\).*/\1/p' grove-host/Dockerfile | head -n 1)
@@ -130,12 +163,54 @@ jobs:
             exit 1
           fi
           ref="ghcr.io/$owner/orchard-grove-host"
-          docker buildx build -f grove-host/Dockerfile --platform linux/amd64,linux/arm64 \
-            --provenance=mode=max --sbom=true --push \
-            --metadata-file meta-grove-host.json \
+          docker buildx build -f grove-host/Dockerfile --platform "linux/$ARCH" \
+            --provenance=mode=max --sbom=true \
+            --output "type=image,name=$ref,push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file meta.json \
             --build-arg "VERSION=$GITHUB_REF_NAME" \
             --build-arg "REVISION=$GITHUB_SHA" \
             --build-arg "BASE_DIGEST=$base_digest" \
-            -t "$ref:$GITHUB_REF_NAME" grove-host
-          digest=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['containerimage.digest'])" meta-grove-host.json)
+            grove-host
+          mkdir -p digests
+          python3 -c "import json; print(json.load(open('meta.json'))['containerimage.digest'])" > "digests/$ARCH"
+
+      - name: Upload the digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: grove-host-digest-${{ matrix.arch }}
+          path: digests/
+          if-no-files-found: error
+
+  grove-host:
+    name: Publish grove host image
+    needs: grove-host-platform
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Download the digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: grove-host-digest-*
+          path: digests/
+          merge-multiple: true
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag both platforms
+        run: |
+          ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/orchard-grove-host"
+          amd64=$(cat digests/amd64)
+          arm64=$(cat digests/arm64)
+          docker buildx imagetools create -t "$ref:$GITHUB_REF_NAME" "$ref@$amd64" "$ref@$arm64"
+          digest=$(docker buildx imagetools inspect "$ref:$GITHUB_REF_NAME" --format '{{json .Manifest}}' \
+            | python3 -c "import json,sys; print(json.load(sys.stdin)['digest'])")
           echo "- \`$ref:$GITHUB_REF_NAME\` \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
