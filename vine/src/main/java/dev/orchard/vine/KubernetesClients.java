@@ -66,7 +66,7 @@ public final class KubernetesClients {
         return create(kubeconfig, pingInterval, System.getenv());
     }
 
-    static ApiClient create(Path kubeconfig, Duration pingInterval, Map<String, String> env) {
+    private static ApiClient create(Path kubeconfig, Duration pingInterval, Map<String, String> env) {
         try {
             Settings settings;
             // The environment's proxy goes with the environment's kubeconfig, not with a named one
@@ -105,7 +105,7 @@ public final class KubernetesClients {
     }
 
     /** Built here because the client's own discovery prefers a kubeconfig file to the ServiceAccount. */
-    static Optional<ClientBuilder> inCluster(Map<String, String> env, Path serviceAccount) throws IOException {
+    private static Optional<ClientBuilder> inCluster(Map<String, String> env, Path serviceAccount) throws IOException {
         String host = env.get("KUBERNETES_SERVICE_HOST");
         String port = env.get("KUBERNETES_SERVICE_PORT");
         Path token = serviceAccount.resolve("token");

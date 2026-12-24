@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -36,6 +37,8 @@ import static org.mockito.Mockito.when;
 
 @Timeout(20)
 class PodExecCommandTest {
+
+    private static final String DRAIN = (String) ReflectionTestUtils.getField(PodExecCommand.class, "DRAIN");
 
     private static final List<String> AS_ORCHARD = List.of("setpriv", "--reuid=orchard", "--regid=orchard",
             "--init-groups", "env", "HOME=/home/orchard");
@@ -58,7 +61,7 @@ class PodExecCommandTest {
     }
 
     private static List<String> drained(String... exec) {
-        return concat(concat(AS_ORCHARD, "/bin/sh", "-c", PodExecCommand.DRAIN, "orchard-exec"), exec);
+        return concat(concat(AS_ORCHARD, "/bin/sh", "-c", DRAIN, "orchard-exec"), exec);
     }
 
     @Test
@@ -269,7 +272,7 @@ class PodExecCommandTest {
     }
 
     private static Process drain(String script) throws IOException {
-        return new ProcessBuilder("/bin/sh", "-c", PodExecCommand.DRAIN, "orchard-exec", "/bin/sh", "-c", script)
+        return new ProcessBuilder("/bin/sh", "-c", DRAIN, "orchard-exec", "/bin/sh", "-c", script)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD)
                 .start();

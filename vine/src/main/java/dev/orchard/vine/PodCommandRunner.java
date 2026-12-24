@@ -170,7 +170,7 @@ public final class PodCommandRunner implements CommandRunner {
      * reading {@code /dev/null} and, in BusyBox, ignoring SIGINT and SIGQUIT, hence the handover of
      * stdin and the reset of those signals.
      */
-    static final String WATCHDOG = """
+    private static final String WATCHDOG = """
         exec 3<&0
         env --default-signal=INT,QUIT timeout -k 2 "$1" /bin/sh -c "$2" <&3 3<&- &
         group=$!
@@ -180,7 +180,7 @@ public final class PodCommandRunner implements CommandRunner {
         exit "$status"
         """;
 
-    static List<String> argv(String command, byte[] stdin, long timeoutSeconds) {
+    private static List<String> argv(String command, byte[] stdin, long timeoutSeconds) {
         String script = stdin == null ? command : readingFromPipe(command, stdin.length);
         return Stream.concat(AS_ORCHARD.stream(),
             Stream.of("/bin/sh", "-c", WATCHDOG, "orchard-exec", Long.toString(timeoutSeconds), script)).toList();

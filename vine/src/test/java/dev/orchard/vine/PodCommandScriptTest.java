@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.stream.Stream;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -57,7 +58,8 @@ class PodCommandScriptTest {
     }
 
     private Result run(String command, byte[] stdin, long timeoutSeconds) throws Exception {
-        List<String> argv = PodCommandRunner.argv(command, stdin, timeoutSeconds);
+        List<String> argv = ReflectionTestUtils.invokeMethod(PodCommandRunner.class, "argv",
+            command, stdin, timeoutSeconds);
         ProcessBuilder builder = new ProcessBuilder(argv.subList(argv.indexOf("/bin/sh"), argv.size()))
             .redirectError(ProcessBuilder.Redirect.DISCARD);
         builder.environment().put("PATH", path);

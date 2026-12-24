@@ -33,6 +33,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -159,7 +160,7 @@ class PodCommandRunnerTest {
 
     private static List<String> wrapped(long timeoutSeconds, String command) {
         return List.of("setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups",
-            "env", "HOME=/home/orchard", "/bin/sh", "-c", PodCommandRunner.WATCHDOG, "orchard-exec",
+            "env", "HOME=/home/orchard", "/bin/sh", "-c", ReflectionTestUtils.getField(PodCommandRunner.class, "WATCHDOG").toString(), "orchard-exec",
             Long.toString(timeoutSeconds), command);
     }
 

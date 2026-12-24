@@ -23,7 +23,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -98,7 +100,7 @@ class KubernetesClientsTest {
     void inClusterUsesTheServiceAccountAndRereadsItsToken() throws Exception {
         mountAccount();
 
-        ApiClient client = KubernetesClients.inCluster(IN_POD, account).orElseThrow().build();
+        ApiClient client = inCluster(IN_POD, account).orElseThrow().build();
 
         assertThat(client.getBasePath()).isEqualTo("https://10.0.0.1:443");
         assertThat(client.getSslCaCert()).isNotNull();
@@ -112,7 +114,7 @@ class KubernetesClientsTest {
     void bracketsAnIpv6ServiceHost() throws IOException {
         mountAccount();
 
-        ClientBuilder builder = KubernetesClients.inCluster(
+        ClientBuilder builder = inCluster(
             Map.of("KUBERNETES_SERVICE_HOST", "fd00::1", "KUBERNETES_SERVICE_PORT", "443"), account).orElseThrow();
 
         assertThat(builder.getBasePath()).isEqualTo("https://[fd00::1]:443");
@@ -120,9 +122,9 @@ class KubernetesClientsTest {
 
     @Test
     void notInAClusterWithoutATokenOrServiceHost() throws IOException {
-        assertThat(KubernetesClients.inCluster(IN_POD, account)).isEmpty();
+        assertThat(inCluster(IN_POD, account)).isEmpty();
         mountAccount();
-        assertThat(KubernetesClients.inCluster(Map.of(), account)).isEmpty();
+        assertThat(inCluster(Map.of(), account)).isEmpty();
     }
 
     private Path kubeconfig() throws IOException {
@@ -290,7 +292,7 @@ class KubernetesClientsTest {
     void theEnvironmentsProxyIsUsedForItsKubeconfig() throws Exception {
         Path config = kubeconfig("plain", UNREACHABLE, "");
 
-        ApiClient client = KubernetesClients.create(null, Duration.ZERO,
+        ApiClient client = createWithEnv(null,
             Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", serverUrl()));
 
         assertThat(targetOfRead(client)).contains(UNREACHABLE);
@@ -299,7 +301,7 @@ class KubernetesClientsTest {
     @Test
     void proxyCredentialsAreOfferedWhenAskedFor() throws Exception {
         Path config = kubeconfig("plain", UNREACHABLE, "");
-        ApiClient client = KubernetesClients.create(null, Duration.ZERO, Map.of("KUBECONFIG", config.toString(),
+        ApiClient client = createWithEnv(null, Map.of("KUBECONFIG", config.toString(),
             "HTTP_PROXY", "http://me:secret@" + server.getHostName() + ":" + server.getPort()));
         respond(407, "Proxy-Authenticate", "Basic realm=p");
         respond(200);
@@ -315,7 +317,7 @@ class KubernetesClientsTest {
     void noProxyHostsAreReachedDirectly(String noProxy) throws Exception {
         Path config = kubeconfig("plain", UNREACHABLE, "");
 
-        ApiClient client = KubernetesClients.create(null, Duration.ZERO,
+        ApiClient client = createWithEnv(null,
             Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", serverUrl(), "NO_PROXY", noProxy));
 
         assertThat(client.getHttpClient().proxy()).isEqualTo(Proxy.NO_PROXY);
@@ -325,7 +327,7 @@ class KubernetesClientsTest {
     void noProxyMayNameAnAddressBlock() throws Exception {
         Path config = kubeconfig("plain", "http://10.1.2.3:6443", "");
 
-        ApiClient client = KubernetesClients.create(null, Duration.ZERO,
+        ApiClient client = createWithEnv(null,
             Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", serverUrl(), "NO_PROXY", "10.0.0.0/8"));
 
         assertThat(client.getHttpClient().proxy()).isEqualTo(Proxy.NO_PROXY);
@@ -333,7 +335,7 @@ class KubernetesClientsTest {
 
     @Test
     void anExplicitKubeconfigIgnoresTheEnvironmentsProxy() throws Exception {
-        ApiClient client = KubernetesClients.create(kubeconfig("plain", UNREACHABLE, ""), Duration.ZERO,
+        ApiClient client = createWithEnv(kubeconfig("plain", UNREACHABLE, ""),
             Map.of("HTTP_PROXY", serverUrl()));
 
         assertThat(client.getHttpClient().proxy()).isNull();
@@ -344,7 +346,7 @@ class KubernetesClientsTest {
         String listed = account.resolve("absent") + File.pathSeparator + "" + File.pathSeparator
             + assertDoesNotThrow(() -> kubeconfig("second", UNREACHABLE, ""));
 
-        ApiClient client = KubernetesClients.create(null, Duration.ZERO, Map.of("KUBECONFIG", listed));
+        ApiClient client = createWithEnv(null, Map.of("KUBECONFIG", listed));
 
         assertThat(client.getBasePath()).isEqualTo(UNREACHABLE);
     }
@@ -356,7 +358,7 @@ class KubernetesClientsTest {
     void aMalformedProxyIsReportedWithoutItsPassword(String proxy) throws Exception {
         Path config = kubeconfig("plain", UNREACHABLE, "");
 
-        assertThatThrownBy(() -> KubernetesClients.create(null, Duration.ZERO,
+        assertThatThrownBy(() -> createWithEnv(null,
                 Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", proxy)))
             .isInstanceOf(IllegalArgumentException.class)
             .hasNoCause()
@@ -388,7 +390,7 @@ class KubernetesClientsTest {
 
     private Proxy proxyFor(String apiServer, String noProxy) throws IOException {
         Path config = kubeconfig("plain", apiServer, "");
-        return KubernetesClients.create(null, Duration.ZERO,
+        return createWithEnv(null,
             Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", serverUrl(), "NO_PROXY", noProxy))
             .getHttpClient().proxy();
     }
@@ -420,6 +422,15 @@ class KubernetesClientsTest {
         "http://[::1]:6443"})
     void aLoopbackApiServerIsNeverProxied(String apiServer) throws IOException {
         assertThat(proxyFor(apiServer, "")).isEqualTo(Proxy.NO_PROXY);
+    }
+
+    /** The private overload that takes the environment, with WebSocket pings off. */
+    private static ApiClient createWithEnv(Path kubeconfig, Map<String, String> env) {
+        return ReflectionTestUtils.invokeMethod(KubernetesClients.class, "create", kubeconfig, Duration.ZERO, env);
+    }
+
+    private static Optional<ClientBuilder> inCluster(Map<String, String> env, Path serviceAccount) {
+        return ReflectionTestUtils.invokeMethod(KubernetesClients.class, "inCluster", env, serviceAccount);
     }
 
 }

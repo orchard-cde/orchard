@@ -13,5 +13,6 @@ dependencies {
     implementation("org.slf4j:slf4j-api")
 
     testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.0")
+    testImplementation("org.springframework:spring-test")
     testRuntimeOnly("org.slf4j:slf4j-simple")
 }

@@ -32,7 +32,7 @@ public class PodExecCommand extends ContainerExecCommand {
      * it. The API server reports no exit status while input is undelivered, so a command that exits
      * early would otherwise hang its session.
      */
-    static final String DRAIN = """
+    private static final String DRAIN = """
         "$@"
         status=$?
         while [ "$(timeout 0.2 head -c 1048576 | wc -c)" -gt 0 ]; do :; done

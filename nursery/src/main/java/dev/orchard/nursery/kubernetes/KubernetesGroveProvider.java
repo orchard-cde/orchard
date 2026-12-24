@@ -59,33 +59,34 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final long PROBE_TIMEOUT_SECONDS = 30;
     private static final Duration CLOSE_DRAIN_LIMIT = Duration.ofMinutes(10);
 
-    /** How long to wait for a pod to become Ready and for a deletion to show, and how often to look. */
-    record Timings(Duration ready, Duration delete, Duration poll) {
-        static final Timings DEFAULT =
-            new Timings(Duration.ofMinutes(5), Duration.ofSeconds(120), Duration.ofSeconds(1));
-    }
-
     private final KubernetesConfig config;
     private final ApiClient client;
     private final CoreV1Api api;
     private final Function<PodRef, CommandRunner> runners;
-    private final Timings timings;
+    /** How long to wait for a pod to become Ready and for a deletion to show, and how often to look. */
+    private final Duration readyTimeout;
+    private final Duration deleteTimeout;
+    private final Duration pollInterval;
 
     /** The provider owns {@code client} and closes it. */
     public KubernetesGroveProvider(UUID id, String name, KubernetesConfig config, FruitGrower fruitGrower,
                                    ApiClient client) {
         this(id, name, config, fruitGrower, client,
-            pod -> new PodCommandRunner(new PodExec(client, pod)), Timings.DEFAULT);
+            pod -> new PodCommandRunner(new PodExec(client, pod)),
+            Duration.ofMinutes(5), Duration.ofSeconds(120), Duration.ofSeconds(1));
     }
 
-    KubernetesGroveProvider(UUID id, String name, KubernetesConfig config, FruitGrower fruitGrower,
-                            ApiClient client, Function<PodRef, CommandRunner> runners, Timings timings) {
+    private KubernetesGroveProvider(UUID id, String name, KubernetesConfig config, FruitGrower fruitGrower,
+                                    ApiClient client, Function<PodRef, CommandRunner> runners,
+                                    Duration readyTimeout, Duration deleteTimeout, Duration pollInterval) {
         super(id, name, PodPlot.class, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.client = client;
         this.api = new CoreV1Api(client);
         this.runners = runners;
-        this.timings = timings;
+        this.readyTimeout = readyTimeout;
+        this.deleteTimeout = deleteTimeout;
+        this.pollInterval = pollInterval;
     }
 
     @Override
@@ -308,7 +309,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     /** Creates the pod and waits until it is Ready, which its readiness probe ties to dockerd answering. */
     private void startPod(PodPlot plot) throws ApiException, InterruptedException {
         api.createNamespacedPod(plot.namespace(), GrovePodSpec.pod(plot, config.hostImage())).execute();
-        long deadline = System.nanoTime() + timings.ready().toNanos();
+        long deadline = System.nanoTime() + readyTimeout.toNanos();
         while (true) {
             V1Pod pod = pod(plot);
             if (pod != null && isReady(pod)) {
@@ -319,13 +320,13 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             if (finished || System.nanoTime() >= deadline) {
                 throw new IllegalStateException(notReady(plot, pod, finished));
             }
-            Thread.sleep(timings.poll());
+            Thread.sleep(pollInterval);
         }
     }
 
     private String notReady(PodPlot plot, V1Pod pod, boolean finished) {
         StringBuilder message = new StringBuilder("Pod ").append(plot.namespace()).append('/').append(plot.podName())
-            .append(finished ? " ended before becoming ready" : " was not ready after " + timings.ready());
+            .append(finished ? " ended before becoming ready" : " was not ready after " + readyTimeout);
         podReasons(pod).forEach(reason -> message.append("; ").append(reason));
         try {
             claimEvents(plot).forEach(reason -> message.append("; ").append(reason));
@@ -399,13 +400,13 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private void delete(Call<?> delete, Call<?> read, String description)
             throws ApiException, InterruptedException {
         orNull(delete);
-        long deadline = System.nanoTime() + timings.delete().toNanos();
+        long deadline = System.nanoTime() + deleteTimeout.toNanos();
         while (read.execute() != null) {
             if (System.nanoTime() >= deadline) {
                 throw new IllegalStateException(
-                    description + " still exists " + timings.delete() + " after it was deleted");
+                    description + " still exists " + deleteTimeout + " after it was deleted");
             }
-            Thread.sleep(timings.poll());
+            Thread.sleep(pollInterval);
         }
     }
 }

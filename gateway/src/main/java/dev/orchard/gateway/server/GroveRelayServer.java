@@ -51,7 +51,10 @@ public class GroveRelayServer {
     void start() throws Exception {
         server = SshServer.setUpDefaultServer();
         server.setPort(properties.getSshPort());
-        waitForClientWindow(server);
+        // A relay waits as long as its channel is open for the client to take more output. By default MINA
+        // fails a write after 30 seconds without window space, which loses output from a client that is
+        // merely not reading, such as one behind a pager. Closing the channel still ends the wait.
+        CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT.set(server, Duration.ofDays(365));
         server.setKeyPairProvider(hostKeyProvider);
         server.setPublickeyAuthenticator(keyAuthenticator);
         server.setPasswordAuthenticator(ownerTokenAuthenticator);
@@ -70,24 +73,11 @@ public class GroveRelayServer {
         log.info("Grove SSH relay listening on port {}", server.getPort());
     }
 
-    /**
-     * Makes relays wait as long as a channel is open for its client to take more output. By default
-     * MINA fails a write after 30 seconds without window space, which loses output from a client that
-     * is merely not reading, such as one behind a pager. Closing the channel still ends the wait.
-     */
-    public static void waitForClientWindow(SshServer server) {
-        CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT.set(server, Duration.ofDays(365));
-    }
-
     @PreDestroy
     void stop() throws Exception {
         if (server != null && server.isStarted()) {
             server.stop();
         }
-    }
-
-    SshServer server() {
-        return server;
     }
 
     /** Actual bound port (useful when configured with port 0 in tests). */

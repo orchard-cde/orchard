@@ -7,7 +7,6 @@ import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
-import dev.orchard.gateway.server.GroveRelayServer;
 import dev.orchard.vine.PodExec;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.channel.ChannelExec;
@@ -47,7 +46,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * A real MINA client that stops reading for longer than MINA's wait for window space. Without
- * {@link GroveRelayServer#waitForClientWindow} the gateway's writes give up and output is lost.
+ * the unlimited wait GroveRelayServer sets on its listener, the gateway's writes give up and output is lost.
  */
 @Timeout(60)
 class PausedClientTest {
@@ -84,7 +83,7 @@ class PausedClientTest {
     @EnumSource(Relayed.class)
     void aPausedClientReceivesEverything(Relayed relayed) throws Exception {
         SshServer gateway = gateway(relayed);
-        GroveRelayServer.waitForClientWindow(gateway);
+        waitForTheClient(gateway);
 
         assertThat(readAfterAPause(gateway)).isEqualTo(output());
     }
@@ -95,7 +94,7 @@ class PausedClientTest {
     void closingTheChannelStillWakesABlockedWriter(Relayed relayed) throws Exception {
         CountDownLatch ended = new CountDownLatch(1);
         SshServer gateway = gateway(relayed, ended);
-        GroveRelayServer.waitForClientWindow(gateway);
+        waitForTheClient(gateway);
         ClientSession session = connect(gateway);
         ChannelExec channel = open(session);
         Thread.sleep(500);
@@ -110,7 +109,7 @@ class PausedClientTest {
     void disconnectingStillWakesABlockedWriter(Relayed relayed) throws Exception {
         CountDownLatch ended = new CountDownLatch(1);
         SshServer gateway = gateway(relayed, ended);
-        GroveRelayServer.waitForClientWindow(gateway);
+        waitForTheClient(gateway);
         ClientSession session = connect(gateway);
         open(session);
         Thread.sleep(500);
@@ -118,6 +117,11 @@ class PausedClientTest {
         session.close(true);
 
         assertThat(ended.await(10, TimeUnit.SECONDS)).isTrue();
+    }
+
+    /** The setting GroveRelayServer makes; GroveRelayServerTest checks that it does. */
+    private static void waitForTheClient(SshServer server) {
+        CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT.set(server, Duration.ofDays(365));
     }
 
     private static byte[] output() {

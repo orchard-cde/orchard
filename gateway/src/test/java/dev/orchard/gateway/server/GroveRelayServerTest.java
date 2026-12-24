@@ -1,11 +1,13 @@
 package dev.orchard.gateway.server;
 
 import org.apache.sshd.core.CoreModuleProperties;
+import org.apache.sshd.server.SshServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,7 +53,8 @@ class GroveRelayServerTest {
     /** What the wait does to a slow client is covered by PausedClientTest. */
     @Test
     void listenerWaitsForASlowClientInsteadOfDroppingOutput() {
-        assertThat(CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT.getRequired(relayServer.server()))
+        assertThat(CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT
+                .getRequired((SshServer) ReflectionTestUtils.getField(relayServer, "server")))
                 .isGreaterThanOrEqualTo(Duration.ofDays(1));
     }
 }

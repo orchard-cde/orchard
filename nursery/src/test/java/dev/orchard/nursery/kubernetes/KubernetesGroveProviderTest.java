@@ -14,6 +14,7 @@ import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import com.google.gson.JsonParser;
 import dev.orchard.vine.KubernetesClients;
+import org.springframework.beans.BeanUtils;
 import io.kubernetes.client.custom.Quantity;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.models.V1ContainerState;
@@ -41,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -142,9 +144,23 @@ class KubernetesGroveProviderTest {
     };
 
     private KubernetesGroveProvider provider(String storageClass) {
-        return new KubernetesGroveProvider(providerId, "k8s",
-            new KubernetesConfig(NS, IMAGE, storageClass, null), new FruitGrower(), client, pod -> runner,
-            new KubernetesGroveProvider.Timings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofMillis(10)));
+        return withRunners(
+            new KubernetesConfig(NS, IMAGE, storageClass, null), pod -> runner,
+            Duration.ofSeconds(1));
+    }
+
+    /** The provider with its exec runner and ready timeout replaced, through its private constructor. */
+    private KubernetesGroveProvider withRunners(KubernetesConfig config, Function<PodRef, CommandRunner> runners,
+                                                Duration readyTimeout) {
+        try {
+            return BeanUtils.instantiateClass(KubernetesGroveProvider.class.getDeclaredConstructor(UUID.class,
+                    String.class, KubernetesConfig.class, FruitGrower.class, ApiClient.class, Function.class,
+                    Duration.class, Duration.class, Duration.class),
+                providerId, "k8s", config, new FruitGrower(), client, runners, readyTimeout,
+                Duration.ofSeconds(1), Duration.ofMillis(10));
+        } catch (NoSuchMethodException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private KubernetesGroveProvider provider() {
@@ -258,9 +274,9 @@ class KubernetesGroveProviderTest {
     @Test
     void plantFailsAtOnceWhenThePodFails() {
         kubeletStatus = new V1PodStatus().phase("Failed").reason("Evicted");
-        KubernetesGroveProvider provider = new KubernetesGroveProvider(providerId, "k8s",
-            new KubernetesConfig(NS, IMAGE, null, null), new FruitGrower(), client, pod -> runner,
-            new KubernetesGroveProvider.Timings(Duration.ofMinutes(5), Duration.ofSeconds(1), Duration.ofMillis(10)));
+        KubernetesGroveProvider provider = withRunners(
+            new KubernetesConfig(NS, IMAGE, null, null), pod -> runner,
+            Duration.ofMinutes(5));
 
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId))).hasMessageContaining("Evicted");
     }
@@ -366,9 +382,9 @@ class KubernetesGroveProviderTest {
                 return Optional.empty();
             }
         };
-        KubernetesGroveProvider provider = new KubernetesGroveProvider(providerId, "k8s",
-            new KubernetesConfig(NS, IMAGE, null, null), new FruitGrower(), client, pod -> broken,
-            KubernetesGroveProvider.Timings.DEFAULT);
+        KubernetesGroveProvider provider = withRunners(
+            new KubernetesConfig(NS, IMAGE, null, null), pod -> broken,
+            Duration.ofMinutes(5));
 
         assertThatThrownBy(() -> provider.inspect(plot).join()).hasMessageContaining("exec broke");
     }
@@ -449,10 +465,9 @@ class KubernetesGroveProviderTest {
 
     @Test
     void forbiddenExecNamesNamespaceAndChartValue() {
-        KubernetesGroveProvider provider = new KubernetesGroveProvider(providerId, "k8s",
-            new KubernetesConfig(NS, IMAGE, null, null), new FruitGrower(), client,
-            pod -> new PodCommandRunner(new PodExec(client, pod)),
-            new KubernetesGroveProvider.Timings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofMillis(10)));
+        KubernetesGroveProvider provider = withRunners(
+            new KubernetesConfig(NS, IMAGE, null, null), pod -> new PodCommandRunner(new PodExec(client, pod)),
+            Duration.ofSeconds(1));
         refused = request -> request.getTarget().contains("/exec?");
 
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
