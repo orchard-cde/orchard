@@ -298,6 +298,8 @@ sequenceDiagram
 - **Inspection.** No claim → `WITHERED`; a Ready grove pod → `ROOTED`; otherwise `DORMANT`. A `DORMANT` pod plot can still have a pod, so `dormantMayHoldCompute` is true: stop calls `dormant` for it, and reconciliation does so for a `DORMANT` grove ([§3.4](#34-grove-stop-and-start), [§5](#5-startup-reconciliation)).
 - **Gateway.** A pod route is relayed by `PodExecCommand`, which runs `/.orchard/enter` in the pod. Gateway builds its own Kubernetes client (in-cluster, else environment), not the instance's `kubeconfig`, so it serves one cluster. Processes are not killed when the SSH client disconnects, and there is no sftp or port forwarding.
 
+### 2.6 Provider instances
+
 A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.../model/ProviderInstance.java`) with a UUID id, a unique name, a `ProviderType` (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), a nested string config map, an `isDefault` flag, a `version` and timestamps. Instances are the only way a provider exists.
 
 | Module | Piece |

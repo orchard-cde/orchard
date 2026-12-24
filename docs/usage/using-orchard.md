@@ -225,7 +225,7 @@ The environment's kubeconfig is the first file listed in `KUBECONFIG` that exist
 
 ## Kubernetes groves
 
-A `kubernetes` instance plants each grove as one pod that is the dev container itself, with one `ReadWriteOnce` PersistentVolumeClaim holding its whole filesystem. There is no Docker in the pod and no registry to set up.
+A `kubernetes` instance plants each grove as one pod that is the dev container itself, with one `ReadWriteOnce` PersistentVolumeClaim holding its filesystem. There is no Docker in the pod and no registry to set up.
 
 A plant runs a build pod in the build namespace, where the devcontainer CLI builds the image with a rootless BuildKit; an unpack pod in the grove namespace then unpacks the image and the workspace onto the volume. Both are deleted before the grove pod starts.
 
@@ -269,7 +269,7 @@ The plant fails, naming the property and the feature that asked for it, for:
 | `grove start` | new pod on the same volume | reused |
 | `grove clear` | deleted | claim deleted |
 
-The volume holds the whole filesystem, so installed packages and system changes survive a stop. `/proc`, `/sys`, `/dev` and tmpfs mounts do not. Start runs `postStartCommand` again, does not rebuild, and fails if the claim no longer exists. To rebuild, clear the grove and plant again.
+The volume holds the image's top-level directories, so installed packages and changes under them survive a stop. Lost on stop: files written directly in `/`, anything under a top-level directory created after planting, `/proc`, `/sys`, `/dev` and tmpfs mounts. `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf` come from the kubelet, not the volume, so edits to them do not persist either. Start runs `postStartCommand` again, does not rebuild, and fails if the claim no longer exists. To rebuild, clear the grove and plant again.
 
 ### SSH into a Kubernetes grove
 
