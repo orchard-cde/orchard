@@ -159,13 +159,12 @@ class PodCommandRunnerTest {
     }
 
     private static List<String> wrapped(long timeoutSeconds, String command) {
-        return List.of("setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups",
-            "env", "HOME=/home/orchard", "/bin/sh", "-c", ReflectionTestUtils.getField(PodCommandRunner.class, "WATCHDOG").toString(), "orchard-exec",
+        return List.of("/bin/sh", "-c", ReflectionTestUtils.getField(PodCommandRunner.class, "WATCHDOG").toString(), "orchard-exec",
             Long.toString(timeoutSeconds), command);
     }
 
     @Test
-    void commandRunsAsOrchardUnderTimeout() throws Exception {
+    void commandRunsAsThePodsUserUnderTimeout() throws Exception {
         onOpen = socket -> {
             frame(socket, STDOUT, "hi\n");
             exit(socket, 0);

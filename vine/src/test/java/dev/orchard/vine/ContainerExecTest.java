@@ -63,6 +63,35 @@ class ContainerExecTest {
     }
 
     @Test
+    void inPod_bare() {
+        assertThat(ContainerExec.inPod().shell("id").argv())
+            .containsExactly("/.orchard/enter", "/bin/sh", "-c", "id");
+    }
+
+    @Test
+    void inPod_userWorkdirEnv_inEnterOrder_andInteractiveAddsNothing() {
+        List<String> argv = ContainerExec.inPod()
+            .env("TERM", "xterm")
+            .workdir("/workspaces/p")
+            .env("A", "b c")
+            .user("dev")
+            .interactive(true, true)
+            .shell("id")
+            .argv();
+
+        assertThat(argv).containsExactly("/.orchard/enter", "-u", "dev", "-w", "/workspaces/p",
+            "-e", "TERM=xterm", "-e", "A=b c", "/bin/sh", "-c", "id");
+    }
+
+    @Test
+    void inPod_loginShell() {
+        assertThat(ContainerExec.inPod().loginShell(false).argv())
+            .containsExactly("/.orchard/enter", "/bin/sh", "-l");
+        assertThat(ContainerExec.inPod().loginShell(true).argv())
+            .containsExactly("/.orchard/enter", "/bin/sh", "-il");
+    }
+
+    @Test
     void command_isOneToken() {
         assertThat(ContainerExec.of("docker", "abc").shell("echo 'x'; id").argv())
             .endsWith("-c", "echo 'x'; id");

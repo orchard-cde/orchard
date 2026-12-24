@@ -2,6 +2,7 @@ package dev.orchard.api.dto;
 
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.VmPlot;
@@ -38,7 +39,7 @@ public record PlotInfo(
                 container.state(), container.providerId(), name, null, null,
                 container.spec() == null ? null : container.spec().cpuCores(),
                 container.spec() == null ? null : container.spec().memoryMb(),
-                null, container.runtime());
+                null, container instanceof EngineContainerPlot engine ? engine.runtime() : null);
         };
     }
 }

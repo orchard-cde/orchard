@@ -75,7 +75,7 @@ class ContainerGroveProviderTest {
     @Test
     void refusesAPodPlot() {
         PodPlot pod = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "h-1",
-            PlotState.ROOTED, Instant.now(), null, root, ContainerRuntime.DOCKER, new ContainerSpec(2, 2048),
+            PlotState.ROOTED, Instant.now(), null, root, new ContainerSpec(2, 2048),
             null, "orchard", "grove-1", 20);
 
         assertThatThrownBy(() -> provider.water(pod))
@@ -87,7 +87,7 @@ class ContainerGroveProviderTest {
         ContainerPlot plot = draft();
 
         assertThat(plot.state()).isEqualTo(PlotState.GERMINATING);
-        assertThat(plot.runtime()).isNull();
+        assertThat(((EngineContainerPlot) plot).runtime()).isNull();
         assertThat(plot.spec().cpuCores()).isEqualTo(2);
         assertThat(plot.spec().memoryMb()).isEqualTo(2048);
         assertThat(plot.providerId()).isEqualTo(provider.id());
@@ -113,7 +113,7 @@ class ContainerGroveProviderTest {
         Plot planted = provider.plantSubstrate(draft()).get();
 
         assertThat(planted.state()).isEqualTo(PlotState.ROOTED);
-        assertThat(((ContainerPlot) planted).runtime()).isEqualTo(ContainerRuntime.DOCKER);
+        assertThat(((EngineContainerPlot) planted).runtime()).isEqualTo(ContainerRuntime.DOCKER);
         assertThat(local.commands).noneMatch(c -> c.startsWith("podman"));
     }
 
@@ -145,7 +145,7 @@ class ContainerGroveProviderTest {
 
         ContainerPlot ready = (ContainerPlot) provider.plantSubstrate(plot).get();
 
-        assertThat(ready.runtime()).isEqualTo(ContainerRuntime.DOCKER);
+        assertThat(((EngineContainerPlot) ready).runtime()).isEqualTo(ContainerRuntime.DOCKER);
         assertThat(ready.providerHandle()).isEqualTo(plot.id().toString());
     }
 

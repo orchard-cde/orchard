@@ -17,11 +17,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.stream.Stream;
 
 /**
- * Runs commands in a grove pod as user {@code orchard}, under GNU coreutils {@code timeout} so that a
- * command which overruns is killed in the pod, with the processes it started. The image must provide {@code setpriv} and that
+ * Runs commands in a pod as the pod's own user, under GNU coreutils {@code timeout} so that a
+ * command which overruns is killed in the pod, with the processes it started. The image must provide that
  * {@code timeout}; BusyBox's reports a timeout differently and leaves children running.
  */
 public final class PodCommandRunner implements CommandRunner {
@@ -35,10 +34,6 @@ public final class PodCommandRunner implements CommandRunner {
     private static final long SERVER_GRACE_SECONDS = 5;
     private static final long DRAIN_GRACE_MS = 2_000L;
     private static final int STDERR_CAPTURE_CAP_CHARS = 64 * 1024;
-
-    /** Argv prefix that runs the rest of an exec in a grove pod as user {@code orchard}. */
-    public static final List<String> AS_ORCHARD = List.of(
-        "setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups", "env", "HOME=/home/orchard");
 
     private final PodExec exec;
 
@@ -182,8 +177,7 @@ public final class PodCommandRunner implements CommandRunner {
 
     private static List<String> argv(String command, byte[] stdin, long timeoutSeconds) {
         String script = stdin == null ? command : readingFromPipe(command, stdin.length);
-        return Stream.concat(AS_ORCHARD.stream(),
-            Stream.of("/bin/sh", "-c", WATCHDOG, "orchard-exec", Long.toString(timeoutSeconds), script)).toList();
+        return List.of("/bin/sh", "-c", WATCHDOG, "orchard-exec", Long.toString(timeoutSeconds), script);
     }
 
     /**

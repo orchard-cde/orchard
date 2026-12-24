@@ -215,7 +215,7 @@ class PausedClientTest {
     private GatewayRoute route(Relayed relayed) throws IOException {
         String state = "FLOURISHING";
         return switch (relayed) {
-            case POD -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, new Pod(ContainerRuntime.DOCKER, "c0ffee", null, null, "groves", "grove-1"));
+            case POD -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, new Pod("groves", "grove-1"));
             case CONTAINER -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, new Container(ContainerRuntime.DOCKER, "c0ffee", null, null, null));
             case VM -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, new Vm("127.0.0.1", seedling().getPort()));
         };

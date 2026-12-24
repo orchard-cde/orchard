@@ -7,6 +7,7 @@ import dev.orchard.api.service.GroveService;
 import dev.orchard.core.model.BeeState;
 import dev.orchard.core.model.BeeType;
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.DevcontainerCli;
@@ -223,7 +224,8 @@ class ContainerGroveE2ETest {
         return plot;
     }
 
-    private static String containersLabelled(ContainerPlot plot) throws Exception {
+    private static String containersLabelled(ContainerPlot container) throws Exception {
+        EngineContainerPlot plot = (EngineContainerPlot) container;
         Process process = new ProcessBuilder(plot.runtime().cli(), "ps", "-aq",
             "--filter", ContainerLabels.filter(plot.id()))
             .redirectErrorStream(true).start();

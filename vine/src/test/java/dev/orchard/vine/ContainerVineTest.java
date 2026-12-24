@@ -5,6 +5,7 @@ import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.PlotState;
+import dev.orchard.core.model.PodPlot;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -156,6 +157,24 @@ class ContainerVineTest {
         assertThat(local.commands).containsExactly(
             psCommand("podman"),
             "'podman' 'exec' 'abc' '/bin/sh' '-c' 'id'");
+    }
+
+    private ContainerPlot podPlot() {
+        return new PodPlot(plotId, UUID.randomUUID(), UUID.randomUUID(), "grove-1", PlotState.ROOTED, Instant.now(),
+            Instant.now(), Path.of("/ws"), new ContainerSpec(1, 512), null, "groves", "grove-1", 20);
+    }
+
+    @Test
+    void podPlot_entersWithoutLookingUpAContainer() throws Exception {
+        RecordingRunner pod = new RecordingRunner();
+        new ContainerVine(podPlot(), pod).commands().execute("id");
+        new ContainerVine(podPlot().withRemoteUser("dev"), pod).commands()
+            .execute("cat", "v".getBytes(java.nio.charset.StandardCharsets.UTF_8), 5);
+
+        assertThat(pod.commands).containsExactly(
+            "'/.orchard/enter' '/bin/sh' '-c' 'id'",
+            "'/.orchard/enter' '-u' 'dev' '/bin/sh' '-c' 'cat'");
+        assertThat(pod.stdinSeen).containsExactly('v');
     }
 
     @Test

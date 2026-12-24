@@ -302,13 +302,12 @@ class KubernetesGroveProviderTest {
     }
 
     @Test
-    void reserveDraftsADockerPodPlot() {
+    void reserveDraftsAPodPlot() {
         PodPlot plot = draft(provider(), groveId);
 
         assertThat(plot.state()).isEqualTo(PlotState.GERMINATING);
         assertThat(plot.groveId()).isEqualTo(groveId);
         assertThat(plot.providerId()).isEqualTo(providerId);
-        assertThat(plot.runtime()).isEqualTo(ContainerRuntime.DOCKER);
         assertThat(plot.workspacePath()).isEqualTo(Path.of("/var/lib/orchard/workspaces/" + plot.id()));
         assertThat(plot.namespace()).isEqualTo(NS);
         assertThat(plot.podName()).isEqualTo("grove-" + plot.id());

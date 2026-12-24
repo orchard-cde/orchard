@@ -1,7 +1,6 @@
 package dev.orchard.gateway.relay;
 
 import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
-import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
@@ -40,9 +39,6 @@ class PodExecCommandTest {
 
     private static final String DRAIN = (String) ReflectionTestUtils.getField(PodExecCommand.class, "DRAIN");
 
-    private static final List<String> AS_ORCHARD = List.of("setpriv", "--reuid=orchard", "--regid=orchard",
-            "--init-groups", "env", "HOME=/home/orchard");
-
     private final FakeSession session = new FakeSession();
     private final List<Opened> opened = new CopyOnWriteArrayList<>();
     private final PodExecOpener opener = (pod, argv, stdin, tty) -> {
@@ -52,8 +48,8 @@ class PodExecCommandTest {
 
     private record Opened(PodRef pod, List<String> argv, boolean stdin, boolean tty) {}
 
-    private static GatewayRoute route(String user, String workspaceFolder) {
-        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod(ContainerRuntime.DOCKER, "c0ffee", user, workspaceFolder, "groves", "grove-1"));
+    private static GatewayRoute route() {
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1"));
     }
 
     private static List<String> concat(List<String> first, String... rest) {
@@ -61,37 +57,56 @@ class PodExecCommandTest {
     }
 
     private static List<String> drained(String... exec) {
-        return concat(concat(AS_ORCHARD, "/bin/sh", "-c", DRAIN, "orchard-exec"), exec);
+        return concat(List.of("/bin/sh", "-c", DRAIN, "orchard-exec"), exec);
     }
 
     @Test
-    void ttyRequestAddsDashT() throws Exception {
-        Run run = start(route("vscode", "/workspaces/app"), RelayCommand.Mode.SHELL, null, "",
+    void ttyRequestEntersALoginShellWithTheClientsTerm() throws Exception {
+        Run run = start(route(), RelayCommand.Mode.SHELL, null, "",
                 Map.of(Environment.ENV_TERM, "xterm"));
         session.exit(0);
 
         assertThat(run.awaitExit()).isZero();
-        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"), concat(AS_ORCHARD,
-                "docker", "exec", "-i", "-t", "-e", "TERM=xterm", "-u", "vscode", "-w", "/workspaces/app",
-                "c0ffee", "/bin/sh", "-l"), true, true));
+        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"), List.of(
+                "/.orchard/enter", "-e", "TERM=xterm", "/bin/sh", "-l"), true, true));
     }
 
     @Test
     void execCommandReachesShellUnaltered() throws Exception {
         String command = "echo 'a b' \"$HOME\" $(id); exit 0";
-        Run run = start(route(null, null), RelayCommand.Mode.EXEC, command, "", Map.of());
+        Run run = start(route(), RelayCommand.Mode.EXEC, command, "", Map.of());
         session.exit(0);
 
         run.awaitExit();
         assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"),
-                drained("docker", "exec", "-i", "c0ffee", "/bin/sh", "-c", command), true, false));
+                drained("/.orchard/enter", "/bin/sh", "-c", command), true, false));
+    }
+
+    @Test
+    void execWithAPtyHasNoDrainWrapper() throws Exception {
+        Run run = start(route(), RelayCommand.Mode.EXEC, "top", "", Map.of(Environment.ENV_TERM, "vt100"));
+        session.exit(0);
+
+        run.awaitExit();
+        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"),
+                List.of("/.orchard/enter", "-e", "TERM=vt100", "/bin/sh", "-c", "top"), true, true));
+    }
+
+    @Test
+    void shellWithoutAPtyIsDrained() throws Exception {
+        Run run = start(route(), RelayCommand.Mode.SHELL, null, "", Map.of());
+        session.exit(0);
+
+        run.awaitExit();
+        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"),
+                drained("/.orchard/enter", "/bin/sh", "-l"), true, false));
     }
 
     @Test
     void exitCodePropagates() throws Exception {
         session.stdout = bytes("out\n");
         session.stderr = bytes("err\n");
-        Run run = start(route(null, null), RelayCommand.Mode.EXEC, "exit 7", "", Map.of());
+        Run run = start(route(), RelayCommand.Mode.EXEC, "exit 7", "", Map.of());
         session.exit(7);
 
         assertThat(run.awaitExit()).isEqualTo(7);
@@ -102,7 +117,7 @@ class PodExecCommandTest {
 
     @Test
     void clientEofClosesRemoteStdin() throws Exception {
-        Run run = start(route(null, null), RelayCommand.Mode.EXEC, "cat", "line\n", Map.of());
+        Run run = start(route(), RelayCommand.Mode.EXEC, "cat", "line\n", Map.of());
 
         assertThat(session.stdinClosed.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(session.stdin.toString()).isEqualTo("line\n");
@@ -112,7 +127,7 @@ class PodExecCommandTest {
 
     @Test
     void closingChannelClosesSession() throws Exception {
-        Run run = start(route(null, null), RelayCommand.Mode.SHELL, null, null, Map.of(Environment.ENV_TERM, "xterm"));
+        Run run = start(route(), RelayCommand.Mode.SHELL, null, null, Map.of(Environment.ENV_TERM, "xterm"));
         awaitOpened();
 
         run.command.destroy(run.channel);
@@ -124,7 +139,7 @@ class PodExecCommandTest {
     void closeWhileOpeningStillClosesSession() throws Exception {
         CountDownLatch opening = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        PodExecCommand command = new PodExecCommand(route(null, null), (Pod) route(null, null).details(), RelayCommand.Mode.EXEC, "true", (pod, argv, stdin, tty) -> {
+        PodExecCommand command = new PodExecCommand(route(), (Pod) route().details(), RelayCommand.Mode.EXEC, "true", (pod, argv, stdin, tty) -> {
                     opening.countDown();
                     boolean waiting = true;
                     while (waiting) {
@@ -150,7 +165,7 @@ class PodExecCommandTest {
     void initialWindowSizeAndLaterChangesAreForwarded() throws Exception {
         Map<String, String> env = new HashMap<>(Map.of(Environment.ENV_TERM, "xterm",
                 Environment.ENV_COLUMNS, "100", Environment.ENV_LINES, "30"));
-        Run run = start(route(null, null), RelayCommand.Mode.SHELL, null, null, env);
+        Run run = start(route(), RelayCommand.Mode.SHELL, null, null, env);
         ArgumentCaptor<SignalListener> listener = ArgumentCaptor.forClass(SignalListener.class);
         awaitSize("100x30");
         verify(run.environment).addSignalListener(listener.capture(), eq(Signal.WINCH));
@@ -167,7 +182,7 @@ class PodExecCommandTest {
     @Test
     void remoteExitWhileTheClientIsStillSending() throws Exception {
         session.stdinFailure = new IOException("Pod exec has ended");
-        Run run = start(route(null, null), RelayCommand.Mode.EXEC, "head -c 1", "x".repeat(100_000), Map.of());
+        Run run = start(route(), RelayCommand.Mode.EXEC, "head -c 1", "x".repeat(100_000), Map.of());
         session.exit(5);
 
         assertThat(run.awaitExit()).isEqualTo(5);
@@ -176,7 +191,7 @@ class PodExecCommandTest {
 
     @Test
     void openFailureExits255WithMessage() throws Exception {
-        PodExecCommand command = new PodExecCommand(route(null, null), (Pod) route(null, null).details(), RelayCommand.Mode.EXEC, "true", (pod, argv, stdin, tty) -> {
+        PodExecCommand command = new PodExecCommand(route(), (Pod) route().details(), RelayCommand.Mode.EXEC, "true", (pod, argv, stdin, tty) -> {
                     throw new IOException("Pod exec could not start in groves/grove-1: HTTP 404");
                 });
         Run run = Run.start(command, "", Map.of());
@@ -187,7 +202,7 @@ class PodExecCommandTest {
 
     @Test
     void lostStreamExits255WithMessage() throws Exception {
-        Run run = start(route(null, null), RelayCommand.Mode.EXEC, "true", "", Map.of());
+        Run run = start(route(), RelayCommand.Mode.EXEC, "true", "", Map.of());
         session.exitCode.completeExceptionally(new IOException("Pod exec stream failed: reset"));
 
         assertThat(run.awaitExit()).isEqualTo(255);
@@ -197,7 +212,7 @@ class PodExecCommandTest {
     @Test
     void outputThatCannotBeDeliveredIsNotReportedAsSuccess() throws Exception {
         session.stdout = bytes("out\n");
-        PodExecCommand command = new PodExecCommand(route(null, null), (Pod) route(null, null).details(), RelayCommand.Mode.EXEC, "cat big", opener);
+        PodExecCommand command = new PodExecCommand(route(), (Pod) route().details(), RelayCommand.Mode.EXEC, "cat big", opener);
         CompletableFuture<Integer> exit = new CompletableFuture<>();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         command.setInputStream(bytes(""));
@@ -222,7 +237,7 @@ class PodExecCommandTest {
     @Test
     void aFailedWriteClosesTheSessionWhileTheProcessRuns() throws Exception {
         session.stderr = bytes("err\n");
-        PodExecCommand command = new PodExecCommand(route(null, null), (Pod) route(null, null).details(), RelayCommand.Mode.SHELL, null, opener);
+        PodExecCommand command = new PodExecCommand(route(), (Pod) route().details(), RelayCommand.Mode.SHELL, null, opener);
         CompletableFuture<Integer> exit = new CompletableFuture<>();
         command.setInputStream(new BlockingInputStream());
         command.setOutputStream(new ByteArrayOutputStream());
@@ -243,7 +258,7 @@ class PodExecCommandTest {
 
     @Test
     void sftpIsRefusedWithoutOpening() throws Exception {
-        Run run = start(route(null, null), RelayCommand.Mode.SUBSYSTEM, "sftp", "", Map.of());
+        Run run = start(route(), RelayCommand.Mode.SUBSYSTEM, "sftp", "", Map.of());
 
         assertThat(run.awaitExit()).isEqualTo(1);
         assertThat(run.stderr.toString()).isEqualTo("sftp is not available for container groves\n");
@@ -282,7 +297,7 @@ class PodExecCommandTest {
     @Timeout(10)
     void routeNamingNoPod_exits255() throws Exception {
         GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
-                new Pod(ContainerRuntime.DOCKER, "c0ffee", null, null, "groves", null));
+                new Pod("groves", null));
 
         Run run = start(route, RelayCommand.Mode.EXEC, "true", "", Map.of());
 

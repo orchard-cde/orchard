@@ -110,7 +110,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     protected PodPlot draft(UUID groveId, SeedlingSpec spec) {
         UUID id = UUID.randomUUID();
         return new PodPlot(id, groveId, id(), null, PlotState.GERMINATING, Instant.now(), null,
-            Path.of(GrovePodSpec.WORKSPACE_ROOT, id.toString()), ContainerRuntime.DOCKER,
+            Path.of(GrovePodSpec.WORKSPACE_ROOT, id.toString()),
             new ContainerSpec(spec.cpuCores(), spec.memoryMb()), null,
             config.namespace(), "grove-" + id, spec.diskGb());
     }
@@ -129,7 +129,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     @Override
     protected PodPlot ready(PodPlot plot, PodRef pod) {
         return new PodPlot(plot.id(), plot.groveId(), plot.providerId(), pod.name(), plot.state(),
-            plot.plantedAt(), plot.readyAt(), plot.workspacePath(), plot.runtime(), plot.spec(), plot.remoteUser(),
+            plot.plantedAt(), plot.readyAt(), plot.workspacePath(), plot.spec(), plot.remoteUser(),
             plot.namespace(), plot.podName(), plot.diskGb());
     }
 
@@ -145,7 +145,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     @Override
     protected ContainerRuntime runtime(PodPlot plot) {
-        return plot.runtime();
+        return ContainerRuntime.DOCKER;
     }
 
     @Override
@@ -198,7 +198,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             }
             V1Pod found = pod(pod);
             boolean rooted = found != null && isReady(found)
-                && !ContainerLabels.containerIds(hostFor(pod), pod.runtime().cli(), pod.id(), false,
+                && !ContainerLabels.containerIds(hostFor(pod), runtime(pod).cli(), pod.id(), false,
                     PROBE_TIMEOUT_SECONDS).isEmpty();
             return pod.withState(rooted ? PlotState.ROOTED : PlotState.DORMANT);
         });

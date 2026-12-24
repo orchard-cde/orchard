@@ -103,10 +103,9 @@ class GatewayGroveControllerTest {
         UUID cultivatorId = UUID.fromString("22222222-2222-2222-2222-222222222222");
 
         assertWireBytes(new GatewayGroveResponse(groveId, cultivatorId, "FLOURISHING",
-                new Pod(ContainerRuntime.DOCKER, "c0ffee", "vscode", "/w", "groves", "grove-1")), """
+                new Pod("groves", "grove-1")), """
             {"groveId":"11111111-1111-1111-1111-111111111111",\
             "cultivatorId":"22222222-2222-2222-2222-222222222222","state":"FLOURISHING","kind":"pod",\
-            "runtime":"DOCKER","containerId":"c0ffee","user":"vscode","workspaceFolder":"/w",\
             "namespace":"groves","podName":"grove-1"}""");
     }
 

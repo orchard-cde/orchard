@@ -226,7 +226,7 @@ class GenericGroveProviderTest {
 
         @Override
         protected ContainerRuntime runtime(ContainerPlot plot) {
-            return plot.runtime();
+            return ((EngineContainerPlot) plot).runtime();
         }
 
         @Override

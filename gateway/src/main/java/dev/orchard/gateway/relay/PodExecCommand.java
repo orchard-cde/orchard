@@ -2,7 +2,7 @@ package dev.orchard.gateway.relay;
 
 import dev.orchard.gateway.api.GatewayRoute;
 import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
-import dev.orchard.vine.PodCommandRunner;
+import dev.orchard.vine.ContainerExec;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import org.apache.sshd.server.Environment;
@@ -16,10 +16,10 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 
 /**
- * Shell/exec channel for a pod grove: runs {@code docker exec} in the pod, as user {@code orchard},
- * over the Kubernetes exec API. The argv reaches the pod without passing through a shell, so the
- * client's command arrives at the container's {@code /bin/sh -c} unaltered. A PTY request gets
- * {@code -t} and follows the client's window size. There is no time limit, no sftp subsystem and no
+ * Shell/exec channel for a pod grove: runs {@link ContainerExec#ENTER} in the pod over the
+ * Kubernetes exec API. The argv reaches the pod without passing through a shell, so the
+ * client's command arrives at {@code /bin/sh -c} unaltered. A PTY request gets
+ * a TTY that follows the client's window size. There is no time limit, no sftp subsystem and no
  * port forwarding.
  *
  * <p>Closing the channel drops the exec connection; a process in the pod that does not notice keeps
@@ -136,11 +136,11 @@ public class PodExecCommand extends ContainerExecCommand {
 
     @Override
     protected List<String> argv(String term) {
-        List<String> argv = new ArrayList<>(PodCommandRunner.AS_ORCHARD);
+        List<String> argv = new ArrayList<>();
         if (term == null) {
             argv.addAll(List.of("/bin/sh", "-c", DRAIN, "orchard-exec"));
         }
-        argv.addAll(dockerExecArgv(term, term != null, false));
+        argv.addAll(execArgv(term, term != null, false));
         return argv;
     }
 

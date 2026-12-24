@@ -14,9 +14,10 @@ public sealed interface RouteConnectionDetails {
     /** An SSH server in a VM. */
     record Vm(String host, Integer sshPort) implements RouteConnectionDetails {}
 
-    /** A container reached through {@code <runtime> exec}. */
+    /** A fruit reached through an exec: {@code <runtime> exec} into a container, or into a grove pod. */
     sealed interface ExecTarget extends RouteConnectionDetails {
 
+        /** Null when the exec target is the grove itself. */
         ContainerRuntime runtime();
 
         String containerId();
@@ -32,7 +33,27 @@ public sealed interface RouteConnectionDetails {
     record Container(ContainerRuntime runtime, String containerId, String user, String workspaceFolder,
                      String engineUrl) implements ExecTarget {}
 
-    /** A container inside a Kubernetes pod. */
-    record Pod(ContainerRuntime runtime, String containerId, String user, String workspaceFolder,
-               String namespace, String podName) implements ExecTarget {}
+    /** A Kubernetes pod that is the fruit; its entry script picks the user and working directory. */
+    record Pod(String namespace, String podName) implements ExecTarget {
+
+        @Override
+        public ContainerRuntime runtime() {
+            return null;
+        }
+
+        @Override
+        public String containerId() {
+            return podName;
+        }
+
+        @Override
+        public String user() {
+            return null;
+        }
+
+        @Override
+        public String workspaceFolder() {
+            return null;
+        }
+    }
 }

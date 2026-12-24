@@ -9,6 +9,7 @@ import dev.orchard.api.dto.RouteConnectionDetails.Vm;
 import dev.orchard.trellis.config.GatewayAddress;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.Cultivator;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.FruitState;
@@ -126,10 +127,9 @@ public class GatewayGroveService {
             return Optional.empty();
         }
         RouteConnectionDetails details = switch (registry.provider(container.providerId()).containerAccess(container)) {
-            case ContainerAccess.Engine(String engineUrl) -> new Container(container.runtime(),
+            case ContainerAccess.Engine(String engineUrl) -> new Container(((EngineContainerPlot) container).runtime(),
                 fruit.containerId(), fruit.remoteUser(), fruit.workspaceFolder(), engineUrl);
-            case ContainerAccess.Pod(PodRef pod) -> new Pod(container.runtime(), fruit.containerId(),
-                fruit.remoteUser(), fruit.workspaceFolder(), pod.namespace(), pod.name());
+            case ContainerAccess.Pod(PodRef pod) -> new Pod(pod.namespace(), pod.name());
         };
         return Optional.of(response(grove, details));
     }

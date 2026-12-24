@@ -29,7 +29,7 @@ import java.util.List;
  * without a TTY: no line editing or curses apps. Podman accepts {@code -t} and gets a real PTY.
  *
  * <p>A subclass that runs the exec elsewhere overrides {@link #exec}, {@link #argv} and {@link #stop};
- * sftp and a route without a runtime are refused before {@link #exec} is reached.
+ * sftp and an engine route without a runtime are refused before {@link #exec} is reached.
  */
 public class ContainerExecCommand extends AbstractCommandSupport {
 
@@ -77,7 +77,7 @@ public class ContainerExecCommand extends AbstractCommandSupport {
             onExit(1);
             return;
         }
-        if (target.runtime() == null) {
+        if (target instanceof Container && target.runtime() == null) {
             writeError("container route for grove " + route.groveId() + " has no runtime");
             onExit(255);
             return;
@@ -141,7 +141,7 @@ public class ContainerExecCommand extends AbstractCommandSupport {
     /** @param term the client's terminal type, or null when it asked for no PTY */
     protected List<String> argv(String term) {
         boolean podman = container.runtime() == ContainerRuntime.PODMAN;
-        return dockerExecArgv(term, term != null && podman, !podman);
+        return execArgv(term, term != null && podman, !podman);
     }
 
     /**
@@ -149,9 +149,9 @@ public class ContainerExecCommand extends AbstractCommandSupport {
      * @param tty               whether to pass {@code -t}
      * @param loginWithoutTty   passed to {@link ContainerExec#loginShell} for a shell channel
      */
-    protected final List<String> dockerExecArgv(String term, boolean tty, boolean loginWithoutTty) {
-        ContainerExec exec = ContainerExec.of(target.runtime().cli(), target.containerId())
-                .interactive(true, tty);
+    protected final List<String> execArgv(String term, boolean tty, boolean loginWithoutTty) {
+        ContainerExec exec = target.runtime() == null ? ContainerExec.inPod()
+                : ContainerExec.of(target.runtime().cli(), target.containerId()).interactive(true, tty);
         if (term != null) {
             exec = exec.env("TERM", term);
         }

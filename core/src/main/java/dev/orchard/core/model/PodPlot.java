@@ -1,15 +1,19 @@
 package dev.orchard.core.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
 /**
- * A container substrate that is a Kubernetes pod.
+ * A container substrate that is a Kubernetes pod. It has no container runtime; a stored plot that
+ * names one is read without it.
  *
  * @param workspacePath a path inside the pod
  */
+@JsonIgnoreProperties("runtime")
 public record PodPlot(
     UUID id,
     UUID groveId,
@@ -19,7 +23,6 @@ public record PodPlot(
     Instant plantedAt,
     Instant readyAt,
     Path workspacePath,
-    ContainerRuntime runtime,
     ContainerSpec spec,
     String remoteUser,
     String namespace,
@@ -35,14 +38,14 @@ public record PodPlot(
     public PodPlot withState(PlotState newState) {
         return new PodPlot(id, groveId, providerId, providerHandle, newState, plantedAt,
             newState == PlotState.ROOTED ? Instant.now() : readyAt,
-            workspacePath, runtime, spec, remoteUser,
+            workspacePath, spec, remoteUser,
             namespace, podName, diskGb);
     }
 
     @Override
     public PodPlot withRemoteUser(String newRemoteUser) {
         return new PodPlot(id, groveId, providerId, providerHandle, state, plantedAt, readyAt,
-            workspacePath, runtime, spec, newRemoteUser,
+            workspacePath, spec, newRemoteUser,
             namespace, podName, diskGb);
     }
 }

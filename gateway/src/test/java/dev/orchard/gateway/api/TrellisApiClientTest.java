@@ -140,7 +140,7 @@ class TrellisApiClientTest {
     }
 
     @Test
-    void resolveGrove_podRoute_namesThePod() {
+    void resolveGrove_podRoute_namesThePod_ignoringTheFieldsItNoLongerHas() {
         setUp("http://trellis:8080");
         UUID groveId = UUID.randomUUID();
         server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId))
@@ -152,7 +152,7 @@ class TrellisApiClientTest {
         GatewayRoute route = client.resolveGrove(groveId).orElseThrow();
 
         assertThat(route.details()).isEqualTo(
-                new Pod(ContainerRuntime.DOCKER, "c0ffee", null, null, "groves", "grove-1"));
+                new Pod("groves", "grove-1"));
     }
 
     @Test
