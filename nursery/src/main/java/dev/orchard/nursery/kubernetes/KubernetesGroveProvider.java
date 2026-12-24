@@ -78,7 +78,6 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final String UNPACK_SUFFIX = "-unpack";
     private static final String SCRIPTS = "/tmp/orchard";
     private static final String INSTALLED = "/v/rootfs/.orchard/";
-    private static final String POST_START = "sh /.orchard/post-start";
     /** How often the claim is read and replaced before a conflict is given up on. */
     private static final int RECORD_ATTEMPTS = 5;
     private static final int ARCHIVE_PORT = 8080;
@@ -286,10 +285,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         trustWorkspace(grove, devcontainer.workspaceFolder());
         for (var hook : PLANT_HOOKS) {
             if (!devcontainer.hooks(hook).isEmpty()) {
-                grove.execute("sh /.orchard/" + fileName(hook), LONG_TIMEOUT_SECONDS);
+                grove.execute(runHook(hook), LONG_TIMEOUT_SECONDS);
             }
         }
-        grove.execute(POST_START, LONG_TIMEOUT_SECONDS);
+        grove.execute(runHook(PodDevcontainer.Hook.POST_START), LONG_TIMEOUT_SECONDS);
         return fruit.withContainerDetails(plot.podName(), List.of())
             .withRemoteEnv(devcontainer.workspaceFolder(), devcontainer.remoteUser())
             .withState(FruitState.RIPE);
@@ -307,7 +306,23 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         // A subshell each, so that one step's cd or exit leaves the others alone.
         steps.forEach(step -> script.append("(\n").append(String.join(" ", step)).append("\n) || exit\n"));
         String path = upload(builder, "initialize", script.toString().getBytes(StandardCharsets.UTF_8));
-        builder.execute("sh " + path, LONG_TIMEOUT_SECONDS);
+        builder.execute(logged(path, ShellQuote.quote(SCRIPTS + "/initialize.log")), LONG_TIMEOUT_SECONDS);
+    }
+
+    /** The command that runs a hook's script, written to the volume at plant. */
+    private static String runHook(PodDevcontainer.Hook hook) {
+        String script = "/.orchard/" + fileName(hook);
+        return logged(script, script + ".log");
+    }
+
+    /**
+     * Runs a script with its output in a file, not on the exec: a process the script leaves running would
+     * hold the exec's output open, and the exec does not end before that does. What a failing script
+     * wrote last goes to standard error.
+     */
+    private static String logged(String script, String log) {
+        return "sh " + script + " >" + log + " 2>&1 </dev/null || { status=$?; tail -c 65536 " + log
+            + " >&2; exit $status; }";
     }
 
     /** Unpacks the built image and the workspace onto the volume and returns the image's top-level directories. */
@@ -501,7 +516,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         PodPlot pod = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
             try {
-                runner(refOf(pod)).execute(POST_START, LONG_TIMEOUT_SECONDS);
+                runner(refOf(pod)).execute(runHook(PodDevcontainer.Hook.POST_START), LONG_TIMEOUT_SECONDS);
             } catch (IOException e) {
                 log.warn("Post-start commands of fruit {} failed", fruit.id(), e);
             } catch (InterruptedException e) {

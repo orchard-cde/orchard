@@ -43,6 +43,8 @@ import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.util.concurrent.TimeUnit;
+import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -412,7 +414,7 @@ class KubernetesGroveProviderTest {
         String run = "exec " + grove + " ";
         List<String> expected = List.of(
             build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/initialize'",
-            build + "sh '/tmp/orchard/initialize'",
+            build + logged("'/tmp/orchard/initialize'", "/tmp/orchard/initialize.log"),
             build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/build.sh'",
             build + "'sh' '/tmp/orchard/build.sh' '/var/lib/orchard/workspaces/" + plot.id() + "' '/out'",
             "POST " + NS + "/pods/" + grove + "-unpack",
@@ -439,8 +441,8 @@ class KubernetesGroveProviderTest {
         assertThat(after).hasSize(5).allSatisfy(entry -> assertThat(entry).startsWith(run));
         assertThat(after.get(0)).contains("'/.orchard/enter' '-u' 'root'", "safe.directory",
             "/workspaces/" + plot.id());
-        assertThat(after.subList(1, 5)).containsExactly(run + "sh /.orchard/on-create",
-            run + "sh /.orchard/update-content", run + "sh /.orchard/post-create", run + "sh /.orchard/post-start");
+        assertThat(after.subList(1, 5)).containsExactly(run + hook("on-create"), run + hook("update-content"),
+            run + hook("post-create"), run + hook("post-start"));
         assertThat(buildPod(plot)).isNull();
         assertThat(unpackPod(plot)).isNull();
         assertThat(pod(plot)).isNotNull();
@@ -528,6 +530,69 @@ class KubernetesGroveProviderTest {
         assertThat(sub.resolve("here")).doesNotExist();
     }
 
+    /** As under {@code devcontainer up}, a hook returns while what it started in the background runs on. */
+    @Test
+    void aHookReturnsWhileItsBackgroundProcessRuns() throws Exception {
+        Path pid = home.resolve("pid");
+
+        Result result = runHook("sleep 60 & echo $! > " + pid);
+
+        ProcessHandle background = ProcessHandle.of(Long.parseLong(Files.readString(pid).trim())).orElseThrow();
+        try {
+            assertThat(result.status()).isZero();
+            assertThat(background.isAlive()).isTrue();
+        } finally {
+            background.destroy();
+        }
+    }
+
+    @Test
+    void aFailingHookReportsItsStatusAndOutput() throws Exception {
+        Result result = runHook("echo to-stdout; echo to-stderr >&2; exit 3");
+
+        assertThat(result.status()).isEqualTo(3);
+        assertThat(result.output()).contains("to-stdout", "to-stderr");
+    }
+
+    private record Result(int status, String output) {
+    }
+
+    /** Runs, in a local shell, the provider's post-start command on this script, reading it as an exec does. */
+    private Result runHook(String content) throws Exception {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        execs.clear();
+        grow(provider, plot, DevcontainerSeed.builder().image("alpine").build());
+        String command = exec("sh /.orchard/post-start").command().replace("/.orchard", home.toString());
+        Files.writeString(home.resolve("post-start"), content + "\n");
+
+        Process process = new ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start();
+        // To the end of the output, which is what holds an exec open.
+        CompletableFuture<byte[]> output = CompletableFuture.supplyAsync(() -> {
+            try {
+                return process.getInputStream().readAllBytes();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        try {
+            return new Result(process.waitFor(), new String(output.get(10, TimeUnit.SECONDS), StandardCharsets.UTF_8));
+        } finally {
+            process.descendants().forEach(ProcessHandle::destroy);
+        }
+    }
+
+    private static String hook(String name) {
+        return logged("/.orchard/" + name, "/.orchard/" + name + ".log");
+    }
+
+    /** The command that runs a script with its output kept in a file. */
+    private static String logged(String script, String log) {
+        String quoted = script.startsWith("'") ? "'" + log + "'" : log;
+        return "sh " + script + " >" + quoted + " 2>&1 </dev/null || { status=$?; tail -c 65536 " + quoted
+            + " >&2; exit $status; }";
+    }
+
     @Test
     void theVolumeRecordsTheGrovePod() {
         PodPlot plot = grown(provider());
@@ -597,12 +662,12 @@ class KubernetesGroveProviderTest {
 
     @Test
     void aFailingHookRotsTheFruit() {
-        failing = "sh /.orchard/on-create";
+        failing = hook("on-create");
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
 
         assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.ROTTED);
-        assertThat(execs).noneMatch(e -> e.command().equals("sh /.orchard/post-start"));
+        assertThat(execs).noneMatch(e -> e.command().equals(hook("post-start")));
     }
 
     @Test
@@ -673,12 +738,12 @@ class KubernetesGroveProviderTest {
         PodPlot plot = grown(provider);
         Fruit picked = Fruit.bud(groveId, plot.id(), SEED).withState(FruitState.PICKED);
 
-        for (String broken : new String[] {null, "post-start"}) {
+        for (String broken : new String[] {null, hook("post-start")}) {
             failing = broken;
             execs.clear();
 
             assertThat(provider.ripenFruit(plot, picked).join().state()).isEqualTo(FruitState.RIPE);
-            assertThat(execs).extracting(FakeApiServer.Exec::command).containsExactly("sh /.orchard/post-start");
+            assertThat(execs).extracting(FakeApiServer.Exec::command).containsExactly(hook("post-start"));
         }
     }
 

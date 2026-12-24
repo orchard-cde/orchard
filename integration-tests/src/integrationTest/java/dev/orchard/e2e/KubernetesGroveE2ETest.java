@@ -288,6 +288,7 @@ class KubernetesGroveE2ETest {
         assertThat(provider.vine(plot).commands().execute("cat \"$HOME/lifecycle\""))
             .as("start: the plant's hooks ran once, post-start again")
             .isEqualTo("on-create\npost-create\npost-start\npost-start\n");
+        assertBackgroundProcessRuns(provider.vine(plot).commands(), "start");
         assertThat(provider.vine(plot).commands().execute("cat /var/lib/hello/starts"))
             .as("start: the feature's entrypoint ran again, on the volume it had").isEqualTo("started\nstarted\n");
 
@@ -328,9 +329,16 @@ class KubernetesGroveE2ETest {
             .as("the feature's entrypoint and volume").containsExactly("started", "1");
         assertThat(enter.execute("grep '^Seccomp:' /proc/self/status").split("\\s+")[1])
             .as("seccomp: filtered").isEqualTo("2");
+        assertBackgroundProcessRuns(enter, "flourishing");
         // The image's /bin is a link; in the pod it is a mounted directory, and packages must still install.
         assertThat(enter.execute("sudo sh -c 'apt-get update -qq && apt-get install -qq -y sl >/dev/null'"
             + " && test -x /usr/games/sl && echo installed", 600).trim()).as("apt").endsWith("installed");
+    }
+
+    /** What postStartCommand left in the background, with no redirection, outlives the hook's exec. */
+    private static void assertBackgroundProcessRuns(CommandRunner enter, String step) throws Exception {
+        assertThat(enter.execute("pgrep -f '^sleep 86400$'").lines())
+            .as("%s: postStartCommand's background process", step).hasSize(1);
     }
 
     private void assertSecretDelivered(GroveProvider provider, PodPlot plot, Fruit fruit, String secret,

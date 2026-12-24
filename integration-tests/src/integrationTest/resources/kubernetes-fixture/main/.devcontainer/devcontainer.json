@@ -8,7 +8,7 @@
   "onCreateCommand": "echo on-create >> \"$HOME/lifecycle\"",
   "updateContentCommand": "git rev-parse HEAD > \"$HOME/head\"",
   "postCreateCommand": "echo post-create >> \"$HOME/lifecycle\"",
-  "postStartCommand": "echo post-start >> \"$HOME/lifecycle\"",
+  "postStartCommand": "echo post-start >> \"$HOME/lifecycle\"; sleep 86400 &",
   "secrets": {
     "ORCHARD_E2E_SECRET": { "description": "Set by the Orchard e2e suite." }
   }

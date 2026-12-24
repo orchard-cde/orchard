@@ -249,6 +249,7 @@ Orchard does not create NetworkPolicies. The build pod serves the built image to
 - The volume holds a full copy of the image; layers are not shared between groves.
 - Each pod has 5 minutes to become Ready. A build has an hour.
 - `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand` all run before the grove is ready, and a failing one fails the plant. `postAttachCommand` is not run.
+- A process a lifecycle command leaves in the background keeps running until the grove stops. Its output goes to the command's log in the grove, `/.orchard/<hook>.log` (for example `post-start.log`).
 - `userEnvProbe` is not performed: variables set only in shell profiles are absent from lifecycle commands and Bees.
 - If a plant fails, look in the Trellis log for the cause. A failed clone also sets the grove's `failureReason` code.
 
