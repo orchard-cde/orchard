@@ -3,6 +3,7 @@ package dev.orchard.nursery.kubernetes;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.nursery.kubernetes.PodDevcontainer.Hook;
 import dev.orchard.nursery.kubernetes.PodDevcontainer.ImageConfig;
+import dev.orchard.nursery.kubernetes.PodDevcontainer.VolumeMount;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -46,6 +47,33 @@ class PodDevcontainerTest {
         return new ImageConfig(env, config.path("User").asString(), command);
     }
 
+    private static List<String> targets(PodDevcontainer resolved) {
+        return resolved.volumeMounts().stream().map(VolumeMount::target).toList();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "src=v,dst=/a                 | false",
+        "src=v,dst=/a,readonly        | true",
+        "src=v,dst=/a,ro              | true",
+        "src=v,dst=/a,readonly=true   | true",
+        "src=v,dst=/a,ro=1            | true",
+        "src=v,dst=/a,readonly=false  | false",
+        "src=v,dst=/a,ro=0            | false",
+    })
+    void aVolumeMountKeepsItsReadOnlyFlag(String mount, boolean readOnly) {
+        PodDevcontainer resolved = resolve("[{\"mounts\":[\"" + mount + "\"]}]");
+
+        assertEquals(List.of(new VolumeMount("/a", readOnly)), resolved.volumeMounts());
+    }
+
+    @Test
+    void theObjectFormOfAMountKeepsItsReadOnlyFlag() {
+        PodDevcontainer resolved = resolve("[{\"mounts\":[{\"target\":\"/a\",\"readonly\":true}]}]");
+
+        assertEquals(List.of(new VolumeMount("/a", true)), resolved.volumeMounts());
+    }
+
     private static DevcontainerSeed.Builder seed() {
         return DevcontainerSeed.devcontainer();
     }
@@ -76,7 +104,8 @@ class PodDevcontainerTest {
         assertEquals(List.of(List.of("'echo' 'hello world'")), resolved.hooks(Hook.UPDATE_CONTENT));
         assertEquals(List.of(List.of("echo a", "'echo' 'b b'")), resolved.hooks(Hook.POST_CREATE));
         assertEquals(List.of(List.of("echo started")), resolved.hooks(Hook.POST_START));
-        assertEquals(List.of("/var/lib/tool", "/var/cache/app"), resolved.volumeMounts());
+        assertEquals(List.of("/var/lib/tool", "/var/cache/app"), targets(resolved));
+        assertEquals(recordedImage().entrypointAndCmd(), resolved.imageCommand());
         assertEquals(List.of("/scratch"), resolved.tmpfsMounts());
         assertNull(resolved.shmSizeBytes());
     }
@@ -240,7 +269,7 @@ class PodDevcontainerTest {
             [{"mounts":["type=bind,source=/a,target=/data","source=v,dst=/cache"]},
              {"mounts":[{"type":"tmpfs","target":"/data"}]}]""");
 
-        assertEquals(List.of("/cache"), resolved.volumeMounts());
+        assertEquals(List.of("/cache"), targets(resolved));
         assertEquals(List.of("/data"), resolved.tmpfsMounts());
     }
 
@@ -248,7 +277,7 @@ class PodDevcontainerTest {
     void anOverriddenMountMovesToTheLaterPosition() {
         PodDevcontainer resolved = resolve("[{\"mounts\":[\"target=/a\",\"target=/b\"]},{\"mounts\":[\"target=/a\"]}]");
 
-        assertEquals(List.of("/b", "/a"), resolved.volumeMounts());
+        assertEquals(List.of("/b", "/a"), targets(resolved));
     }
 
     @Test
@@ -311,7 +340,7 @@ class PodDevcontainerTest {
     void acceptsReadonlyFlags() {
         PodDevcontainer resolved = resolve("[{\"mounts\":[\"src=v,dst=/a,readonly\",\"source=w,target=/b,ro\"]}]");
 
-        assertEquals(List.of("/a", "/b"), resolved.volumeMounts());
+        assertEquals(List.of("/a", "/b"), targets(resolved));
     }
 
     @Test

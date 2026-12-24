@@ -31,6 +31,10 @@ public record KubernetesConfig(String namespace, String buildNamespace, String b
         if (buildNamespace == null || buildNamespace.isBlank()) {
             buildNamespace = namespace + "-build";
         }
+        if (buildNamespace.length() > 63) {
+            throw new ProviderConfigurationException(ProviderType.KUBERNETES.id(), "'buildNamespace' "
+                + buildNamespace + " is longer than the 63 characters Kubernetes allows: set a shorter one");
+        }
         if (builderImage == null || builderImage.isBlank()) {
             builderImage = "ubuntu:26.04";
         }

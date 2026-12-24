@@ -108,4 +108,17 @@ class KubernetesConfigTest {
         assertThat(bind(map()).relocatingFields()).containsOnly(
             Map.entry("namespace", "groves"), Map.entry("kubeconfig", Path.of("/etc/orchard/kubeconfig")));
     }
+
+    @Test
+    void aDerivedBuildNamespaceTooLongForKubernetesIsRejected() {
+        assertThat(bind(Map.of("namespace", "a".repeat(57))).buildNamespace()).hasSize(63);
+
+        assertThatThrownBy(() -> bind(Map.of("namespace", "a".repeat(58))))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageStartingWith("kubernetes config: ")
+            .hasMessageContaining("buildNamespace")
+            .hasMessageContaining("63");
+        assertThat(bind(Map.of("namespace", "a".repeat(58), "buildNamespace", "builds")).buildNamespace())
+            .isEqualTo("builds");
+    }
 }

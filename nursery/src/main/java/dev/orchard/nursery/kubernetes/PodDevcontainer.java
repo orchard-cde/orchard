@@ -27,7 +27,6 @@ import java.util.regex.Pattern;
  * merged as the devcontainer CLI merges it ({@code imageMetadata.ts}), plus the parts of
  * devcontainer.json the label does not carry. The label's last entry is devcontainer.json's own.
  *
- * @param containerUser name, number or {@code user:group}
  * <p>{@code remoteEnv} and {@code unsetEnv} are for a POSIX shell script: write
  * {@code export NAME=value} for each {@code remoteEnv} entry, in map order, then {@code unset NAME} for
  * each {@code unsetEnv} name. Every name is a shell identifier. Every value is already a complete shell
@@ -37,6 +36,7 @@ import java.util.regex.Pattern;
  *
  * @param containerUser name, number or {@code user:group}
  * @param env           the image's environment, then {@code containerEnv}
+ * @param imageCommand  the image's entrypoint and command, run when not overridden
  */
 record PodDevcontainer(
     String containerUser,
@@ -49,10 +49,13 @@ record PodDevcontainer(
     boolean overrideCommand,
     boolean init,
     Map<Hook, List<List<String>>> lifecycle,
-    List<String> volumeMounts,
+    List<VolumeMount> volumeMounts,
     List<String> tmpfsMounts,
-    Long shmSizeBytes
+    Long shmSizeBytes,
+    List<String> imageCommand
 ) {
+
+    record VolumeMount(String target, boolean readOnly) {}
 
     enum Hook { ON_CREATE, UPDATE_CONTENT, POST_CREATE, POST_START }
 
@@ -70,7 +73,7 @@ record PodDevcontainer(
     /** One label entry; {@code feature} is null for the image's and devcontainer.json's own. */
     private record Entry(String feature, JsonNode json, DevcontainerSeed config) {}
 
-    private record Mount(String type, String feature) {}
+    private record Mount(String type, boolean readOnly, String feature) {}
 
     /**
      * Each element is one metadata entry's commands, in the order to run them; the commands within an
@@ -171,18 +174,23 @@ record PodDevcontainer(
             }
         }
 
-        List<String> volumes = new ArrayList<>();
+        List<VolumeMount> volumes = new ArrayList<>();
         List<String> tmpfs = new ArrayList<>();
         mounts.forEach((target, mount) -> {
             requireMountType(mount.type(), mount.feature());
-            (mount.type().equals("tmpfs") ? tmpfs : volumes).add(target);
+            if (mount.type().equals("tmpfs")) {
+                tmpfs.add(target);
+            } else {
+                volumes.add(new VolumeMount(target, mount.readOnly()));
+            }
         });
 
         return new PodDevcontainer(containerUser, remoteUser != null ? remoteUser : containerUser,
             Collections.unmodifiableMap(env), Collections.unmodifiableMap(remoteEnv),
             List.copyOf(unsetEnv), folder,
             List.copyOf(entrypoints), overrideCommand, init, Collections.unmodifiableMap(lifecycle),
-            List.copyOf(volumes), List.copyOf(tmpfs), shmSize);
+            List.copyOf(volumes), List.copyOf(tmpfs), shmSize,
+            List.copyOf(image.entrypointAndCmd()));
     }
 
     private static List<Entry> entries(String label) {
@@ -322,7 +330,10 @@ record PodDevcontainer(
         if (target == null || target.isBlank()) {
             throw unsupported("mounts (no target)", feature);
         }
-        return new Mount(fields.getOrDefault("type", "volume"), feature);
+        // Docker's values for the flag, which may also stand alone.
+        String readOnly = fields.getOrDefault("readonly", "false");
+        return new Mount(fields.getOrDefault("type", "volume"),
+            !readOnly.equalsIgnoreCase("false") && !readOnly.equals("0"), feature);
     }
 
     private static void requireMountType(String type, String feature) {
