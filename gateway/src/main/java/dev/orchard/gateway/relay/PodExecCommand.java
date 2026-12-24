@@ -7,7 +7,6 @@ import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;
-import org.apache.sshd.server.channel.ChannelSession;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -26,7 +25,7 @@ import java.util.concurrent.ExecutionException;
  * <p>Closing the channel drops the exec connection; a process in the pod that does not notice keeps
  * running.
  */
-public class PodExecCommand extends DockerExecCommand {
+public class PodExecCommand extends ContainerExecCommand {
 
     /**
      * Runs {@code "$@"}, then takes whatever input it left unread, until the client pauses or ends
@@ -57,7 +56,7 @@ public class PodExecCommand extends DockerExecCommand {
     }
 
     @Override
-    void exec() {
+    protected void exec() {
         if (pod.namespace() == null || pod.podName() == null) {
             writeError("pod route for grove " + route.groveId() + " names no pod");
             onExit(255);
@@ -124,7 +123,7 @@ public class PodExecCommand extends DockerExecCommand {
     }
 
     @Override
-    public void destroy(ChannelSession channel) throws Exception {
+    protected void stop() {
         PodExec.Session running;
         synchronized (lock) {
             destroyed = true;
@@ -133,10 +132,10 @@ public class PodExecCommand extends DockerExecCommand {
         if (running != null) {
             running.close();
         }
-        super.destroy(channel);
     }
 
-    private List<String> argv(String term) {
+    @Override
+    protected List<String> argv(String term) {
         List<String> argv = new ArrayList<>(PodCommandRunner.AS_ORCHARD);
         if (term == null) {
             argv.addAll(List.of("/bin/sh", "-c", DRAIN, "orchard-exec"));
