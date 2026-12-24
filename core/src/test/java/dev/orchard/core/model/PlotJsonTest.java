@@ -39,7 +39,7 @@ class PlotJsonTest {
             "workspacePath":"file:///srv/plots/a/a","runtime":"PODMAN",\
             "spec":{"cpuCores":2,"memoryMb":2048},"remoteUser":"vscode"}""";
 
-        assertThat(MAPPER.readValue(stored, Plot.class)).isEqualTo(new LocalContainerPlot(ID, GROVE_ID,
+        assertThat(MAPPER.readValue(stored, Plot.class)).isEqualTo(new EngineContainerPlot(ID, GROVE_ID,
             PROVIDER_ID, "h-1", PlotState.ROOTED, PLANTED, READY, Path.of("/srv/plots/a/a"),
             ContainerRuntime.PODMAN, new ContainerSpec(2, 2048), "vscode"));
     }

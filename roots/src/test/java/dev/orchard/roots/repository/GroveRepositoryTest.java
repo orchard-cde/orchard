@@ -1,7 +1,7 @@
 package dev.orchard.roots.repository;
 
 import dev.orchard.core.model.ContainerPlot;
-import dev.orchard.core.model.LocalContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Grove;
@@ -65,7 +65,7 @@ class GroveRepositoryTest {
 
     private ContainerPlot plot(UUID groveId, PlotState state) {
         Instant now = Instant.now();
-        return new LocalContainerPlot(UUID.randomUUID(), groveId, UUID.randomUUID(), "c-123", state, now, now,
+        return new EngineContainerPlot(UUID.randomUUID(), groveId, UUID.randomUUID(), "c-123", state, now, now,
             Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN, new ContainerSpec(2, 4096), null);
     }
 

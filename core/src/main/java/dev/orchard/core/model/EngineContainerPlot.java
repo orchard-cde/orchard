@@ -5,8 +5,8 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
-/** A container substrate on the local engine: a bind-mounted host workspace. */
-public record LocalContainerPlot(
+/** A container substrate on a docker or podman engine: a bind-mounted host workspace. */
+public record EngineContainerPlot(
     UUID id,
     UUID groveId,
     UUID providerId,
@@ -20,20 +20,20 @@ public record LocalContainerPlot(
     String remoteUser
 ) implements ContainerPlot {
 
-    public LocalContainerPlot {
+    public EngineContainerPlot {
         Objects.requireNonNull(providerId, "providerId");
     }
 
     @Override
-    public LocalContainerPlot withState(PlotState newState) {
-        return new LocalContainerPlot(id, groveId, providerId, providerHandle, newState, plantedAt,
+    public EngineContainerPlot withState(PlotState newState) {
+        return new EngineContainerPlot(id, groveId, providerId, providerHandle, newState, plantedAt,
             newState == PlotState.ROOTED ? Instant.now() : readyAt,
             workspacePath, runtime, spec, remoteUser);
     }
 
     @Override
-    public LocalContainerPlot withRemoteUser(String newRemoteUser) {
-        return new LocalContainerPlot(id, groveId, providerId, providerHandle, state, plantedAt, readyAt,
+    public EngineContainerPlot withRemoteUser(String newRemoteUser) {
+        return new EngineContainerPlot(id, groveId, providerId, providerHandle, state, plantedAt, readyAt,
             workspacePath, runtime, spec, newRemoteUser);
     }
 }

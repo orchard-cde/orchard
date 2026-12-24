@@ -1,7 +1,7 @@
 package dev.orchard.nursery;
 
 import dev.orchard.core.model.ContainerPlot;
-import dev.orchard.core.model.LocalContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Fruit;
@@ -201,7 +201,7 @@ class GenericGroveProviderTest {
 
         @Override
         protected ContainerPlot draft(UUID groveId, SeedlingSpec seedlingSpec) {
-            return new LocalContainerPlot(UUID.randomUUID(), groveId, id(), null,
+            return new EngineContainerPlot(UUID.randomUUID(), groveId, id(), null,
                 PlotState.GERMINATING, Instant.now(), null, Path.of("/tmp/orchard-ws"),
                 ContainerRuntime.PODMAN, new ContainerSpec(seedlingSpec.cpuCores(), seedlingSpec.memoryMb()), null);
         }

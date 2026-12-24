@@ -210,7 +210,7 @@ public interface GroveProvider {
     CompletableFuture<Fruit> ripenFruit(Plot plot, Fruit fruit);    // Start them again, rerun post-start
     Vine vine(Plot plot);                                           // How to reach in
     boolean dormantMayHoldCompute();                                // True for Kubernetes
-    ContainerAccess containerAccess(Plot plot);                     // How the gateway reaches a container grove
+    ContainerAccess containerAccess(Plot plot);                     // Engine or pod: how the gateway reaches a container grove
     void verifyDevcontainerCli(Plot plot, String expectedVersion);
 }
 ```
@@ -239,10 +239,11 @@ path is `/workspace`.
 
 ### 2.2.1 Plot persistence and provenance
 
-The grove stores its whole `Plot` as JSON; that is the only record of the plot. `GroveEntity.plot()` and `setPlot` convert through `PlotSerializer`, with an `@type` tag of `vm` (`VmPlot`), `container` (`LocalContainerPlot`) or `pod` (`PodPlot`; the last two implement `ContainerPlot`). `authorizedKeys` is a launch-time input and is never persisted, so a reloaded `VmPlot` has none.
+The grove stores its whole `Plot` as JSON; that is the only record of the plot. `GroveEntity.plot()` and `setPlot` convert through `PlotSerializer`, with an `@type` tag of `vm` (`VmPlot`), `container` (`EngineContainerPlot`) or `pod` (`PodPlot`; the last two implement `ContainerPlot`). `authorizedKeys` is a launch-time input and is never persisted, so a reloaded `VmPlot` has none.
 
 - **Dispatch by provenance.** Every operation on an existing grove (teardown, stop/start, bee command runner, reconciler liveness) resolves its provider with `ProviderInstanceRegistry.provider(plot.providerId())`. A grove therefore keeps using the instance that created its plot even when the default changes. The default is used only where no plot exists yet and no `provider` was requested: `plantGrove` (to size and `reserve` the first plot) and `HealthController`.
 - **Unregistered provider.** Reachable only if the instance row was removed out from under a grove. `provider` throws `IllegalStateException`; async teardown catches it and ends the grove `ORPHANED`, and the reconciler marks the grove `BLIGHTED`. No dedicated exception type exists; `GlobalExceptionHandler` maps `OptimisticLockingFailureException` to 409 and nothing else changed for this case; a bare `Optional.orElseThrow()` would map to 404 and is not used.
+- **Gateway route.** `GET /api/gateway/groves/{id}` and `POST /api/gateway/authorize-owner` answer one flat JSON object: `groveId`, `cultivatorId`, `state`, `kind`, then the fields of that kind's `RouteConnectionDetails` variant. `vm`: `host`, `sshPort`. `container`: `runtime`, `containerId`, `user`, `workspaceFolder`, `engineUrl`. `pod`: `runtime`, `containerId`, `user`, `workspaceFolder`, `namespace`, `podName`. `vm` and `container` routes also carry each other's fields as `null`. A gateway that predates a kind fails to parse that route and rejects only that grove's authentication. A new substrate adds a variant on each side, a `RouteKind` constant in the gateway, and a case in the gateway's relay switches.
 - **Stale-route guards.** QEMU reuses ports from a fixed range, so a stopped or cleared grove's `host:sshPort` can belong to another cultivator's VM. Two independent guards: (1) a cleared grove's plot is persisted `WITHERED` and a stopped grove's plot `DORMANT`; watering a `DORMANT` plot returns it `ROOTED` with a refreshed endpoint (QEMU allocates a fresh port); (2) `GatewayGroveService.isRoutable` requires grove `FLOURISHING` and then, by plot kind, either a `VmPlot` with non-null `host` and plot state `ROOTED`, or a `ContainerPlot` in state `ROOTED` whose primary fruit is `RIPE` with a non-null `containerId`. A VM route carries `host` and `sshPort`; a container route carries `runtime`, `containerId`, the fruit's `remoteUser` and `workspaceFolder` (either may be null) and either the local provider's `engineUrl` or, for a pod grove, `namespace` and `podName`, and no `host` or `sshPort`.
 
 ### 2.3 Available Providers
@@ -250,7 +251,7 @@ The grove stores its whole `Plot` as JSON; that is the only record of the plot. 
 | Provider | Type ID | Implementation |
 |----------|---------|----------------|
 | QEMU (local) | `qemu-local` | `QemuGroveProvider` |
-| Container (local docker/podman) | `container` | `ContainerGroveProvider` |
+| Container (docker/podman engine) | `container` | `ContainerGroveProvider` |
 | Kubernetes (privileged pod) | `kubernetes` | `KubernetesGroveProvider` |
 | AWS EC2 | `aws-ec2` | `Ec2GroveProvider` |
 | GCP Compute | `gcp-compute` | `GoogleComputeGroveProvider` (stub) |

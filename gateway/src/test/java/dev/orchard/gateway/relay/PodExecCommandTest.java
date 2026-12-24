@@ -1,8 +1,8 @@
 package dev.orchard.gateway.relay;
 
+import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteKind;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import org.apache.sshd.server.Environment;
@@ -50,8 +50,7 @@ class PodExecCommandTest {
     private record Opened(PodRef pod, List<String> argv, boolean stdin, boolean tty) {}
 
     private static GatewayRoute route(String user, String workspaceFolder) {
-        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, ContainerRuntime.DOCKER, "c0ffee", user, workspaceFolder, null, "groves", "grove-1");
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod(ContainerRuntime.DOCKER, "c0ffee", user, workspaceFolder, "groves", "grove-1"));
     }
 
     private static List<String> concat(List<String> first, String... rest) {
@@ -122,8 +121,7 @@ class PodExecCommandTest {
     void closeWhileOpeningStillClosesSession() throws Exception {
         CountDownLatch opening = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        PodExecCommand command = new PodExecCommand(route(null, null), RelayCommand.Mode.EXEC, "true",
-                (pod, argv, stdin, tty) -> {
+        PodExecCommand command = new PodExecCommand(route(null, null), (Pod) route(null, null).details(), RelayCommand.Mode.EXEC, "true", (pod, argv, stdin, tty) -> {
                     opening.countDown();
                     boolean waiting = true;
                     while (waiting) {
@@ -175,8 +173,7 @@ class PodExecCommandTest {
 
     @Test
     void openFailureExits255WithMessage() throws Exception {
-        PodExecCommand command = new PodExecCommand(route(null, null), RelayCommand.Mode.EXEC, "true",
-                (pod, argv, stdin, tty) -> {
+        PodExecCommand command = new PodExecCommand(route(null, null), (Pod) route(null, null).details(), RelayCommand.Mode.EXEC, "true", (pod, argv, stdin, tty) -> {
                     throw new IOException("Pod exec could not start in groves/grove-1: HTTP 404");
                 });
         Run run = Run.start(command, "", Map.of());
@@ -197,7 +194,7 @@ class PodExecCommandTest {
     @Test
     void outputThatCannotBeDeliveredIsNotReportedAsSuccess() throws Exception {
         session.stdout = bytes("out\n");
-        PodExecCommand command = new PodExecCommand(route(null, null), RelayCommand.Mode.EXEC, "cat big", opener);
+        PodExecCommand command = new PodExecCommand(route(null, null), (Pod) route(null, null).details(), RelayCommand.Mode.EXEC, "cat big", opener);
         CompletableFuture<Integer> exit = new CompletableFuture<>();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         command.setInputStream(bytes(""));
@@ -222,7 +219,7 @@ class PodExecCommandTest {
     @Test
     void aFailedWriteClosesTheSessionWhileTheProcessRuns() throws Exception {
         session.stderr = bytes("err\n");
-        PodExecCommand command = new PodExecCommand(route(null, null), RelayCommand.Mode.SHELL, null, opener);
+        PodExecCommand command = new PodExecCommand(route(null, null), (Pod) route(null, null).details(), RelayCommand.Mode.SHELL, null, opener);
         CompletableFuture<Integer> exit = new CompletableFuture<>();
         command.setInputStream(new BlockingInputStream());
         command.setOutputStream(new ByteArrayOutputStream());
@@ -278,9 +275,22 @@ class PodExecCommandTest {
                 .start();
     }
 
+    @Test
+    @Timeout(10)
+    void routeNamingNoPod_exits255() throws Exception {
+        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
+                new Pod(ContainerRuntime.DOCKER, "c0ffee", null, null, "groves", null));
+
+        Run run = start(route, RelayCommand.Mode.EXEC, "true", "", Map.of());
+
+        assertThat(run.awaitExit()).isEqualTo(255);
+        assertThat(run.stderr.toString()).isEqualTo("pod route for grove " + route.groveId() + " names no pod\n");
+        assertThat(opened).isEmpty();
+    }
+
     private Run start(GatewayRoute route, RelayCommand.Mode mode, String command, String stdin,
                       Map<String, String> env) throws IOException {
-        return Run.start(new PodExecCommand(route, mode, command, opener), stdin, env);
+        return Run.start(new PodExecCommand(route, (Pod) route.details(), mode, command, opener), stdin, env);
     }
 
     private void awaitOpened() throws InterruptedException {

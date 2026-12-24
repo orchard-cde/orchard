@@ -20,7 +20,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.orchard.api.service.GroveFileInstaller.Target;
-import dev.orchard.core.model.LocalContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.DevcontainerSeed.SecretDeclaration;
@@ -78,7 +78,7 @@ class SecretInjectorTest {
     }
 
     private static Plot containerPlot() {
-        return new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null,
+        return new EngineContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null,
             PlotState.ROOTED, Instant.now(), null, Path.of("/h/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
     }

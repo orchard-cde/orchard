@@ -1,7 +1,9 @@
 package dev.orchard.gateway.relay;
 
 import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteKind;
+import dev.orchard.gateway.api.RouteConnectionDetails.Container;
+import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
+import dev.orchard.gateway.api.RouteConnectionDetails.Vm;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import org.apache.sshd.client.channel.ChannelDirectTcpip;
 import org.apache.sshd.client.future.DefaultOpenFuture;
@@ -59,10 +61,15 @@ public class RelayDirectTcpipChannel extends AbstractServerChannel {
 
             ServerSession serverSession = (ServerSession) getSession();
             GatewayRoute route = serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY);
-            if (route != null && route.kind() == RouteKind.CONTAINER) {
-                throw new UnsupportedOperationException("port forwarding is not available for container groves");
+            if (route == null) {
+                throw new IllegalStateException("the session has no route");
             }
-            ClientSession client = relay.relaySession(serverSession, route);
+            Vm vm = switch (route.details()) {
+                case Vm details -> details;
+                case Container _, Pod _ ->
+                        throw new UnsupportedOperationException("port forwarding is not available for container groves");
+            };
+            ClientSession client = relay.relaySession(serverSession, vm);
             // ChannelDirectTcpip's constructor takes only (SshdSocketAddress, SshdSocketAddress)
             // - no ClientSession parameter. The channel is registered on that session via
             // ClientSession.createDirectTcpipChannel, then opened explicitly below.

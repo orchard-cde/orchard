@@ -1,6 +1,7 @@
 package dev.orchard.gateway.relay;
 
 import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.gateway.api.RouteConnectionDetails.ExecTarget;
 import dev.orchard.vine.ContainerExec;
 import org.apache.sshd.server.command.AbstractCommandSupport;
 
@@ -18,12 +19,14 @@ abstract class DockerExecCommand extends AbstractCommandSupport {
     static final String SFTP_REFUSED = "sftp is not available for container groves";
 
     final GatewayRoute route;
+    private final ExecTarget target;
     private final RelayCommand.Mode mode;
     private final String command;
 
-    DockerExecCommand(GatewayRoute route, RelayCommand.Mode mode, String command) {
+    DockerExecCommand(GatewayRoute route, ExecTarget target, RelayCommand.Mode mode, String command) {
         super(command, null);
         this.route = route;
+        this.target = target;
         this.mode = mode;
         this.command = command;
     }
@@ -35,7 +38,7 @@ abstract class DockerExecCommand extends AbstractCommandSupport {
             onExit(1);
             return;
         }
-        if (route.runtime() == null) {
+        if (target.runtime() == null) {
             writeError("container route for grove " + route.groveId() + " has no runtime");
             onExit(255);
             return;
@@ -52,12 +55,12 @@ abstract class DockerExecCommand extends AbstractCommandSupport {
      * @param loginWithoutTty   passed to {@link ContainerExec#loginShell} for a shell channel
      */
     final List<String> dockerExecArgv(String term, boolean tty, boolean loginWithoutTty) {
-        ContainerExec exec = ContainerExec.of(route.runtime().cli(), route.containerId())
+        ContainerExec exec = ContainerExec.of(target.runtime().cli(), target.containerId())
                 .interactive(true, tty);
         if (term != null) {
             exec = exec.env("TERM", term);
         }
-        exec = exec.user(route.user()).workdir(route.workspaceFolder());
+        exec = exec.user(target.user()).workdir(target.workspaceFolder());
         return mode == RelayCommand.Mode.EXEC ? exec.shell(command).argv() : exec.loginShell(loginWithoutTty).argv();
     }
 

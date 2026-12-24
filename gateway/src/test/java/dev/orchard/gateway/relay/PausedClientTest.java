@@ -1,8 +1,10 @@
 package dev.orchard.gateway.relay;
 
+import dev.orchard.gateway.api.RouteConnectionDetails.Vm;
+import dev.orchard.gateway.api.RouteConnectionDetails.Container;
+import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteKind;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
 import dev.orchard.gateway.server.GroveRelayServer;
@@ -168,16 +170,14 @@ class PausedClientTest {
             return true;
         });
         CommandFactory commands = switch (relayed) {
-            case POD -> (channel, command) -> new PodExecCommand(route, RelayCommand.Mode.EXEC, command,
-                    (pod, argv, stdin, tty) -> podSession()) {
+            case POD -> (channel, command) -> new PodExecCommand(route, (Pod) route.details(), RelayCommand.Mode.EXEC, command, (pod, argv, stdin, tty) -> podSession()) {
                 @Override
                 public void run() {
                     super.run();
                     ended.countDown();
                 }
             };
-            case CONTAINER -> (channel, command) -> new ContainerExecCommand(route, RelayCommand.Mode.EXEC, command,
-                    (argv, env) -> finishedProcess()) {
+            case CONTAINER -> (channel, command) -> new ContainerExecCommand(route, (Container) route.details(), RelayCommand.Mode.EXEC, command, (argv, env) -> finishedProcess()) {
                 @Override
                 public void run() {
                     super.run();
@@ -211,12 +211,9 @@ class PausedClientTest {
     private GatewayRoute route(Relayed relayed) throws IOException {
         String state = "FLOURISHING";
         return switch (relayed) {
-            case POD -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, RouteKind.CONTAINER,
-                    null, null, ContainerRuntime.DOCKER, "c0ffee", null, null, null, "groves", "grove-1");
-            case CONTAINER -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, RouteKind.CONTAINER,
-                    null, null, ContainerRuntime.DOCKER, "c0ffee", null, null, null, null, null);
-            case VM -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, RouteKind.VM,
-                    "127.0.0.1", seedling().getPort(), null, null, null, null, null, null, null);
+            case POD -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, new Pod(ContainerRuntime.DOCKER, "c0ffee", null, null, "groves", "grove-1"));
+            case CONTAINER -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, new Container(ContainerRuntime.DOCKER, "c0ffee", null, null, null));
+            case VM -> new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), state, new Vm("127.0.0.1", seedling().getPort()));
         };
     }
 

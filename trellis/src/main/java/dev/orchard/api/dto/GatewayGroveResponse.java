@@ -1,27 +1,28 @@
 package dev.orchard.api.dto;
 
-import dev.orchard.core.model.ContainerRuntime;
+import com.fasterxml.jackson.annotation.JsonAnyGetter;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.UUID;
 
 /**
- * Route info the SSH gateway needs to reach a grove. {@code kind} is {@code "vm"} (host and
- * sshPort set) or {@code "container"} (runtime, containerId, user and workspaceFolder set; user
- * and workspaceFolder may be null). {@code engineUrl} is the configured container engine endpoint for
- * local container routes, null when unset. {@code namespace} and {@code podName} are set only for a container grove that runs in a pod.
+ * Route info the SSH gateway needs to reach a grove, sent as one flat JSON object: these components,
+ * then the {@code kind} of the {@link RouteConnectionDetails} and its fields.
  */
 public record GatewayGroveResponse(
     UUID groveId,
     UUID cultivatorId,
     String state,
-    String kind,
-    String host,
-    Integer sshPort,
-    ContainerRuntime runtime,
-    String containerId,
-    String user,
-    String workspaceFolder,
-    String engineUrl,
-    String namespace,
-    String podName
-) {}
+    @JsonIgnore RouteConnectionDetails details
+) {
+
+    @JsonAnyGetter
+    Map<String, Object> flatDetails() {
+        Map<String, Object> flat = new LinkedHashMap<>();
+        flat.put("kind", details.kind());
+        flat.putAll(details.fields());
+        return flat;
+    }
+}

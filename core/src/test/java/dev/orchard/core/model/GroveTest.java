@@ -286,7 +286,7 @@ class GroveTest {
     }
 
     private ContainerPlot createContainerPlot(UUID groveId) {
-        return new LocalContainerPlot(UUID.randomUUID(), groveId, UUID.randomUUID(), "c-1", PlotState.GERMINATING,
+        return new EngineContainerPlot(UUID.randomUUID(), groveId, UUID.randomUUID(), "c-1", PlotState.GERMINATING,
                 Instant.now(), null, Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN,
                 new ContainerSpec(2, 4096), null);
     }

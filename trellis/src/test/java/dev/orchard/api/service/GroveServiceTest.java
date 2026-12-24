@@ -477,7 +477,7 @@ class GroveServiceTest {
     }
 
     private static Plot containerPlot() {
-        return new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), OWNER_ID, null,
+        return new EngineContainerPlot(UUID.randomUUID(), UUID.randomUUID(), OWNER_ID, null,
             PlotState.GERMINATING, Instant.now(), null, java.nio.file.Path.of("/h/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
     }

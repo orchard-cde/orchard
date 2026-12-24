@@ -2,6 +2,7 @@ package dev.orchard.gateway.relay;
 
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.gateway.api.RouteConnectionDetails.Container;
 import dev.orchard.vine.ContainerCommandRunner;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.channel.ChannelSession;
@@ -31,8 +32,12 @@ public class ContainerExecCommand extends DockerExecCommand {
     private Process process;
     private boolean destroyed;
 
-    public ContainerExecCommand(GatewayRoute route, RelayCommand.Mode mode, String command, ProcessLauncher launcher) {
-        super(route, mode, command);
+    private final Container container;
+
+    public ContainerExecCommand(GatewayRoute route, Container container, RelayCommand.Mode mode, String command,
+                                ProcessLauncher launcher) {
+        super(route, container, mode, command);
+        this.container = container;
         this.launcher = launcher;
     }
 
@@ -40,10 +45,10 @@ public class ContainerExecCommand extends DockerExecCommand {
     void exec() {
         Process started;
         try {
-            started = launcher.launch(argv(ptyTerm()), new ContainerCommandRunner(route.engineUrl()).engineEnv());
+            started = launcher.launch(argv(ptyTerm()), new ContainerCommandRunner(container.engineUrl()).engineEnv());
         } catch (IOException | RuntimeException e) {
             log.warn("Container exec failed to start: {}", e.toString());
-            writeError("failed to start " + route.runtime().cli() + " exec: " + e.getMessage());
+            writeError("failed to start " + container.runtime().cli() + " exec: " + e.getMessage());
             onExit(255);
             return;
         }
@@ -85,7 +90,7 @@ public class ContainerExecCommand extends DockerExecCommand {
     }
 
     List<String> argv(String term) {
-        boolean podman = route.runtime() == ContainerRuntime.PODMAN;
+        boolean podman = container.runtime() == ContainerRuntime.PODMAN;
         return dockerExecArgv(term, term != null && podman, !podman);
     }
 

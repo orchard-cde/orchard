@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Orchard is a cloud development environment (CDE) platform - a competitor to Gitpod/Ona. It provisions VMs, local containers or Kubernetes pods with devcontainers for developers, with planned integration into the Moderne ecosystem (code modernization via OpenRewrite).
+Orchard is a cloud development environment (CDE) platform - a competitor to Gitpod/Ona. It provisions VMs, containers or Kubernetes pods with devcontainers for developers, with planned integration into the Moderne ecosystem (code modernization via OpenRewrite).
 
 ## Themed Naming Convention
 
@@ -13,7 +13,7 @@ Everything in this project uses orchard/gardening terminology:
 | **Orchard** | The entire platform | Root project name |
 | **Grove** | A workspace | A plot plus the fruit growing on it |
 | **Cultivator** | A user/developer | Who tends the groves |
-| **Plot** | The substrate a grove is planted in: a VM, the local container engine, or a Kubernetes pod | `Plot` — sealed: `VmPlot`, `ContainerPlot` (`LocalContainerPlot`, `PodPlot`); holds one or more fruit |
+| **Plot** | The substrate a grove is planted in: a VM, a container engine, or a Kubernetes pod | `Plot` — sealed: `VmPlot`, `ContainerPlot` (`EngineContainerPlot`, `PodPlot`); holds one or more fruit |
 | **Seedling** | What is planted into a plot | Described by `SeedlingSpec` (plot configuration plus metadata) |
 | **Sapling** | A `ROOTED` plot, ready to grow fruit | `PlotState.ROOTED` — the provider has an operational substrate |
 | **Fruit** | A devcontainer instance | Running development environment, grown on a plot |
@@ -65,7 +65,7 @@ is not a Gradle module: it is the image Kubernetes grove pods run, tested by `gr
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
-- **Grove providers**: QEMU (local VM), container (local docker/podman via the devcontainer CLI), Kubernetes (one privileged pod running dockerd per grove, so a grove can take over its node; image in `grove-host/`; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
+- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one privileged pod running dockerd per grove, so a grove can take over its node; image in `grove-host/`; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
 
 ## Key Patterns
 

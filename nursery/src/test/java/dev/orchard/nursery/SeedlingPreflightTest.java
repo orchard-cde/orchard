@@ -1,7 +1,7 @@
 package dev.orchard.nursery;
 
 import dev.orchard.core.model.ContainerPlot;
-import dev.orchard.core.model.LocalContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Plot;
@@ -104,7 +104,7 @@ class SeedlingPreflightTest {
 
     @Test
     void verifyDevcontainerCli_containerPlot_missingCli_namesNpmInstall() {
-        ContainerPlot plot = new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+        ContainerPlot plot = new EngineContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             "c-1", PlotState.ROOTED, Instant.now(), null, Path.of("/tmp/ws"), ContainerRuntime.DOCKER,
             new ContainerSpec(2, 2048), null);
         CommandRunner runner = new CannedVersionRunner("(unused)", true);

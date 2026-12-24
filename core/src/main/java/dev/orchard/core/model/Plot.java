@@ -16,7 +16,7 @@ import java.util.UUID;
     property = "@type")
 @JsonSubTypes({
     @JsonSubTypes.Type(value = VmPlot.class, name = "vm"),
-    @JsonSubTypes.Type(value = LocalContainerPlot.class, name = "container"),
+    @JsonSubTypes.Type(value = EngineContainerPlot.class, name = "container"),
     @JsonSubTypes.Type(value = PodPlot.class, name = "pod")
 })
 public sealed interface Plot permits VmPlot, ContainerPlot {

@@ -1,6 +1,6 @@
 package dev.orchard.nursery;
 
-import dev.orchard.core.model.LocalContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
@@ -183,7 +183,7 @@ public interface GroveProvider {
             String remedy = switch (plot) {
                 case VmPlot vm -> "check cloud-init logs";
                 case PodPlot pod -> "check the provider's hostImage";
-                case LocalContainerPlot local ->
+                case EngineContainerPlot engine ->
                     "install it with: npm install -g @devcontainers/cli@" + expectedVersion;
             };
             throw new SeedlingProvisioningException(

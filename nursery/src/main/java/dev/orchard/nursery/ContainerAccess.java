@@ -1,10 +1,12 @@
 package dev.orchard.nursery;
 
-/**
- * Where a container grove's engine is: a local engine endpoint, or the pod that runs it.
- *
- * @param engineUrl the local engine's configured endpoint; null for the environment's engine and for a pod
- * @param namespace the pod's namespace; null for a local engine
- * @param podName the pod's name; null for a local engine
- */
-public record ContainerAccess(String engineUrl, String namespace, String podName) {}
+import dev.orchard.vine.PodRef;
+
+/** Where a container grove's containers are: on a docker or podman engine, or inside a pod. */
+public sealed interface ContainerAccess {
+
+    /** @param engineUrl the engine's configured endpoint; null for the environment's engine */
+    record Engine(String engineUrl) implements ContainerAccess {}
+
+    record Pod(PodRef pod) implements ContainerAccess {}
+}

@@ -1,6 +1,7 @@
 package dev.orchard.gateway.relay;
 
 import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
 import dev.orchard.vine.PodCommandRunner;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
@@ -47,19 +48,27 @@ public class PodExecCommand extends DockerExecCommand {
     /** Why some of the process's output never reached the client; null while all of it has. */
     private volatile String lost;
 
-    PodExecCommand(GatewayRoute route, RelayCommand.Mode mode, String command, PodExecOpener opener) {
-        super(route, mode, command);
+    private final Pod pod;
+
+    PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command, PodExecOpener opener) {
+        super(route, pod, mode, command);
+        this.pod = pod;
         this.opener = opener;
     }
 
     @Override
     void exec() {
+        if (pod.namespace() == null || pod.podName() == null) {
+            writeError("pod route for grove " + route.groveId() + " names no pod");
+            onExit(255);
+            return;
+        }
         Environment env = getEnvironment();
         // MINA records a pty-req as the TERM environment variable; absent means no PTY was requested.
         String term = env.getEnv().get(Environment.ENV_TERM);
         PodExec.Session started;
         try {
-            started = opener.open(new PodRef(route.namespace(), route.podName()), argv(term), true, term != null);
+            started = opener.open(new PodRef(pod.namespace(), pod.podName()), argv(term), true, term != null);
         } catch (IOException | RuntimeException e) {
             log.warn("Pod exec failed to start: {}", e.toString());
             writeError("failed to start the shell: " + e.getMessage());

@@ -502,7 +502,7 @@ class KubernetesGroveProviderTest {
         PodPlot plot = draft(provider, groveId);
 
         assertThat(provider.containerAccess(plot))
-            .isEqualTo(new ContainerAccess(null, NS, plot.podName()));
+            .isEqualTo(new ContainerAccess.Pod(new PodRef(NS, plot.podName())));
     }
 
     @Test

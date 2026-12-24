@@ -184,7 +184,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     @Override
     public ContainerAccess containerAccess(Plot plot) {
         PodPlot pod = narrow(plot);
-        return new ContainerAccess(null, pod.namespace(), pod.podName());
+        return new ContainerAccess.Pod(new PodRef(pod.namespace(), pod.podName()));
     }
 
     @Override

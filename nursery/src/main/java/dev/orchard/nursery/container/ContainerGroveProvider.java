@@ -1,6 +1,6 @@
 package dev.orchard.nursery.container;
 
-import dev.orchard.core.model.LocalContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Plot;
@@ -31,10 +31,10 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 
 /**
- * Grove provider whose substrate is the local machine: a bind-mounted workspace directory and the
- * local docker or podman engine. Plots are reached through a {@link ContainerCommandRunner}.
+ * Grove provider whose substrate is a docker or podman engine, with a workspace directory on this
+ * machine bind-mounted into its containers. Plots are reached through a {@link ContainerCommandRunner}.
  */
-public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainerPlot, ContainerRuntime>
+public class ContainerGroveProvider extends AbstractGroveProvider<EngineContainerPlot, ContainerRuntime>
         implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(ContainerGroveProvider.class);
@@ -47,7 +47,7 @@ public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainer
 
     public ContainerGroveProvider(UUID id, String name, ContainerConfig config, FruitGrower fruitGrower,
                                   ContainerCommandRunner engine) {
-        super(id, name, LocalContainerPlot.class, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
+        super(id, name, EngineContainerPlot.class, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.engine = engine;
     }
@@ -55,7 +55,7 @@ public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainer
     @Override
     public ContainerAccess containerAccess(Plot plot) {
         narrow(plot);
-        return new ContainerAccess(config.engineUrl(), null, null);
+        return new ContainerAccess.Engine(config.engineUrl());
     }
 
     @Override
@@ -76,15 +76,15 @@ public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainer
     }
 
     @Override
-    protected LocalContainerPlot draft(UUID groveId, SeedlingSpec spec) {
+    protected EngineContainerPlot draft(UUID groveId, SeedlingSpec spec) {
         UUID id = UUID.randomUUID();
-        return new LocalContainerPlot(id, groveId, id(), null, PlotState.GERMINATING,
+        return new EngineContainerPlot(id, groveId, id(), null, PlotState.GERMINATING,
             Instant.now(), null, plotRoot(id).resolve(id.toString()), null,
             new ContainerSpec(spec.cpuCores(), spec.memoryMb()), null);
     }
 
     @Override
-    protected ContainerRuntime launch(LocalContainerPlot plot) throws Exception {
+    protected ContainerRuntime launch(EngineContainerPlot plot) throws Exception {
         ContainerRuntime runtime = ContainerRuntimes.resolve(engine).orElseThrow(() -> new IllegalStateException(
             "no container engine reachable: docker info and podman info both failed"));
         engine.execute("mkdir -p " + ShellQuote.quote(plot.workspacePath().toString()));
@@ -92,40 +92,40 @@ public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainer
     }
 
     @Override
-    protected LocalContainerPlot ready(LocalContainerPlot plot, ContainerRuntime runtime) {
-        return new LocalContainerPlot(plot.id(), plot.groveId(), plot.providerId(), plot.id().toString(),
+    protected EngineContainerPlot ready(EngineContainerPlot plot, ContainerRuntime runtime) {
+        return new EngineContainerPlot(plot.id(), plot.groveId(), plot.providerId(), plot.id().toString(),
             plot.state(), plot.plantedAt(), plot.readyAt(), plot.workspacePath(), runtime, plot.spec(), plot.remoteUser());
     }
 
     @Override
-    protected Vine vineFor(LocalContainerPlot plot) {
+    protected Vine vineFor(EngineContainerPlot plot) {
         return new ContainerVine(plot, engine);
     }
 
     @Override
-    protected CommandRunner hostFor(LocalContainerPlot plot) {
+    protected CommandRunner hostFor(EngineContainerPlot plot) {
         return engine;
     }
 
     @Override
-    protected ContainerRuntime runtime(LocalContainerPlot plot) {
+    protected ContainerRuntime runtime(EngineContainerPlot plot) {
         return plot.runtime();
     }
 
     @Override
-    protected String workspacePathFor(LocalContainerPlot plot) {
+    protected String workspacePathFor(EngineContainerPlot plot) {
         return plot.workspacePath().toString();
     }
 
     @Override
     public CompletableFuture<Plot> water(Plot plot) {
-        LocalContainerPlot container = narrow(plot);
+        EngineContainerPlot container = narrow(plot);
         return CompletableFuture.completedFuture(container.withState(PlotState.ROOTED));
     }
 
     @Override
     public CompletableFuture<Plot> dormant(Plot plot) {
-        LocalContainerPlot container = narrow(plot);
+        EngineContainerPlot container = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
             try {
                 String cli = container.runtime().cli();
@@ -150,7 +150,7 @@ public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainer
 
     @Override
     public CompletableFuture<Plot> inspect(Plot plot) {
-        LocalContainerPlot container = narrow(plot);
+        EngineContainerPlot container = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
             try {
                 String present = engine.execute("if [ -d " + ShellQuote.quote(container.workspacePath().toString())
@@ -172,7 +172,7 @@ public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainer
 
     @Override
     public CompletableFuture<Void> uproot(Plot plot) {
-        LocalContainerPlot container = narrow(plot);
+        EngineContainerPlot container = narrow(plot);
         return CompletableFuture.runAsync(() -> {
             log.info("Uprooting plot {}", container.id());
             Path plotDir = checkedPlotDir(container);
@@ -206,7 +206,7 @@ public class ContainerGroveProvider extends AbstractGroveProvider<LocalContainer
      * The workspace is named after the plot, not a fixed {@code workspace}, because the devcontainer
      * CLI names a Compose project after the workspace folder's basename.
      */
-    private static Path checkedPlotDir(LocalContainerPlot plot) {
+    private static Path checkedPlotDir(EngineContainerPlot plot) {
         Path workspace = plot.workspacePath();
         Path dir = workspace.getParent();
         String id = plot.id().toString();

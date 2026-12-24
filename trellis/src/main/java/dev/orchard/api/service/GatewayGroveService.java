@@ -2,6 +2,10 @@ package dev.orchard.api.service;
 
 import dev.orchard.api.dto.GatewayGroveResponse;
 import dev.orchard.api.dto.GatewayKeyResponse;
+import dev.orchard.api.dto.RouteConnectionDetails;
+import dev.orchard.api.dto.RouteConnectionDetails.Container;
+import dev.orchard.api.dto.RouteConnectionDetails.Pod;
+import dev.orchard.api.dto.RouteConnectionDetails.Vm;
 import dev.orchard.trellis.config.GatewayAddress;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.Cultivator;
@@ -13,6 +17,7 @@ import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.ProviderInstanceRegistry;
+import dev.orchard.vine.PodRef;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -111,9 +116,7 @@ public class GatewayGroveService {
         if (grove.plot() instanceof ContainerPlot container) {
             return containerRoute(grove, container);
         }
-        return grove.sshReachableVm().map(vm -> new GatewayGroveResponse(
-            grove.id(), grove.cultivatorId(), grove.state().name(), "vm",
-            vm.host(), vm.sshPort(), null, null, null, null, null, null, null));
+        return grove.sshReachableVm().map(vm -> response(grove, new Vm(vm.host(), vm.sshPort())));
     }
 
     private Optional<GatewayGroveResponse> containerRoute(Grove grove, ContainerPlot container) {
@@ -122,11 +125,16 @@ public class GatewayGroveService {
             || fruit.state() != FruitState.RIPE || fruit.containerId() == null) {
             return Optional.empty();
         }
-        ContainerAccess access = registry.provider(container.providerId()).containerAccess(container);
-        return Optional.of(new GatewayGroveResponse(
-            grove.id(), grove.cultivatorId(), grove.state().name(), "container",
-            null, null, container.runtime(), fruit.containerId(),
-            fruit.remoteUser(), fruit.workspaceFolder(), access.engineUrl(), access.namespace(),
-            access.podName()));
+        RouteConnectionDetails details = switch (registry.provider(container.providerId()).containerAccess(container)) {
+            case ContainerAccess.Engine(String engineUrl) -> new Container(container.runtime(),
+                fruit.containerId(), fruit.remoteUser(), fruit.workspaceFolder(), engineUrl);
+            case ContainerAccess.Pod(PodRef pod) -> new Pod(container.runtime(), fruit.containerId(),
+                fruit.remoteUser(), fruit.workspaceFolder(), pod.namespace(), pod.name());
+        };
+        return Optional.of(response(grove, details));
+    }
+
+    private static GatewayGroveResponse response(Grove grove, RouteConnectionDetails details) {
+        return new GatewayGroveResponse(grove.id(), grove.cultivatorId(), grove.state().name(), details);
     }
 }

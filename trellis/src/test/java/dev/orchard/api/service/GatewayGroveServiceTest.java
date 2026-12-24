@@ -1,7 +1,10 @@
 package dev.orchard.api.service;
 
+import dev.orchard.api.dto.RouteConnectionDetails.Container;
+import dev.orchard.api.dto.RouteConnectionDetails.Pod;
+import dev.orchard.api.dto.RouteConnectionDetails.Vm;
 import dev.orchard.core.model.ContainerPlot;
-import dev.orchard.core.model.LocalContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Cultivator;
@@ -21,6 +24,7 @@ import dev.orchard.core.model.SshPublicKey;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
 import dev.orchard.core.model.PodPlot;
+import dev.orchard.vine.PodRef;
 import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
@@ -68,7 +72,7 @@ class GatewayGroveServiceTest {
 
     private static ContainerGroveProvider containerProvider(String engineUrl) {
         ContainerGroveProvider provider = mock(ContainerGroveProvider.class);
-        lenient().when(provider.containerAccess(any())).thenReturn(new ContainerAccess(engineUrl, null, null));
+        lenient().when(provider.containerAccess(any())).thenReturn(new ContainerAccess.Engine(engineUrl));
         return provider;
     }
 
@@ -101,8 +105,7 @@ class GatewayGroveServiceTest {
         assertThat(route).isPresent();
         assertThat(route.get().groveId()).isEqualTo(groveId);
         assertThat(route.get().cultivatorId()).isEqualTo(cultivatorId);
-        assertThat(route.get().host()).isEqualTo("127.0.0.1");
-        assertThat(route.get().sshPort()).isEqualTo(22);
+        assertThat(route.get().details()).isEqualTo(new Vm("127.0.0.1", 22));
         assertThat(route.get().state()).isEqualTo("FLOURISHING");
     }
 
@@ -113,8 +116,7 @@ class GatewayGroveServiceTest {
 
         var route = service.resolveRoute(groveId).orElseThrow();
 
-        assertThat(route.host()).isEqualTo("127.0.0.1");
-        assertThat(route.sshPort()).isEqualTo(22);
+        assertThat(route.details()).isEqualTo(new Vm("127.0.0.1", 22));
     }
 
     private static Grove groveWith(GroveState state, Plot plot) {
@@ -143,7 +145,7 @@ class GatewayGroveServiceTest {
     }
 
     private static ContainerPlot containerPlot(PlotState state) {
-        return new LocalContainerPlot(
+        return new EngineContainerPlot(
             UUID.randomUUID(), UUID.randomUUID(), CONTAINER_ID, "c-1", state, Instant.now(), Instant.now(),
             null, ContainerRuntime.PODMAN, new ContainerSpec(2, 2048)
         , null);
@@ -167,13 +169,8 @@ class GatewayGroveServiceTest {
 
         var route = service.resolveRoute(grove.id()).orElseThrow();
 
-        assertThat(route.kind()).isEqualTo("container");
-        assertThat(route.runtime()).isEqualTo(ContainerRuntime.PODMAN);
-        assertThat(route.containerId()).isEqualTo("abc123");
-        assertThat(route.user()).isEqualTo("vscode");
-        assertThat(route.workspaceFolder()).isEqualTo("/workspaces/demo");
-        assertThat(route.host()).isNull();
-        assertThat(route.sshPort()).isNull();
+        assertThat(route.details()).isEqualTo(new Container(ContainerRuntime.PODMAN, "abc123", "vscode",
+            "/workspaces/demo", "unix:///run/podman/podman.sock"));
         assertThat(route.state()).isEqualTo("FLOURISHING");
         assertThat(service.isRoutable(grove)).isTrue();
     }
@@ -185,7 +182,7 @@ class GatewayGroveServiceTest {
             Instant.now(), Instant.now(), Path.of("/workspaces/p"), ContainerRuntime.DOCKER,
             new ContainerSpec(2, 2048), null, "groves", "grove-1", 20);
         GroveProvider kubernetes = mock(GroveProvider.class);
-        when(kubernetes.containerAccess(plot)).thenReturn(new ContainerAccess(null, "groves", "grove-1"));
+        when(kubernetes.containerAccess(plot)).thenReturn(new ContainerAccess.Pod(new PodRef("groves", "grove-1")));
         when(registry.provider(providerId)).thenReturn(kubernetes);
         Grove grove = groveWith(GroveState.FLOURISHING, plot)
             .withFruits(List.of(fruit(FruitState.RIPE, "abc123", "vscode", "/w")));
@@ -193,26 +190,8 @@ class GatewayGroveServiceTest {
 
         var route = service.resolveRoute(grove.id()).orElseThrow();
 
-        assertThat(route.kind()).isEqualTo("container");
-        assertThat(route.namespace()).isEqualTo("groves");
-        assertThat(route.podName()).isEqualTo("grove-1");
-        assertThat(route.engineUrl()).isNull();
-        assertThat(route.runtime()).isEqualTo(ContainerRuntime.DOCKER);
-        assertThat(route.containerId()).isEqualTo("abc123");
-    }
-
-    @Test
-    void localContainerRouteUnchanged() {
-        Grove grove = containerGrove(GroveState.FLOURISHING, PlotState.ROOTED,
-            fruit(FruitState.RIPE, "abc123", "vscode", "/w"));
-        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
-
-        var route = service.resolveRoute(grove.id()).orElseThrow();
-
-        assertThat(route.kind()).isEqualTo("container");
-        assertThat(route.engineUrl()).isEqualTo("unix:///run/podman/podman.sock");
-        assertThat(route.namespace()).isNull();
-        assertThat(route.podName()).isNull();
+        assertThat(route.details()).isEqualTo(
+            new Pod(ContainerRuntime.DOCKER, "abc123", "vscode", "/w", "groves", "grove-1"));
     }
 
     @Test
@@ -223,9 +202,9 @@ class GatewayGroveServiceTest {
         when(groveService.getGrove(container.id())).thenReturn(Optional.of(container));
         when(groveService.getGrove(vmGroveId)).thenReturn(Optional.of(routableGrove(vmGroveId, UUID.randomUUID())));
 
-        assertThat(service.resolveRoute(container.id()).orElseThrow().engineUrl())
-            .isEqualTo("unix:///run/podman/podman.sock");
-        assertThat(service.resolveRoute(vmGroveId).orElseThrow().engineUrl()).isNull();
+        assertThat(service.resolveRoute(container.id()).orElseThrow().details()).isEqualTo(new Container(
+            ContainerRuntime.PODMAN, "abc123", "vscode", "/w", "unix:///run/podman/podman.sock"));
+        assertThat(service.resolveRoute(vmGroveId).orElseThrow().details()).isInstanceOf(Vm.class);
     }
 
     @Test
@@ -235,17 +214,17 @@ class GatewayGroveServiceTest {
         when(registry.provider(otherId)).thenReturn(other);
         Fruit ripe = fruit(FruitState.RIPE, "abc123", "vscode", "/w");
         Grove onDefault = containerGrove(GroveState.FLOURISHING, PlotState.ROOTED, ripe);
-        ContainerPlot otherPlot = new LocalContainerPlot(UUID.randomUUID(), UUID.randomUUID(), otherId, "c-2",
+        ContainerPlot otherPlot = new EngineContainerPlot(UUID.randomUUID(), UUID.randomUUID(), otherId, "c-2",
             PlotState.ROOTED, Instant.now(), Instant.now(), null, ContainerRuntime.DOCKER,
             new ContainerSpec(2, 2048), null);
         Grove onOther = groveWith(GroveState.FLOURISHING, otherPlot).withFruits(List.of(ripe));
         when(groveService.getGrove(onDefault.id())).thenReturn(Optional.of(onDefault));
         when(groveService.getGrove(onOther.id())).thenReturn(Optional.of(onOther));
 
-        assertThat(service.resolveRoute(onDefault.id()).orElseThrow().engineUrl())
-            .isEqualTo("unix:///run/podman/podman.sock");
-        assertThat(service.resolveRoute(onOther.id()).orElseThrow().engineUrl())
-            .isEqualTo("tcp://other-engine:2375");
+        assertThat(service.resolveRoute(onDefault.id()).orElseThrow().details())
+            .extracting("engineUrl").isEqualTo("unix:///run/podman/podman.sock");
+        assertThat(service.resolveRoute(onOther.id()).orElseThrow().details())
+            .extracting("engineUrl").isEqualTo("tcp://other-engine:2375");
     }
 
     @Test
@@ -272,9 +251,8 @@ class GatewayGroveServiceTest {
 
         var route = service.resolveRoute(grove.id()).orElseThrow();
 
-        assertThat(route.user()).isNull();
-        assertThat(route.workspaceFolder()).isNull();
-        assertThat(route.containerId()).isEqualTo("abc123");
+        assertThat(route.details()).isEqualTo(new Container(ContainerRuntime.PODMAN, "abc123", null, null,
+            "unix:///run/podman/podman.sock"));
     }
 
     @Test
@@ -284,11 +262,7 @@ class GatewayGroveServiceTest {
 
         var route = service.resolveRoute(groveId).orElseThrow();
 
-        assertThat(route.kind()).isEqualTo("vm");
-        assertThat(route.host()).isEqualTo("127.0.0.1");
-        assertThat(route.sshPort()).isEqualTo(22);
-        assertThat(route.runtime()).isNull();
-        assertThat(route.containerId()).isNull();
+        assertThat(route.details()).isEqualTo(new Vm("127.0.0.1", 22));
     }
 
     @Test
