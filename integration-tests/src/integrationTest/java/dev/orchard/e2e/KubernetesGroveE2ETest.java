@@ -21,8 +21,10 @@ import io.kubernetes.client.openapi.models.V1Volume;
 import io.kubernetes.client.openapi.models.V1VolumeMount;
 import java.util.LinkedHashMap;
 import java.util.Optional;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.stream.Stream;
@@ -217,11 +219,15 @@ class KubernetesGroveE2ETest {
                 assertThat(output.getAll()).as("trellis log: the property and who asked for it")
                     .contains("privileged is not supported on Kubernetes groves (asked for by feature "
                         + "ghcr.io/devcontainers/features/docker-in-docker");
-                assertThat(pods(cluster.api, groveId)).as("blighted: no pod left").isEmpty();
+                assertThat(pods(cluster.api, groveId)).as("blighted: no grove or unpack pod left").isEmpty();
+                assertThat(buildPods(cluster.api, groveId)).as("blighted: no build pod left").isEmpty();
+
+                groves.clearAndAwaitCleared(groveId);
+                assertThat(buildPods(cluster.api, groveId)).as("clear: no build pod").isEmpty();
+                assertThat(claims(cluster.api, groveId)).as("clear: no claim").isEmpty();
             } finally {
                 groves.clearQuietly(groveId);
             }
-            assertThat(claims(cluster.api, groveId)).as("clear: no claim").isEmpty();
             watch.assertNonePrivileged("build");
         }
     }
@@ -302,6 +308,7 @@ class KubernetesGroveE2ETest {
             assertThat(pods(cluster, groveId)).as("clear: no pod").isEmpty();
             assertThat(claims(cluster, groveId)).as("clear: no claim").isEmpty();
         });
+        assertThat(buildPods(cluster, groveId)).as("clear: no build pod").isEmpty();
     }
 
     /** What the fixture's Dockerfile, feature, environment and lifecycle commands leave behind. */
@@ -354,8 +361,10 @@ class KubernetesGroveE2ETest {
 
     private void assertResumed(Ssh ssh, UUID groveId, String markerFile, String marker, String containerId,
                                String step) throws Exception {
-        Result read = ssh.run("cat " + markerFile, null);
-        assertThat(read.out()).as("%s: the workspace file survived (%s)", step, read).isEqualTo(marker + "\n");
+        Result read = ssh.run("cat " + markerFile + " /etc/orchard-e2e-marker && test -x /usr/games/sl", null);
+        assertThat(read.out()).as("%s: the workspace and /etc files survived (%s)", step, read)
+            .isEqualTo(marker + "\n" + marker + "\n");
+        assertThat(read.exit()).as("%s: the installed package survived (%s)", step, read).isZero();
         assertThat(fruit(groveId).containerId()).as("%s: same container", step).isEqualTo(containerId);
     }
 
@@ -371,6 +380,11 @@ class KubernetesGroveE2ETest {
 
     private static List<V1Pod> pods(CoreV1Api cluster, UUID groveId) throws ApiException {
         return cluster.listNamespacedPod(KubernetesPrerequisiteExtension.NAMESPACE)
+            .labelSelector(GROVE_LABEL + "=" + groveId).execute().getItems();
+    }
+
+    private static List<V1Pod> buildPods(CoreV1Api cluster, UUID groveId) throws ApiException {
+        return cluster.listNamespacedPod(KubernetesPrerequisiteExtension.BUILD_NAMESPACE)
             .labelSelector(GROVE_LABEL + "=" + groveId).execute().getItems();
     }
 
@@ -514,6 +528,7 @@ class KubernetesGroveE2ETest {
 
         private final Set<String> roles = ConcurrentHashMap.newKeySet();
         private final Set<String> privileged = ConcurrentHashMap.newKeySet();
+        private final Queue<Exception> failures = new ConcurrentLinkedQueue<>();
         private final ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor();
 
         PodWatch(CoreV1Api api) {
@@ -522,15 +537,18 @@ class KubernetesGroveE2ETest {
                         KubernetesPrerequisiteExtension.BUILD_NAMESPACE)) {
                     try {
                         api.listNamespacedPod(namespace).execute().getItems().forEach(this::see);
-                    } catch (ApiException e) {
-                        // A missed sample; the roles asserted below show that some were taken.
+                    } catch (Exception e) {
+                        // Kept for the assertion: thrown out of here it would silently end the sampling.
+                        failures.add(e);
                     }
                 }
             }, 0, 200, TimeUnit.MILLISECONDS);
         }
 
         private void see(V1Pod pod) {
-            roles.add(pod.getMetadata().getLabels().get("orchard.dev/role"));
+            Optional.ofNullable(pod.getMetadata().getLabels())
+                .map(labels -> labels.get("orchard.dev/role"))
+                .ifPresent(roles::add);
             Stream.concat(pod.getSpec().getContainers().stream(),
                     Optional.ofNullable(pod.getSpec().getInitContainers()).stream().flatMap(List::stream))
                 .filter(c -> c.getSecurityContext() != null
@@ -538,7 +556,11 @@ class KubernetesGroveE2ETest {
                 .forEach(c -> privileged.add(pod.getMetadata().getName() + "/" + c.getName()));
         }
 
-        void assertNonePrivileged(String... expectedRoles) {
+        void assertNonePrivileged(String... expectedRoles) throws InterruptedException {
+            // Not shutdownNow: interrupting a request under way would count as a failed sample.
+            sampler.shutdown();
+            assertThat(sampler.awaitTermination(30, TimeUnit.SECONDS)).as("sampler stopped").isTrue();
+            assertThat(failures).as("failed samples").isEmpty();
             assertThat(roles).as("kinds of pod sampled").contains(expectedRoles);
             assertThat(privileged).as("privileged containers").isEmpty();
         }
