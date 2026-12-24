@@ -1171,7 +1171,10 @@ class KubernetesGroveProviderTest {
         refused = request -> request.getTarget().contains("/exec?");
 
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
-            .hasMessageContaining("groves.enabled=true and groves.namespace=" + NS)
+            .hasMessageContaining("RoleBindings to the chart's ClusterRoles")
+            .hasMessageContaining("groves.enabled=true")
+            .hasMessageContaining("groves.namespaces (name: " + NS + ", buildNamespace: " + BUILD_NS + ")")
+            .hasMessageContaining("by hand")
             .hasMessageContaining("'" + BUILD_NS + "'")
             .hasMessageContaining("pods/exec");
     }

@@ -236,6 +236,7 @@ The cluster needs:
 - a grove namespace; it can enforce Pod Security `baseline`;
 - a build namespace that admits unconfined seccomp and AppArmor (Pod Security `privileged`);
 - permission for the server's identity, in both namespaces, to create, get, list and delete `pods` and to `get` and `create` `pods/exec`; in the grove namespace also to create, get, update and delete `persistentvolumeclaims` and to list `events` (used to explain why a pod did not start);
+- with the Orchard Helm chart and `groves.enabled=true`, that permission comes from RoleBindings to the chart's ClusterRoles in each of the two namespaces: the chart makes them for the namespaces listed in `groves.namespaces`, or bind them by hand (the chart's post-install notes give the commands). The namespaces are set on the provider instance; a refused call names them;
 - an API server that serves the `v5.channel.k8s.io` exec protocol;
 - a StorageClass, named by `storageClass` or marked as the cluster default, whose volumes allow `chown` as root and program execution;
 - nodes that allow unprivileged user namespaces. Ubuntu 23.10 and later restricts them through AppArmor: if `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`, set it to `0`. BuildKit also needs user IDs up to 165535 on the node, which a node that itself runs in a small user namespace does not have;

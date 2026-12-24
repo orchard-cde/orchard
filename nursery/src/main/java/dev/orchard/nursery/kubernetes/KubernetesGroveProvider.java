@@ -732,8 +732,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             for (Throwable cause = e; cause != null; cause = cause.getCause()) {
                 if (cause instanceof ApiException refusal && refusal.getCode() == 403) {
                     throw new IllegalStateException("Kubernetes refused access: this provider needs namespaces '"
-                        + config.namespace() + "' and '" + config.buildNamespace() + "'; install the chart with "
-                        + "groves.enabled=true and groves.namespace=" + config.namespace()
+                        + config.namespace() + "' and '" + config.buildNamespace() + "' with RoleBindings to the "
+                        + "chart's ClusterRoles; install the chart with groves.enabled=true, then add them to "
+                        + "groves.namespaces (name: " + config.namespace() + ", buildNamespace: "
+                        + config.buildNamespace() + ") or bind the roles by hand"
                         + " (" + describe(refusal) + ")", e);
                 }
             }
