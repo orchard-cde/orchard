@@ -247,7 +247,7 @@ Orchard does not create NetworkPolicies. The build pod serves the built image to
 
 - The grove size sets the volume's disk size and the CPU and memory of the grove pod (request and limit). The build pod requests less and is limited to the same size per container.
 - The volume holds a full copy of the image; layers are not shared between groves.
-- Each pod has 5 minutes to become Ready. A build has an hour.
+- Each pod has 5 minutes to become Ready. The build pod lives for at most an hour, which covers installing its tools, the clone, `initializeCommand`, the build and handing the image over.
 - `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand` all run before the grove is ready, and a failing one fails the plant. `postAttachCommand` is not run.
 - A process a lifecycle command leaves in the background keeps running until the grove stops. Its output goes to the command's log in the grove, `/.orchard/<hook>.log` (for example `post-start.log`).
 - `userEnvProbe` is not performed: variables set only in shell profiles are absent from lifecycle commands and Bees.
@@ -261,6 +261,8 @@ The plant fails, naming the property and the feature that asked for it, for:
 - `dockerComposeFile`, and devfile seeds;
 - bind mounts; volume and tmpfs mounts work;
 - `runArgs` other than `--env` and `--shm-size`.
+
+`workspaceMount` is ignored: the workspace is always mounted from the grove's volume, at `workspaceFolder`.
 
 ### Stop, start and clear
 
