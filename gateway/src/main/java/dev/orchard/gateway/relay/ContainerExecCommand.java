@@ -28,8 +28,9 @@ import java.util.List;
  * groves. Docker refuses {@code -t} when its stdin is a pipe, so docker shells run {@code /bin/sh -il}
  * without a TTY: no line editing or curses apps. Podman accepts {@code -t} and gets a real PTY.
  *
- * <p>A subclass that runs the exec elsewhere overrides {@link #exec}, {@link #argv} and {@link #stop};
- * sftp and an engine route without a runtime are refused before {@link #exec} is reached.
+ * <p>{@link #exec} and {@link #argv} as written here take a {@link Container} target. A subclass for another
+ * target overrides them and {@link #stop}; sftp and an engine route without a runtime are refused before
+ * {@link #exec} is reached.
  */
 public class ContainerExecCommand extends AbstractCommandSupport {
 
@@ -40,34 +41,21 @@ public class ContainerExecCommand extends AbstractCommandSupport {
     private final RelayCommand.Mode mode;
     private final String command;
 
-    /** Both null in a subclass that starts no local process. */
-    private final Container container;
     private final ProcessLauncher launcher;
 
     private final Object lock = new Object();
     private Process process;
     private boolean destroyed;
 
-    public ContainerExecCommand(GatewayRoute route, Container container, RelayCommand.Mode mode, String command,
+    /** @param launcher starts the local process; null for a subclass that overrides {@link #exec} */
+    public ContainerExecCommand(GatewayRoute route, ExecTarget target, RelayCommand.Mode mode, String command,
                                 ProcessLauncher launcher) {
-        super(command, null);
-        this.route = route;
-        this.target = container;
-        this.mode = mode;
-        this.command = command;
-        this.container = container;
-        this.launcher = launcher;
-    }
-
-    /** For a subclass that starts no local process. */
-    protected ContainerExecCommand(GatewayRoute route, ExecTarget target, RelayCommand.Mode mode, String command) {
         super(command, null);
         this.route = route;
         this.target = target;
         this.mode = mode;
         this.command = command;
-        this.container = null;
-        this.launcher = null;
+        this.launcher = launcher;
     }
 
     @Override
@@ -87,6 +75,7 @@ public class ContainerExecCommand extends AbstractCommandSupport {
 
     /** Starts the process and sees the channel through to its exit. */
     protected void exec() {
+        Container container = (Container) target;
         Process started;
         try {
             started = launcher.launch(argv(ptyTerm()), new ContainerCommandRunner(container.engineUrl()).engineEnv());
@@ -140,7 +129,7 @@ public class ContainerExecCommand extends AbstractCommandSupport {
 
     /** @param term the client's terminal type, or null when it asked for no PTY */
     protected List<String> argv(String term) {
-        boolean podman = container.runtime() == ContainerRuntime.PODMAN;
+        boolean podman = target.runtime() == ContainerRuntime.PODMAN;
         return execArgv(term, term != null && podman, !podman);
     }
 

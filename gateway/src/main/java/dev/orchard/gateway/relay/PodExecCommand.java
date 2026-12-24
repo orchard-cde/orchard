@@ -50,7 +50,7 @@ public class PodExecCommand extends ContainerExecCommand {
     private final Pod pod;
 
     PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command, PodExecOpener opener) {
-        super(route, pod, mode, command);
+        super(route, pod, mode, command, null);
         this.pod = pod;
         this.opener = opener;
     }
