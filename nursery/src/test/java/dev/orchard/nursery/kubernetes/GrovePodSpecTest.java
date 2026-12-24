@@ -83,10 +83,12 @@ class GrovePodSpecTest {
 
         assertThat(buildkit.getLimits()).containsAllEntriesOf(size.getLimits());
         assertThat(builder.getLimits()).containsAllEntriesOf(size.getLimits());
+        // A node that does not isolate local storage offers no ephemeral-storage, so a pod asking for any
+        // is never scheduled there. Left out, the request would be the limit.
         assertThat(buildkit.getRequests()).containsOnly(Map.entry("cpu", new Quantity("500m")),
-            Map.entry("memory", new Quantity("1024Mi")), Map.entry("ephemeral-storage", new Quantity("1Gi")));
+            Map.entry("memory", new Quantity("1024Mi")), Map.entry("ephemeral-storage", new Quantity("0")));
         assertThat(builder.getRequests()).containsOnly(Map.entry("cpu", new Quantity("100m")),
-            Map.entry("memory", new Quantity("256Mi")), Map.entry("ephemeral-storage", new Quantity("1Gi")));
+            Map.entry("memory", new Quantity("256Mi")), Map.entry("ephemeral-storage", new Quantity("0")));
     }
 
     /** A repository's build writes to the node's disk, which the volume's size does not limit. */
@@ -107,7 +109,7 @@ class GrovePodSpecTest {
         assertThat(only(unpack).getResources().getLimits())
             .containsEntry("ephemeral-storage", new Quantity("62Gi"));
         assertThat(only(unpack).getResources().getRequests())
-            .containsEntry("ephemeral-storage", new Quantity("1Gi"));
+            .containsEntry("ephemeral-storage", new Quantity("0"));
         // The grove's filesystem is its volume; evicting it would lose the pod.
         assertThat(only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources().getLimits())
             .doesNotContainKey("ephemeral-storage");

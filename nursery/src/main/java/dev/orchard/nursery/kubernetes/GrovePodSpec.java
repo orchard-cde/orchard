@@ -45,8 +45,11 @@ final class GrovePodSpec {
     private static final long PLANT_DEADLINE_SECONDS = 3600;
     /** A sleeper ignores SIGTERM. Not zero, which would let the volume's next pod start beside it. */
     private static final long SLEEPER_GRACE_SECONDS = 1;
-    /** Little, so that the disk limits do not decide where a plant pod can be scheduled. */
-    private static final Quantity PLANT_DISK_REQUEST = new Quantity("1Gi");
+    /**
+     * Nothing: a node that does not isolate local storage offers no {@code ephemeral-storage}, so a pod
+     * asking for any is never scheduled there.
+     */
+    private static final Quantity PLANT_DISK_REQUEST = new Quantity("0");
     /** The builder's tools and caches, beside what grows with the plot. */
     private static final int BUILDER_TOOLS_GB = 5;
     private static final int UNPACKER_TOOLS_GB = 2;

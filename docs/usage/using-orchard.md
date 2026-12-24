@@ -248,7 +248,7 @@ Orchard does not create NetworkPolicies. The build pod serves the built image to
 
 - The grove size sets the volume's disk size and the CPU and memory of the grove pod (request and limit). The build pod requests less and is limited to the same size per container.
 - The volume holds a full copy of the image; layers are not shared between groves.
-- The build and unpack pods also use their node's own disk, up to limits set from the grove's disk size (table below). Each container requests 1 GiB of `ephemeral-storage`. Kubernetes evicts a pod that passes a limit; the plant then fails, and the Trellis log names the limit if the eviction is already recorded on the pod. The grove pod has no such limit.
+- The build and unpack pods also use their node's own disk, up to limits set from the grove's disk size (table below). The pods request no `ephemeral-storage`, so the limits do not affect scheduling. Kubernetes evicts a pod that passes a limit; the plant then fails, and the Trellis log names the limit if the eviction is already recorded on the pod. A node whose kubelet has `localStorageCapacityIsolation` off, as it must on a ZFS or btrfs root, enforces none of them. The grove pod has no such limit.
 - Each pod has 5 minutes to become Ready. The build pod lives for at most an hour, which covers installing its tools, the clone, `initializeCommand` (or a devfile's `preStart`), the build and handing the image over.
 - A failed plant deletes its pods, the grove pod included, and keeps the volume until the grove is cleared.
 - `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand` all run before the grove is ready, and a failing one fails the plant. `postAttachCommand` is not run.
