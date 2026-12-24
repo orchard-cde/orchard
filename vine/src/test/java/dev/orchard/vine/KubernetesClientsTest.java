@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.File;
@@ -22,6 +23,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -345,6 +347,79 @@ class KubernetesClientsTest {
         ApiClient client = KubernetesClients.create(null, Duration.ZERO, Map.of("KUBECONFIG", listed));
 
         assertThat(client.getBasePath()).isEqualTo(UNREACHABLE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "http://me:hunter2 x@proxy:3128", "http://me:hunter2#x@proxy:3128", "http://me:hunter2@proxy",
+        "http://me:hunter2@proxy:99999", "me:hunter2@pro xy:3128"})
+    void aMalformedProxyIsReportedWithoutItsPassword(String proxy) throws Exception {
+        Path config = kubeconfig("plain", UNREACHABLE, "");
+
+        assertThatThrownBy(() -> KubernetesClients.create(null, Duration.ZERO,
+                Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", proxy)))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasNoCause()
+            .satisfies(e -> assertThat(e.getMessage()).doesNotContain("hunter2"));
+    }
+
+    @Test
+    void aServerThatDoesNotAnswerIsAskedOnce() throws Exception {
+        ApiClient client = KubernetesClients.create(kubeconfig());
+        client.setHttpClient(client.getHttpClient().newBuilder().readTimeout(Duration.ofMillis(300)).build());
+
+        // nothing is enqueued, so the server holds the request
+        assertThatThrownBy(() -> readPod(client)).isInstanceOf(ApiException.class);
+
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void theTimeAttemptsTakeCountsAgainstTheBudget() throws Exception {
+        CoreV1Api api = api();
+        for (int i = 0; i < 6; i++) {
+            server.enqueue(new MockResponse.Builder().code(503).headersDelay(3, TimeUnit.SECONDS).build());
+        }
+
+        assertThatThrownBy(() -> api.readNamespacedPod("p", "ns").execute()).isInstanceOf(ApiException.class);
+
+        assertThat(server.getRequestCount()).isEqualTo(3);
+    }
+
+    private Proxy proxyFor(String apiServer, String noProxy) throws IOException {
+        Path config = kubeconfig("plain", apiServer, "");
+        return KubernetesClients.create(null, Duration.ZERO,
+            Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", serverUrl(), "NO_PROXY", noProxy))
+            .getHttpClient().proxy();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "http://110.0.0.1:6443, 10.0.0.1",
+        "http://10.0.0.1:6443, 0.0.1",
+        "http://notexample.com:6443, example.com",
+        "http://notexample.com:6443, .example.com",
+    })
+    void noProxyDoesNotMatchPartOfALabel(String apiServer, String noProxy) throws IOException {
+        assertThat(proxyFor(apiServer, noProxy)).isNotEqualTo(Proxy.NO_PROXY);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "http://10.0.0.1:6443, 10.0.0.1",
+        "http://example.com:6443, example.com",
+        "http://api.example.com:6443, example.com",
+        "http://API.Example.com:6443, .example.com",
+    })
+    void noProxyMatchesAHostOrTheDomainItIsIn(String apiServer, String noProxy) throws IOException {
+        assertThat(proxyFor(apiServer, noProxy)).isEqualTo(Proxy.NO_PROXY);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://localhost:6443", "http://127.0.0.1:6443", "http://127.8.9.1:6443",
+        "http://[::1]:6443"})
+    void aLoopbackApiServerIsNeverProxied(String apiServer) throws IOException {
+        assertThat(proxyFor(apiServer, "")).isEqualTo(Proxy.NO_PROXY);
     }
 
 }

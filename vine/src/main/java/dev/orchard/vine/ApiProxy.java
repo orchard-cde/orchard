@@ -8,9 +8,11 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -44,7 +46,7 @@ final class ApiProxy {
 
     /**
      * Routes {@code client} to {@code server} through {@code proxyUrl}, else through what {@code env}
-     * names for the server's scheme. A host that {@code NO_PROXY} covers is reached directly.
+     * names for the server's scheme. A loopback server, or one {@code NO_PROXY} covers, is reached directly.
      */
     static OkHttpClient apply(OkHttpClient client, URI server, String proxyUrl, Map<String, String> env) {
         String named = proxyUrl != null ? proxyUrl
@@ -52,13 +54,11 @@ final class ApiProxy {
         if (named == null || named.isBlank()) {
             return client;
         }
-        if (bypassed(server.getHost(), env.get("NO_PROXY"))) {
+        String host = server.getHost().replace("[", "").replace("]", "").toLowerCase(Locale.ROOT);
+        if (isLoopback(host) || bypassed(host, env.get("NO_PROXY"))) {
             return client.newBuilder().proxy(Proxy.NO_PROXY).build();
         }
-        URI proxy = URI.create(named.contains("://") ? named : server.getScheme() + "://" + named);
-        if (proxy.getHost() == null || proxy.getPort() < 0) {
-            throw new IllegalArgumentException("A proxy URL needs a host and a port");
-        }
+        URI proxy = parse(named.contains("://") ? named : server.getScheme() + "://" + named);
         Proxy.Type type = proxy.getScheme().startsWith("socks") ? Proxy.Type.SOCKS : Proxy.Type.HTTP;
         OkHttpClient.Builder builder = client.newBuilder()
             .proxy(new Proxy(type, InetSocketAddress.createUnresolved(proxy.getHost(), proxy.getPort())));
@@ -73,14 +73,50 @@ final class ApiProxy {
         return builder.build();
     }
 
-    /** Entries are host suffixes, addresses or address blocks, separated by commas. */
+    /**
+     * The URL may carry a password and these messages can reach an HTTP caller, so a bad one is
+     * neither quoted nor kept as a cause.
+     */
+    private static URI parse(String url) {
+        try {
+            URI proxy = new URI(url);
+            if (proxy.getHost() != null && proxy.getPort() >= 0 && proxy.getPort() <= 0xFFFF) {
+                return proxy;
+            }
+        } catch (URISyntaxException e) {
+            // reported below
+        }
+        throw new IllegalArgumentException("The Kubernetes API proxy is not a URL with a host and a port");
+    }
+
+    private static boolean isLoopback(String host) {
+        if ("localhost".equals(host)) {
+            return true;
+        }
+        try {
+            // a literal address is not looked up
+            return ADDRESS.matcher(host).matches() && InetAddress.getByName(host).isLoopbackAddress();
+        } catch (UnknownHostException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Entries, separated by commas, are hosts, domains or address blocks. A domain covers itself and
+     * the names under it; an address covers only itself.
+     */
     private static boolean bypassed(String host, String noProxy) {
         if (noProxy == null) {
             return false;
         }
-        String bare = host.replace("[", "").replace("]", "");
-        return Arrays.stream(noProxy.split(",")).map(String::strip).filter(entry -> !entry.isEmpty())
-            .anyMatch(entry -> entry.equals("*") || bare.endsWith(entry) || inBlock(bare, entry));
+        boolean isName = !ADDRESS.matcher(host).matches();
+        return Arrays.stream(noProxy.split(",")).map(entry -> entry.strip().toLowerCase(Locale.ROOT))
+            .filter(entry -> !entry.isEmpty())
+            .anyMatch(entry -> {
+                String domain = entry.startsWith(".") ? entry.substring(1) : entry;
+                return entry.equals("*") || host.equals(domain) || isName && host.endsWith("." + domain)
+                    || inBlock(host, entry);
+            });
     }
 
     private static boolean inBlock(String host, String block) {

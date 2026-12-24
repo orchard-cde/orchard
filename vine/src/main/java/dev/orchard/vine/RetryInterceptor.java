@@ -17,7 +17,7 @@ final class RetryInterceptor implements Interceptor {
 
     private static final int RETRIES = 5;
     private static final Duration FIRST_DELAY = Duration.ofMillis(100);
-    /** All the waiting for one request; short of the time an exec is given to start. */
+    /** The attempts and the waits between them; no retry starts that would take a request past this. */
     private static final Duration BUDGET = Duration.ofSeconds(8);
 
     @Override
@@ -25,7 +25,7 @@ final class RetryInterceptor implements Interceptor {
         Request request = chain.request();
         boolean repeatable = request.header("Upgrade") == null
             && ("GET".equals(request.method()) || "DELETE".equals(request.method()));
-        Duration waited = Duration.ZERO;
+        long started = System.nanoTime();
         for (int retry = 0; ; retry++) {
             Response response = null;
             IOException failure = null;
@@ -34,6 +34,9 @@ final class RetryInterceptor implements Interceptor {
                 if (response.code() != 429 && !(repeatable && response.code() >= 500)) {
                     return response;
                 }
+            } catch (InterruptedIOException e) {
+                // timed out or interrupted: asking again would only hold the caller as long again
+                throw e;
             } catch (IOException e) {
                 if (!repeatable || chain.call().isCanceled()) {
                     throw e;
@@ -41,8 +44,7 @@ final class RetryInterceptor implements Interceptor {
                 failure = e;
             }
             Duration delay = delay(retry, response);
-            waited = waited.plus(delay);
-            if (retry == RETRIES || waited.compareTo(BUDGET) > 0) {
+            if (retry == RETRIES || delay.plusNanos(System.nanoTime() - started).compareTo(BUDGET) > 0) {
                 if (response != null) {
                     return response;
                 }
