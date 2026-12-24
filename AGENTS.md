@@ -122,7 +122,7 @@ and the path must be the one inside the podman machine, not the host-side `DOCKE
 `ContainerGroveE2ETest` plants the same fixture on the container provider; `-Porchard.e2e.require-container=true` makes a missing prerequisite fail instead of skipping. Prerequisites: a reachable docker or podman engine and `npm install -g @devcontainers/cli@0.93.0`.
 `KubernetesGroveE2ETest` plants its own fixture (`integration-tests/src/integrationTest/resources/kubernetes-fixture`,
 served by a git pod in the cluster; this repository's devcontainer uses docker-in-docker, which pod
-groves reject) on kind and reaches it over SSH through a real gateway. It reads only the kubeconfig the setup script writes (`ORCHARD_E2E_KUBECONFIG`, default
+groves ignore with a warning, so it would have no Docker daemon) on kind and reaches it over SSH through a real gateway. It reads only the kubeconfig the setup script writes (`ORCHARD_E2E_KUBECONFIG`, default
 `~/.kube/orchard-e2e.config`), so run the script first; without the cluster the test is skipped unless
 `-Porchard.e2e.require-kubernetes=true`. Prerequisites: `kind`, `kubectl`, docker or podman, and the
 OpenSSH client. Cluster DNS fails on a host that has run out of inotify instances

@@ -248,11 +248,22 @@ Orchard does not create NetworkPolicies. The build pod serves the built image to
 
 - The grove size sets the volume's disk size and the CPU and memory of the grove pod (request and limit). The build pod requests less and is limited to the same size per container.
 - The volume holds a full copy of the image; layers are not shared between groves.
+- The build and unpack pods also use their node's own disk, up to limits set from the grove's disk size (table below). Each container requests 1 GiB of `ephemeral-storage`. Kubernetes evicts a pod that passes a limit; the plant then fails, and the Trellis log names the limit if the eviction is already recorded on the pod. The grove pod has no such limit.
 - Each pod has 5 minutes to become Ready. The build pod lives for at most an hour, which covers installing its tools, the clone, `initializeCommand` (or a devfile's `preStart`), the build and handing the image over.
+- A failed plant deletes its pods, the grove pod included, and keeps the volume until the grove is cleared.
 - `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand` all run before the grove is ready, and a failing one fails the plant. `postAttachCommand` is not run.
 - A process a lifecycle command leaves in the background keeps running until the grove stops. Its output goes to the command's log in the grove, `/.orchard/<hook>.log` (for example `post-start.log`).
 - `userEnvProbe` is not performed: variables set only in shell profiles are absent from lifecycle commands and Bees.
 - If a plant fails, look in the Trellis log for the cause. A failed clone also sets the grove's `failureReason` code.
+
+Limits on the node's disk, where `D` is the grove's disk size in GiB:
+
+| Pod | Volume or container | Limit (GiB) | Holds |
+|-----|---------------------|-------------|-------|
+| build | BuildKit state (`emptyDir` and container) | 3 × D | layers and build cache |
+| build | `/out` (`emptyDir`) | 2 × D | the exported image and its extracted layout |
+| build | builder container | 3 × D + 5 | its tools and the clone; the pod's limit, both containers together (6 × D + 5), also covers the `emptyDir`s |
+| unpack | unpacker container | 3 × D + 2 | its tools, the image archive, its layout and the workspace archive |
 
 ### What a pod grove leaves out
 
@@ -289,6 +300,14 @@ A devfile grove behaves as it does on a container grove: the container component
 | `grove clear` | deleted | claim deleted |
 
 The volume holds the image's top-level directories, so installed packages and changes under them survive a stop. Lost on stop: files written directly in `/`, anything under a top-level directory created after planting, `/proc`, `/sys`, `/dev` and tmpfs mounts. `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf` come from the kubelet, not the volume, so edits to them do not persist either. Start runs `postStartCommand` again, does not rebuild, and fails if the claim no longer exists. To rebuild, clear the grove and plant again.
+
+### When a grove pod dies
+
+A grove pod is not restarted if it dies: it is evicted, its node reboots or is drained, or an out-of-memory kill takes its first process. Orchard checks running groves only when the server starts and when their provider instance is edited, so until then the grove still shows `FLOURISHING`.
+
+Stop the grove, then start it: `trowel grove stop <id>`, then `trowel grove start <id>`. Stop removes what is left of the pod, and start creates a new one on the same volume, with what [a stop loses](#stop-start-and-clear) gone. A grove that a check has already marked `BLIGHTED` only needs `grove start`.
+
+While the node itself is unreachable, the pod cannot be confirmed gone: stop fails after two minutes and leaves the grove `BLIGHTED`. Stop again once the node is back or the pod has been force-deleted. A volume of a node-local StorageClass is usable only on its node.
 
 ### SSH into a Kubernetes grove
 
