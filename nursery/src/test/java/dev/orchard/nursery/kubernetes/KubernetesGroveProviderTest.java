@@ -45,8 +45,10 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -486,12 +488,44 @@ class KubernetesGroveProviderTest {
             .initializeCommand(new LifecycleCommand.Sequential(List.of("touch", "ready"))).build());
 
         assertThat(exec("cat > '/tmp/orchard/initialize'").stdin())
-            .isEqualTo("cd '/var/lib/orchard/workspaces/" + plot.id() + "' || exit\nset -e\ntouch ready\n");
+            .isEqualTo("cd '/var/lib/orchard/workspaces/" + plot.id() + "' || exit\n(\ntouch ready\n) || exit\n");
         for (String command : List.of("touch ready", "make deps", "echo a", "./serve")) {
             assertThat(execs).noneMatch(e -> e.command().contains(command));
             assertThat(requests).noneMatch(request ->
                 URLDecoder.decode(request, StandardCharsets.UTF_8).contains(command));
         }
+    }
+
+    /** Runs, in a local shell, the initializeCommand script of these parallel steps in {@code workspace}. */
+    private int initialize(Path workspace, String... steps) throws IOException, InterruptedException {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        Map<String, List<String>> named = new LinkedHashMap<>();
+        for (String step : steps) {
+            named.put("step" + named.size(), List.of(step));
+        }
+        execs.clear();
+        grow(provider, plot, DevcontainerSeed.builder().image("alpine")
+            .initializeCommand(new LifecycleCommand.Parallel(named)).build());
+
+        String script = exec("cat > '/tmp/orchard/initialize'").stdin()
+            .replace(plot.workspacePath().toString(), workspace.toString());
+        return new ProcessBuilder("sh", "-c", script).directory(home.toFile()).inheritIO().start().waitFor();
+    }
+
+    @Test
+    void aFailingInitializeStepFailsTheScript() throws Exception {
+        assertThat(initialize(home, "false && true", "touch later")).isNotZero();
+        assertThat(home.resolve("later")).doesNotExist();
+    }
+
+    @Test
+    void initializeStepsDoNotAffectEachOther() throws Exception {
+        Path sub = Files.createDirectory(home.resolve("sub"));
+
+        assertThat(initialize(home, "cd sub && exit 0", "touch here # the workspace")).isZero();
+        assertThat(home.resolve("here")).exists();
+        assertThat(sub.resolve("here")).doesNotExist();
     }
 
     @Test

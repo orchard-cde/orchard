@@ -46,9 +46,6 @@ final class GrovePodSpec {
     /** Top-level directories the runtime provides. */
     private static final Set<String> RUNTIME_DIRS = Set.of("proc", "sys", "dev");
 
-    private static final Map<String, Quantity> BUILDER_REQUESTS =
-        Map.of("cpu", new Quantity("100m"), "memory", new Quantity("256Mi"));
-
     private GrovePodSpec() {
     }
 
@@ -88,15 +85,14 @@ final class GrovePodSpec {
                 .timeoutSeconds(10)
                 .failureThreshold(60))
             // RUN steps execute here.
-            .resources(resources(plot))
+            .resources(buildResources(plot, 500, 1024))
             .volumeMounts(List.of(
                 new V1VolumeMount().name("shared").mountPath("/shared"),
                 new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));
         V1Container builder = sleeper("builder", config)
             // Rootless BuildKit's client needs it, and an exec does not set it.
             .env(List.of(new V1EnvVar().name("HOME").value("/root")))
-            // buildkitd asks for the plot's size; asking for it twice would need twice the room.
-            .resources(resources(plot).requests(BUILDER_REQUESTS))
+            .resources(buildResources(plot, 100, 256))
             .volumeMounts(List.of(
                 new V1VolumeMount().name("shared").mountPath("/shared"),
                 new V1VolumeMount().name("out").mountPath("/out")));
@@ -237,6 +233,16 @@ final class GrovePodSpec {
             "cpu", new Quantity(Integer.toString(plot.spec().cpuCores())),
             "memory", new Quantity(plot.spec().memoryMb() + "Mi"));
         return new V1ResourceRequirements().requests(resources).limits(resources);
+    }
+
+    /**
+     * The plot's size as the limit, but little requested: the build pod still serves the image while the
+     * unpack pod, which asks for the plot's size, runs.
+     */
+    private static V1ResourceRequirements buildResources(PodPlot plot, int milliCpus, int memoryMb) {
+        return resources(plot).requests(Map.of(
+            "cpu", new Quantity(Math.min(milliCpus, plot.spec().cpuCores() * 1000) + "m"),
+            "memory", new Quantity(Math.min(memoryMb, plot.spec().memoryMb()) + "Mi")));
     }
 
     private static V1Pod pod(PodPlot plot, String suffix, String namespace, String role, V1PodSpec spec) {

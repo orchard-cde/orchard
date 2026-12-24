@@ -68,17 +68,37 @@ class GrovePodSpecTest {
         }
     }
 
-    /** RUN steps execute in buildkitd, so it gets the size; the builder only asks for a little beside it. */
+    /**
+     * The build pod still serves the image while the unpack pod runs, so it asks for little and may use up
+     * to the plot's size. RUN steps execute in buildkitd.
+     */
     @Test
-    void theBuildPodAsksForAboutThePlotsSize() {
+    void theBuildPodAsksForLittleAndMayUseThePlotsSize() {
         V1Pod pod = GrovePodSpec.buildPod(PLOT, CONFIG);
         var size = only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources();
+        var buildkit = pod.getSpec().getInitContainers().getFirst().getResources();
         var builder = only(pod).getResources();
 
-        assertThat(pod.getSpec().getInitContainers().getFirst().getResources()).isEqualTo(size);
+        assertThat(buildkit.getLimits()).isEqualTo(size.getLimits());
         assertThat(builder.getLimits()).isEqualTo(size.getLimits());
+        assertThat(buildkit.getRequests()).containsOnly(
+            Map.entry("cpu", new Quantity("500m")), Map.entry("memory", new Quantity("1024Mi")));
         assertThat(builder.getRequests()).containsOnly(
             Map.entry("cpu", new Quantity("100m")), Map.entry("memory", new Quantity("256Mi")));
+    }
+
+    /** Kubernetes refuses a request above its limit. */
+    @Test
+    void theBuildPodsRequestsNeverExceedASmallPlotsLimits() {
+        PodPlot small = new PodPlot(PLOT_ID, PLOT.groveId(), PLOT.providerId(), null, PlotState.GERMINATING,
+            Instant.now(), null, Path.of(WORKSPACE), new ContainerSpec(1, 128), null, "groves",
+            PLOT.podName(), 20);
+        V1Pod pod = GrovePodSpec.buildPod(small, CONFIG);
+
+        assertThat(pod.getSpec().getInitContainers().getFirst().getResources().getRequests()).containsOnly(
+            Map.entry("cpu", new Quantity("500m")), Map.entry("memory", new Quantity("128Mi")));
+        assertThat(only(pod).getResources().getRequests()).containsOnly(
+            Map.entry("cpu", new Quantity("100m")), Map.entry("memory", new Quantity("128Mi")));
     }
 
     /** A local volume stays on the node the unpack pod lands on, which must then have room for the grove. */

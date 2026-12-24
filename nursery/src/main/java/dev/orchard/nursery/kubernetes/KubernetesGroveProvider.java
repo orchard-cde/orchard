@@ -303,8 +303,9 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             case LifecycleCommand.Parallel parallel -> List.copyOf(parallel.steps().values());
         };
         StringBuilder script = new StringBuilder("cd ").append(ShellQuote.quote(workspace))
-            .append(" || exit\nset -e\n");
-        steps.forEach(step -> script.append(String.join(" ", step)).append('\n'));
+            .append(" || exit\n");
+        // A subshell each, so that one step's cd or exit leaves the others alone.
+        steps.forEach(step -> script.append("(\n").append(String.join(" ", step)).append("\n) || exit\n"));
         String path = upload(builder, "initialize", script.toString().getBytes(StandardCharsets.UTF_8));
         builder.execute("sh " + path, LONG_TIMEOUT_SECONDS);
     }
