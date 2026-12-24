@@ -1,7 +1,6 @@
 package dev.orchard.nursery.kubernetes;
 
 import dev.orchard.core.model.DevcontainerSeed;
-import dev.orchard.core.model.LifecycleCommand;
 import dev.orchard.harvest.DevcontainerParser;
 import dev.orchard.vine.ShellQuote;
 import tools.jackson.core.JacksonException;
@@ -12,10 +11,12 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
@@ -27,6 +28,14 @@ import java.util.regex.Pattern;
  * devcontainer.json the label does not carry. The label's last entry is devcontainer.json's own.
  *
  * @param containerUser name, number or {@code user:group}
+ * <p>{@code remoteEnv} and {@code unsetEnv} are for a POSIX shell script: write
+ * {@code export NAME=value} for each {@code remoteEnv} entry, in map order, then {@code unset NAME} for
+ * each {@code unsetEnv} name. Every name is a shell identifier. Every value is already a complete shell
+ * word, to be written verbatim and never quoted again: single-quoted literals, and {@code "${NAME-}"} or
+ * {@code "${NAME-default}"} where {@code ${containerEnv:NAME}} names a variable that neither the image
+ * nor {@code containerEnv} sets, for the shell to expand.
+ *
+ * @param containerUser name, number or {@code user:group}
  * @param env           the image's environment, then {@code containerEnv}
  */
 record PodDevcontainer(
@@ -34,6 +43,7 @@ record PodDevcontainer(
     String remoteUser,
     Map<String, String> env,
     Map<String, String> remoteEnv,
+    List<String> unsetEnv,
     String workspaceFolder,
     List<String> entrypoints,
     boolean overrideCommand,
@@ -51,6 +61,9 @@ record PodDevcontainer(
 
     private static final Pattern VARIABLE = Pattern.compile("\\$\\{(.*?)}");
     private static final Pattern SIZE = Pattern.compile("(\\d+(?:\\.\\d+)?) ?(?:([kmgtp])i?)?b?", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    private static final Set<String> MOUNT_FIELDS =
+        Set.of("type", "source", "target", "readonly", "consistency", "external");
     private static final JsonMapper JSON = JsonMapper.shared();
     private static final DevcontainerParser PARSER = new DevcontainerParser();
 
@@ -72,18 +85,17 @@ record PodDevcontainer(
         if (seed.dockerComposeFile() != null) {
             throw unsupported("dockerComposeFile", null);
         }
-        List<Entry> entries = entries(metadataLabelJson);
-        for (Entry entry : entries) {
-            if (Boolean.TRUE.equals(entry.config().privileged())) {
-                throw unsupported("privileged", entry.feature());
-            }
-            if (!entry.config().capAdd().isEmpty()) {
-                throw unsupported("capAdd", entry.feature());
-            }
-            if (!entry.config().securityOpt().isEmpty()) {
-                throw unsupported("securityOpt", entry.feature());
-            }
+        if (Boolean.TRUE.equals(seed.privileged())) {
+            throw unsupported("privileged", null);
         }
+        if (!seed.capAdd().isEmpty()) {
+            throw unsupported("capAdd", null);
+        }
+        if (!seed.securityOpt().isEmpty()) {
+            throw unsupported("securityOpt", null);
+        }
+        List<Entry> entries = entries(metadataLabelJson);
+        entries.forEach(PodDevcontainer::check);
 
         Map<String, String> imageEnv = new LinkedHashMap<>();
         image.env().forEach(variable -> putVariable(imageEnv, variable));
@@ -95,18 +107,27 @@ record PodDevcontainer(
             value -> substitute(value, devcontainerId, defaultWorkspaceFolder, folder, imageEnv);
 
         Map<String, String> env = new LinkedHashMap<>(imageEnv);
-        entries.forEach(entry -> entry.config().containerEnv()
-            .forEach((name, value) -> env.put(name, beforeContainer.apply(value))));
+        for (Entry entry : entries) {
+            entry.config().containerEnv().forEach((name, value) -> {
+                requireName("containerEnv", name, entry.feature());
+                env.put(name, beforeContainer.apply(value));
+            });
+        }
         Long shmSize = runArgs(seed.runArgs(), beforeContainer, env);
 
         Function<String, String> inContainer =
             value -> substitute(value, devcontainerId, defaultWorkspaceFolder, folder, env);
+        for (String mount : seed.mounts()) {
+            String type = mount(mountFields(inContainer.apply(mount), null), null).type();
+            requireMountType(type, null);
+        }
 
         String containerUser = image.user() == null || image.user().isBlank() ? "root" : image.user();
         String remoteUser = null;
         boolean overrideCommand = true;
         boolean init = false;
         Map<String, String> remoteEnv = new LinkedHashMap<>();
+        Set<String> unsetEnv = new LinkedHashSet<>();
         List<String> entrypoints = new ArrayList<>();
         Map<Hook, List<List<String>>> lifecycle = new EnumMap<>(Hook.class);
         Map<String, Mount> mounts = new LinkedHashMap<>();
@@ -120,37 +141,46 @@ record PodDevcontainer(
             init |= Boolean.TRUE.equals(config.init());
             // The raw node, not the parsed config: a null value unsets the variable.
             entry.json().path("remoteEnv").properties().forEach(variable -> {
+                String name = variable.getKey();
+                requireName("remoteEnv", name, entry.feature());
                 if (variable.getValue().isNull()) {
-                    remoteEnv.remove(variable.getKey());
+                    remoteEnv.remove(name);
+                    unsetEnv.add(name);
                 } else {
-                    remoteEnv.put(variable.getKey(), inContainer.apply(variable.getValue().asString()));
+                    unsetEnv.remove(name);
+                    remoteEnv.put(name, shellWord(variable.getValue().asString(), env, inContainer));
                 }
             });
             String entrypoint = entry.json().path("entrypoint").asString("");
             if (!entrypoint.isBlank()) {
                 entrypoints.add(inContainer.apply(entrypoint));
             }
-            addHook(lifecycle, Hook.ON_CREATE, config.onCreateCommand(), inContainer);
-            addHook(lifecycle, Hook.UPDATE_CONTENT, config.updateContentCommand(), inContainer);
-            addHook(lifecycle, Hook.POST_CREATE, config.postCreateCommand(), inContainer);
-            addHook(lifecycle, Hook.POST_START, config.postStartCommand(), inContainer);
-            for (String mount : config.mounts()) {
-                addMount(mounts, inContainer.apply(mount), entry.feature());
+            addHook(lifecycle, Hook.ON_CREATE, entry.json().path("onCreateCommand"), inContainer);
+            addHook(lifecycle, Hook.UPDATE_CONTENT, entry.json().path("updateContentCommand"), inContainer);
+            addHook(lifecycle, Hook.POST_CREATE, entry.json().path("postCreateCommand"), inContainer);
+            addHook(lifecycle, Hook.POST_START, entry.json().path("postStartCommand"), inContainer);
+            for (JsonNode node : entry.json().path("mounts")) {
+                Map<String, String> fields = node.isString()
+                    ? mountFields(inContainer.apply(node.asString()), entry.feature())
+                    : mountFields(node, inContainer, entry.feature());
+                Mount mount = mount(fields, entry.feature());
+                // Keyed by target, so a later mount replaces an earlier one and takes its position.
+                String target = fields.get("target");
+                mounts.remove(target);
+                mounts.put(target, mount);
             }
         }
 
         List<String> volumes = new ArrayList<>();
         List<String> tmpfs = new ArrayList<>();
         mounts.forEach((target, mount) -> {
-            switch (mount.type()) {
-                case "volume" -> volumes.add(target);
-                case "tmpfs" -> tmpfs.add(target);
-                default -> throw unsupported("mounts (type " + mount.type() + " at " + target + ")", mount.feature());
-            }
+            requireMountType(mount.type(), mount.feature());
+            (mount.type().equals("tmpfs") ? tmpfs : volumes).add(target);
         });
 
         return new PodDevcontainer(containerUser, remoteUser != null ? remoteUser : containerUser,
-            Collections.unmodifiableMap(env), Collections.unmodifiableMap(remoteEnv), folder,
+            Collections.unmodifiableMap(env), Collections.unmodifiableMap(remoteEnv),
+            List.copyOf(unsetEnv), folder,
             List.copyOf(entrypoints), overrideCommand, init, Collections.unmodifiableMap(lifecycle),
             List.copyOf(volumes), List.copyOf(tmpfs), shmSize);
     }
@@ -177,6 +207,31 @@ record PodDevcontainer(
         return entries;
     }
 
+    /**
+     * Rejects what a pod cannot give, reading the raw JSON: the parser reads a wrong shape as empty,
+     * which would let it through.
+     */
+    private static void check(Entry entry) {
+        JsonNode privileged = entry.json().path("privileged");
+        if (isSet(privileged) && !(privileged.isBoolean() && !privileged.booleanValue())) {
+            throw unsupported("privileged", entry.feature());
+        }
+        for (String property : List.of("capAdd", "securityOpt")) {
+            JsonNode node = entry.json().path(property);
+            if (isSet(node) && !(node.isArray() && node.isEmpty())) {
+                throw unsupported(property, entry.feature());
+            }
+        }
+        JsonNode mounts = entry.json().path("mounts");
+        if (isSet(mounts) && !mounts.isArray()) {
+            throw unsupported("mounts (not an array)", entry.feature());
+        }
+    }
+
+    private static boolean isSet(JsonNode node) {
+        return !node.isMissingNode() && !node.isNull();
+    }
+
     private static String lastSet(String value, Function<String, String> substitution, String previous) {
         if (value == null) {
             return previous;
@@ -185,36 +240,135 @@ record PodDevcontainer(
         return substituted.isBlank() ? previous : substituted;
     }
 
-    private static void addHook(Map<Hook, List<List<String>>> lifecycle, Hook hook, LifecycleCommand command,
+    private static void addHook(Map<Hook, List<List<String>>> lifecycle, Hook hook, JsonNode command,
                                 Function<String, String> substitution) {
-        List<List<String>> steps = switch (command) {
-            case null -> List.of();
-            case LifecycleCommand.Sequential sequential -> List.of(sequential.args());
-            case LifecycleCommand.Parallel parallel -> List.copyOf(parallel.steps().values());
-        };
-        // One argument is a shell command line; several are an argv, which the shell must not re-split.
-        List<String> commands = steps.stream()
-            .map(args -> args.stream().map(substitution).toList())
-            .map(args -> args.size() == 1 ? args.getFirst() : ShellQuote.join(args))
-            .filter(line -> !line.isBlank())
-            .toList();
+        List<String> commands = new ArrayList<>();
+        // The object form holds one command per property; a string or an array is one command.
+        for (JsonNode step : command.isObject() ? command : List.of(command)) {
+            if (step.isString()) {
+                commands.add(substitution.apply(step.asString()));
+            } else if (step.isArray()) {
+                // An argv, which the shell must not re-split.
+                commands.add(ShellQuote.join(step.valueStream()
+                    .map(argument -> substitution.apply(argument.asString()))
+                    .toList()));
+            }
+        }
+        commands.removeIf(String::isBlank);
         if (!commands.isEmpty()) {
-            lifecycle.computeIfAbsent(hook, key -> new ArrayList<>()).add(commands);
+            lifecycle.computeIfAbsent(hook, key -> new ArrayList<>()).add(List.copyOf(commands));
         }
     }
 
-    /** Keyed by target, so a later mount replaces an earlier one. */
-    private static void addMount(Map<String, Mount> mounts, String mount, String feature) {
+    /** A {@code --mount} string. Anything docker might read differently from this is rejected. */
+    private static Map<String, String> mountFields(String mount, String feature) {
+        requirePlain(mount, feature);
         Map<String, String> fields = new LinkedHashMap<>();
-        for (String field : mount.split(",")) {
-            putVariable(fields, field);
+        for (String field : mount.split(",", -1)) {
+            int equals = field.indexOf('=');
+            String key = equals < 0 ? field : field.substring(0, equals);
+            if (equals < 0 && !key.equals("readonly") && !key.equals("ro")) {
+                throw unsupported("mounts (field '" + key + "' without a value)", feature);
+            }
+            putMountField(fields, key, field.substring(equals + 1), feature);
         }
-        String target = fields.getOrDefault("target", fields.getOrDefault("dst", fields.get("destination")));
+        return fields;
+    }
+
+    /** The object form of a mount. */
+    private static Map<String, String> mountFields(JsonNode mount, Function<String, String> substitution,
+                                                   String feature) {
+        if (!mount.isObject()) {
+            throw unsupported("mounts (neither a string nor an object)", feature);
+        }
+        Map<String, String> fields = new LinkedHashMap<>();
+        mount.properties().forEach(field -> {
+            if (!field.getValue().isString() && !field.getValue().isBoolean()) {
+                throw unsupported("mounts (field '" + field.getKey() + "' is not a string)", feature);
+            }
+            String value = substitution.apply(field.getValue().asString());
+            requirePlain(value, feature);
+            if (value.indexOf(',') >= 0) {
+                throw unsupported("mounts (comma in '" + field.getKey() + "')", feature);
+            }
+            putMountField(fields, field.getKey(), value, feature);
+        });
+        return fields;
+    }
+
+    private static void requirePlain(String text, String feature) {
+        if (text.chars().anyMatch(c -> c == '"' || c == '\'' || c == '\n' || c == '\r')) {
+            throw unsupported("mounts (quote or line break)", feature);
+        }
+    }
+
+    private static void putMountField(Map<String, String> fields, String key, String value, String feature) {
+        String name = switch (key) {
+            case "src" -> "source";
+            case "dst", "destination" -> "target";
+            case "ro" -> "readonly";
+            default -> key;
+        };
+        if (!MOUNT_FIELDS.contains(name)) {
+            throw unsupported("mounts (field '" + key + "')", feature);
+        }
+        if (fields.put(name, value) != null) {
+            throw unsupported("mounts (" + name + " given twice)", feature);
+        }
+    }
+
+    private static Mount mount(Map<String, String> fields, String feature) {
+        String target = fields.get("target");
         if (target == null || target.isBlank()) {
             throw unsupported("mounts (no target)", feature);
         }
-        mounts.remove(target);
-        mounts.put(target, new Mount(fields.getOrDefault("type", "volume"), feature));
+        return new Mount(fields.getOrDefault("type", "volume"), feature);
+    }
+
+    private static void requireMountType(String type, String feature) {
+        if (!type.equals("volume") && !type.equals("tmpfs")) {
+            throw unsupported("mounts (type " + type + ")", feature);
+        }
+    }
+
+    private static void requireName(String property, String name, String feature) {
+        if (!NAME.matcher(name).matches()) {
+            throw unsupported(property + " (name '" + name + "')", feature);
+        }
+    }
+
+    /**
+     * A {@code remoteEnv} value as one shell word. {@code ${containerEnv:NAME}} for a variable known only
+     * to the running container becomes a parameter expansion; everything else is single-quoted.
+     */
+    private static String shellWord(String value, Map<String, String> containerEnv,
+                                    Function<String, String> substitution) {
+        StringBuilder word = new StringBuilder();
+        StringBuilder literal = new StringBuilder();
+        Matcher matcher = VARIABLE.matcher(value);
+        int end = 0;
+        while (matcher.find()) {
+            literal.append(value, end, matcher.start());
+            end = matcher.end();
+            String[] parts = matcher.group(1).split(":");
+            if (parts.length < 2 || !parts[0].equals("containerEnv") || containerEnv.containsKey(parts[1])) {
+                literal.append(substitution.apply(matcher.group()));
+                continue;
+            }
+            requireName("remoteEnv", parts[1], null);
+            if (!literal.isEmpty()) {
+                word.append(ShellQuote.quote(literal.toString()));
+                literal.setLength(0);
+            }
+            // The default holds no '}': VARIABLE ends at the first one.
+            String fallback = parts.length > 2 ? parts[2].replaceAll("[\\\\$\"`]", "\\\\$0") : "";
+            word.append("\"${").append(parts[1]).append('-').append(fallback).append("}\"");
+        }
+        literal.append(value.substring(end));
+        if (!literal.isEmpty() || word.isEmpty()) {
+            word.append(ShellQuote.quote(literal.toString()));
+        }
+        return word.toString();
     }
 
     /** Adds the {@code --env} values to {@code env} and returns the last {@code --shm-size}, if any. */
@@ -246,7 +400,8 @@ record PodDevcontainer(
             value = substitution.apply(value);
             if (flag.equals("--shm-size")) {
                 shmSize = bytes(value);
-            } else if (value.indexOf('=') > 0) {
+            } else if (value.indexOf('=') >= 0) {
+                requireName("runArgs " + flag, value.substring(0, value.indexOf('=')), null);
                 putVariable(env, value);
             } else {
                 // Docker would copy the variable from the host, and a pod has none.

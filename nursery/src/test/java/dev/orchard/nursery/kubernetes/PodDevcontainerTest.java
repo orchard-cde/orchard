@@ -67,7 +67,7 @@ class PodDevcontainerTest {
         assertEquals("vscode", resolved.remoteUser());
         assertEquals("root", resolved.containerUser());
         assertEquals(FOLDER + "/tool", resolved.env().get("TOOL_HOME"));
-        assertEquals(Map.of("PATH", resolved.env().get("PATH") + ":/opt/tool/bin"), resolved.remoteEnv());
+        assertEquals(Map.of("PATH", "'" + resolved.env().get("PATH") + ":/opt/tool/bin'"), resolved.remoteEnv());
         assertEquals(FOLDER, resolved.workspaceFolder());
         assertEquals(List.of("/usr/local/share/tool-init.sh"), resolved.entrypoints());
         assertTrue(resolved.overrideCommand());
@@ -198,7 +198,8 @@ class PodDevcontainerTest {
         assertEquals(List.of("one", "two"), resolved.entrypoints());
         assertEquals("1", resolved.env().get("A"));
         assertEquals("2", resolved.env().get("B"));
-        assertEquals(Map.of("Y", "1"), resolved.remoteEnv());
+        assertEquals(Map.of("Y", "'1'"), resolved.remoteEnv());
+        assertEquals(List.of("X"), resolved.unsetEnv());
     }
 
     @Test
@@ -228,7 +229,7 @@ class PodDevcontainerTest {
         assertEquals("/usr/bin:/x", resolved.env().get("PATH"));
         assertEquals("id1", resolved.env().get("ID"));
         assertEquals("-fallback", resolved.env().get("HOST"));
-        assertEquals(Map.of("P", "/usr/bin:/x", "D", "dflt", "E", "", "W", "/src/plot-1 plot-1"),
+        assertEquals(Map.of("P", "'/usr/bin:/x'", "D", "\"${NOPE-dflt}\"", "E", "\"${NOPE-}\"", "W", "'/src/plot-1 plot-1'"),
             resolved.remoteEnv());
         assertEquals(List.of(List.of("echo /src/plot-1 ${HOME:-none}")), resolved.hooks(Hook.ON_CREATE));
     }
@@ -248,5 +249,128 @@ class PodDevcontainerTest {
         PodDevcontainer resolved = resolve("[{\"mounts\":[\"target=/a\",\"target=/b\"]},{\"mounts\":[\"target=/a\"]}]");
 
         assertEquals(List.of("/b", "/a"), resolved.volumeMounts());
+    }
+
+    @Test
+    void checksTheSeedAsWellAsTheLabel() {
+        Map<String, DevcontainerSeed> seeds = Map.of(
+            "privileged", seed().privileged(true).build(),
+            "capAdd", seed().capAdd(List.of("SYS_ADMIN")).build(),
+            "securityOpt", seed().securityOpt(List.of("seccomp=unconfined")).build(),
+            "mounts", seed().mounts(List.of("type=bind,source=/,target=/h")).build());
+
+        seeds.forEach((property, seed) -> assertTrue(rejection("[]", seed).startsWith(property), property));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "privileged  | {\"privileged\":\"false\"}",
+        "privileged  | {\"privileged\":0}",
+        "capAdd      | {\"capAdd\":\"SYS_ADMIN\"}",
+        "capAdd      | {\"capAdd\":{}}",
+        "securityOpt | {\"securityOpt\":\"seccomp=unconfined\"}",
+        "securityOpt | {\"securityOpt\":true}",
+        "mounts      | {\"mounts\":\"type=bind,source=/,target=/h\"}",
+        "mounts      | {\"mounts\":{\"type\":\"bind\",\"source\":\"/\",\"target\":\"/h\"}}",
+        "mounts      | {\"mounts\":[3]}",
+    })
+    void rejectsWrongShapes(String property, String entry) {
+        String message = rejection("[" + entry + "]", seed().build());
+
+        assertTrue(message.startsWith(property), message);
+    }
+
+    @Test
+    void acceptsTheHarmlessSpellingsOfNothing() {
+        resolve("[{\"privileged\":false,\"capAdd\":[],\"securityOpt\":null,\"mounts\":null}]");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "\"TYPE=bind,source=/,target=/h\"",
+        "{\"Type\":\"bind\",\"source\":\"/\",\"target\":\"/h\"}",
+        "\"\\\"type=bind\\\",source=/,target=/h\"",
+        "{\"type\":\"bind\",\"source\":\"/,type=volume\",\"target\":\"/h\"}",
+        "{\"type\":\"volume\",\"source\":\"/,type=bind\",\"target\":\"/h\"}",
+        "\"type=bind,type=volume,target=/h\"",
+        "\"target=/a,dst=/b\"",
+        "\"target=/a,destination=/b\"",
+        "\"source=a,src=/,target=/h\"",
+        "\"target=/h,bind\"",
+        "\"target=/h,\"",
+        "\"target=/h,bind-propagation=shared\"",
+        "{\"target\":\"/h\",\"dst\":\"/i\"}",
+    })
+    void rejectsAMountItCannotReadForCertain(String mount) {
+        String message = rejection("[{\"mounts\":[" + mount + "]}]", seed().build());
+
+        assertTrue(message.startsWith("mounts"), message);
+    }
+
+    @Test
+    void acceptsReadonlyFlags() {
+        PodDevcontainer resolved = resolve("[{\"mounts\":[\"src=v,dst=/a,readonly\",\"source=w,target=/b,ro\"]}]");
+
+        assertEquals(List.of("/a", "/b"), resolved.volumeMounts());
+    }
+
+    @Test
+    void quotesAOneElementArrayCommand() {
+        PodDevcontainer resolved = resolve("""
+            [{"onCreateCommand":["/opt/My Tool/setup"]},
+             {"onCreateCommand":{"a":["/opt/My Tool/b"],"c":"echo $HOME"}}]""");
+
+        assertEquals(List.of(List.of("'/opt/My Tool/setup'"), List.of("'/opt/My Tool/b'", "echo $HOME")),
+            resolved.hooks(Hook.ON_CREATE));
+    }
+
+    /** What a shell makes of a remoteEnv value, written as enter writes it. */
+    private static String expand(String word, String... environment) throws Exception {
+        ProcessBuilder shell = new ProcessBuilder("sh", "-uc", "export V=" + word + "; printf %s \"$V\"");
+        shell.environment().clear();
+        for (int i = 0; i < environment.length; i += 2) {
+            shell.environment().put(environment[i], environment[i + 1]);
+        }
+        Process process = shell.start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertEquals(0, process.waitFor(), word);
+        return output;
+    }
+
+    @Test
+    void leavesUnknownContainerVariablesForTheShell() throws Exception {
+        Map<String, String> remoteEnv = resolve("""
+            [{"remoteEnv":{"A":"${containerEnv:HOME}/bin:${containerEnv:PATH}",
+                           "B":"it's $(echo no) `echo no` ${containerEnv:HOSTNAME}",
+                           "C":"${containerEnv:NOPE:a $(x) \\"q\\" 'r' \\\\ `y`}",
+                           "D":""}}]""").remoteEnv();
+
+        assertEquals("/h o/bin:/usr/bin", expand(remoteEnv.get("A"), "HOME", "/h o"));
+        assertEquals("it's $(echo no) `echo no` box", expand(remoteEnv.get("B"), "HOSTNAME", "box"));
+        assertEquals("a $(x) \"q\" 'r' \\ `y`", expand(remoteEnv.get("C")));
+        assertEquals("set", expand(remoteEnv.get("C"), "NOPE", "set"));
+        assertEquals("", expand(remoteEnv.get("D")));
+        assertEquals("/bin:/usr/bin", expand(remoteEnv.get("A")));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "containerEnv | {\"containerEnv\":{\"A;id\":\"1\"}}",
+        "remoteEnv    | {\"remoteEnv\":{\"$(id)\":\"1\"}}",
+        "remoteEnv    | {\"remoteEnv\":{\"a b\":null}}",
+        "remoteEnv    | {\"remoteEnv\":{\"A\":\"${containerEnv:x;id}\"}}",
+    })
+    void rejectsNamesAShellCannotHold(String property, String entry) {
+        String message = rejection("[" + entry + "]", seed().build());
+
+        assertTrue(message.startsWith(property), message);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"--env=A B=1", "-e1A=1", "--env=A.B=1"})
+    void rejectsRunArgsNamesAShellCannotHold(String arg) {
+        String message = rejection("[]", seed().runArgs(List.of(arg)).build());
+
+        assertTrue(message.startsWith("runArgs"), message);
     }
 }
