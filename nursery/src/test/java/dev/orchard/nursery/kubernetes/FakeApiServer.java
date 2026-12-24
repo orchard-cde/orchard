@@ -5,11 +5,16 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.models.V1PodStatus;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import okio.ByteString;
 import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
 import mockwebserver3.RecordedRequest;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -21,12 +26,31 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Enough of an API server for the provider: create, read, list and delete of objects in one
- * namespace, finalizers that keep a deleted object, and events selected by their involved object.
+ * Enough of an API server for the provider: create, read, list, replace and delete of objects, kept by
+ * name whatever their namespace, finalizers that keep a deleted object, events selected by their
+ * involved object, and exec into a pod, answered by {@link #shell}.
  */
 final class FakeApiServer implements AutoCloseable {
+
+    /** One exec: the pod, the command line {@code PodCommandRunner} was given, and its standard input. */
+    record Exec(String namespace, String pod, String command, String stdin) {
+    }
+
+    /** How that command ends. */
+    record Result(int exitCode, String stdout) {
+    }
+
+    /** How {@code PodCommandRunner} wraps a command that is fed standard input. */
+    private static final Pattern FED = Pattern.compile(
+        "head -c (\\d+) \\| \\{ /bin/sh -c '(.*)'; status=\\$\\?; cat >/dev/null; exit \\$status; }",
+        Pattern.DOTALL);
+
+    /** What the pods' processes do; every exec succeeds silently by default. */
+    volatile Function<Exec, Result> shell = exec -> new Result(0, "");
 
     private final MockWebServer server = new MockWebServer();
     /** Keyed by {@code <resource>/<name>}. */
@@ -75,6 +99,9 @@ final class FakeApiServer implements AutoCloseable {
     private synchronized MockResponse handle(RecordedRequest request) {
         String[] path = request.getUrl().encodedPath().split("/");
         String resource = path[5];
+        if (path.length > 7 && path[7].equals("exec")) {
+            return exec(path[4], path[6], request.getTarget());
+        }
         String key = resource + "/" + (path.length > 6 ? path[6] : "");
         switch (request.getMethod()) {
             case "POST" -> {
@@ -106,10 +133,81 @@ final class FakeApiServer implements AutoCloseable {
                 }
                 return json(200, object.toString());
             }
+            case "PUT" -> {
+                if (!objects.containsKey(key)) {
+                    return status(404, "not found");
+                }
+                JsonObject object = JsonParser.parseString(request.getBody().utf8()).getAsJsonObject();
+                objects.put(key, object);
+                return json(200, object.toString());
+            }
             default -> {
                 return status(405, "not supported");
             }
         }
+    }
+
+    private MockResponse exec(String namespace, String pod, String target) {
+        if (!objects.containsKey("pods/" + pod)) {
+            return status(404, "no pod " + pod);
+        }
+        String argument = null;
+        for (String parameter : target.substring(target.indexOf('?') + 1).split("&")) {
+            if (parameter.startsWith("command=")) {
+                argument = URLDecoder.decode(parameter.substring("command=".length()), StandardCharsets.UTF_8);
+            }
+        }
+        // The command is the last argument of the runner's watchdog.
+        Matcher fed = FED.matcher(argument);
+        boolean reads = fed.matches();
+        String command = reads ? fed.group(2).replace("'\\''", "'") : argument;
+        int length = reads ? Integer.parseInt(fed.group(1)) : 0;
+        ByteArrayOutputStream stdin = new ByteArrayOutputStream();
+        return new MockResponse.Builder()
+            .webSocketUpgrade(new WebSocketListener() {
+                @Override
+                public void onOpen(WebSocket socket, Response response) {
+                    if (length == 0) {
+                        run(socket);
+                    }
+                }
+
+                @Override
+                public void onMessage(WebSocket socket, ByteString message) {
+                    byte[] frame = message.toByteArray();
+                    if (frame.length > 1 && frame[0] == 0) {
+                        stdin.write(frame, 1, frame.length - 1);
+                        if (stdin.size() == length) {
+                            run(socket);
+                        }
+                    }
+                }
+
+                @Override
+                public void onClosing(WebSocket socket, int code, String reason) {
+                    socket.close(1000, null);
+                }
+
+                private void run(WebSocket socket) {
+                    Result result = shell.apply(
+                        new Exec(namespace, pod, command, stdin.toString(StandardCharsets.UTF_8)));
+                    send(socket, 1, result.stdout());
+                    send(socket, 3, result.exitCode() == 0
+                        ? "{\"status\":\"Success\"}"
+                        : "{\"status\":\"Failure\",\"reason\":\"NonZeroExitCode\",\"details\":{\"causes\":"
+                            + "[{\"reason\":\"ExitCode\",\"message\":\"" + result.exitCode() + "\"}]}}");
+                }
+            })
+            .addHeader("Sec-WebSocket-Protocol", "v5.channel.k8s.io")
+            .build();
+    }
+
+    private static void send(WebSocket socket, int channel, String text) {
+        byte[] body = text.getBytes(StandardCharsets.UTF_8);
+        byte[] frame = new byte[body.length + 1];
+        frame[0] = (byte) channel;
+        System.arraycopy(body, 0, frame, 1, body.length);
+        socket.send(ByteString.of(frame));
     }
 
     private JsonObject list(String resource, String fieldSelector) {

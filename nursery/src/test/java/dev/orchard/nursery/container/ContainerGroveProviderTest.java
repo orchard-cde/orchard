@@ -72,6 +72,14 @@ class ContainerGroveProviderTest {
             Instant.now(), Instant.now(), d.workspacePath(), ContainerRuntime.DOCKER, d.spec(), null);
     }
 
+    /** A null runtime would read as "the channel is inside the grove". */
+    @Test
+    void anUnplantedPlotHasNoExecTarget() {
+        assertThatThrownBy(() -> provider.execTarget(draft()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("no container runtime");
+    }
+
     @Test
     void refusesAPodPlot() {
         PodPlot pod = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "h-1",

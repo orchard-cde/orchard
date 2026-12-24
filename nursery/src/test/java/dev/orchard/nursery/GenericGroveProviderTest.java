@@ -145,8 +145,6 @@ class GenericGroveProviderTest {
 
         assertFinal(base.getMethod("plantSubstrate", Plot.class));
         assertFinal(base.getMethod("reserve", UUID.class, SeedlingSpec.class));
-        assertFinal(base.getMethod("growFruit", Plot.class, Fruit.class));
-        assertFinal(base.getMethod("compostFruit", Plot.class, Fruit.class));
         assertFinal(base.getMethod("vine", Plot.class));
         assertFinal(base.getMethod("verifyDevcontainerCli", Plot.class, String.class));
         assertFinal(base.getDeclaredMethod("narrow", Plot.class));

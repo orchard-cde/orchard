@@ -186,22 +186,22 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
     protected abstract String workspacePathFor(P plot);
 
     @Override
-    public final CompletableFuture<Fruit> growFruit(Plot plot, Fruit fruit) {
+    public CompletableFuture<Fruit> growFruit(Plot plot, Fruit fruit) {
         return fruitGrower.grow(execTarget(plot), fruit);
     }
 
     @Override
-    public final CompletableFuture<Void> compostFruit(Plot plot, Fruit fruit) {
+    public CompletableFuture<Void> compostFruit(Plot plot, Fruit fruit) {
         return fruitGrower.compost(execTarget(plot), fruit);
     }
 
     @Override
-    public final CompletableFuture<Fruit> pickFruit(Plot plot, Fruit fruit) {
+    public CompletableFuture<Fruit> pickFruit(Plot plot, Fruit fruit) {
         return fruitGrower.pick(execTarget(plot), fruit);
     }
 
     @Override
-    public final CompletableFuture<Fruit> ripenFruit(Plot plot, Fruit fruit) {
+    public CompletableFuture<Fruit> ripenFruit(Plot plot, Fruit fruit) {
         return fruitGrower.ripen(execTarget(plot), fruit);
     }
 

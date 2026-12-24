@@ -68,6 +68,16 @@ class GrovePodSpecTest {
         }
     }
 
+    /** RUN steps execute in buildkitd, not in the builder. */
+    @Test
+    void bothBuildContainersAreHeldToThePlotsSize() {
+        V1Pod pod = GrovePodSpec.buildPod(PLOT, CONFIG);
+        var size = pod.getSpec().getContainers().getFirst().getResources();
+
+        assertThat(size.getLimits()).isNotEmpty();
+        assertThat(pod.getSpec().getInitContainers().getFirst().getResources()).isEqualTo(size);
+    }
+
     @Test
     void theBuildPodRunsRootlessBuildKitBesideTheBuilder() {
         V1Pod pod = GrovePodSpec.buildPod(PLOT, CONFIG);

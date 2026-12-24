@@ -50,7 +50,7 @@ public class ProviderFactory {
             }
             case KUBERNETES -> {
                 KubernetesConfig cfg = (KubernetesConfig) bound;
-                yield new KubernetesGroveProvider(id, name, cfg, fruitGrower,
+                yield new KubernetesGroveProvider(id, name, cfg, devcontainerCliConfig, fruitGrower,
                     KubernetesClients.create(cfg.kubeconfig()));
             }
         };

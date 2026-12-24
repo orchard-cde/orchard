@@ -109,6 +109,10 @@ public class ContainerGroveProvider extends AbstractGroveProvider<EngineContaine
 
     @Override
     protected ContainerRuntime runtime(EngineContainerPlot plot) {
+        // A null runtime in an ExecTarget means the channel is inside the grove, which an engine never is.
+        if (plot.runtime() == null) {
+            throw new IllegalStateException("plot " + plot.id() + " has no container runtime: it was never planted");
+        }
         return plot.runtime();
     }
 

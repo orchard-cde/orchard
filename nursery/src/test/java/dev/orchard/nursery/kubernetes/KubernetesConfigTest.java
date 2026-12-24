@@ -104,9 +104,10 @@ class KubernetesConfigTest {
     }
 
     @Test
-    void namespaceAndKubeconfigRelocate() {
+    void namespacesAndKubeconfigRelocate() {
         assertThat(bind(map()).relocatingFields()).containsOnly(
-            Map.entry("namespace", "groves"), Map.entry("kubeconfig", Path.of("/etc/orchard/kubeconfig")));
+            Map.entry("namespace", "groves"), Map.entry("buildNamespace", "builds"),
+            Map.entry("kubeconfig", Path.of("/etc/orchard/kubeconfig")));
     }
 
     @Test

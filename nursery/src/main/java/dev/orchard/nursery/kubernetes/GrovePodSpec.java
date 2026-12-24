@@ -61,31 +61,6 @@ final class GrovePodSpec {
                     .requests(Map.of("storage", new Quantity(plot.diskGb() + "Gi")))));
     }
 
-    /** No command or args: the image's own start command prepares the volume and runs dockerd. */
-    static V1Pod pod(PodPlot plot, String hostImage) {
-        V1Container grove = new V1Container()
-            .name("grove")
-            .image(hostImage)
-            .securityContext(new V1SecurityContext().privileged(true))
-            .resources(resources(plot))
-            .readinessProbe(new V1Probe()
-                .exec(new V1ExecAction().command(List.of("docker", "info")))
-                .periodSeconds(5)
-                .timeoutSeconds(10))
-            .volumeMounts(List.of(
-                new V1VolumeMount().name(VOLUME).subPath("workspaces").mountPath(WORKSPACE_ROOT),
-                new V1VolumeMount().name(VOLUME).subPath("docker").mountPath("/var/lib/docker")));
-        return new V1Pod()
-            .apiVersion("v1")
-            .kind("Pod")
-            .metadata(metadata(plot))
-            .spec(new V1PodSpec()
-                .restartPolicy("Never")
-                .automountServiceAccountToken(false)
-                .containers(List.of(grove))
-                .volumes(List.of(groveVolume(plot))));
-    }
-
     /**
      * Where the image is built: the devcontainer CLI beside a rootless BuildKit, which needs seccomp and
      * AppArmor unconfined to make its user namespace.
@@ -109,6 +84,8 @@ final class GrovePodSpec {
                 .periodSeconds(2)
                 .timeoutSeconds(10)
                 .failureThreshold(60))
+            // RUN steps execute here.
+            .resources(resources(plot))
             .volumeMounts(List.of(
                 new V1VolumeMount().name("shared").mountPath("/shared"),
                 new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));

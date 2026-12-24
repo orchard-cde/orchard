@@ -50,6 +50,7 @@ public record KubernetesConfig(String namespace, String buildNamespace, String b
     public Map<String, Object> relocatingFields() {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("namespace", namespace);
+        fields.put("buildNamespace", buildNamespace);
         fields.put("kubeconfig", kubeconfig);
         return fields;
     }

@@ -22,10 +22,13 @@ public sealed interface RouteConnectionDetails {
 
         String containerId();
 
-        /** Null runs as the image's user. */
+        /** Null on a container runs as the image's user; always null for a pod, whose entry script picks it. */
         String user();
 
-        /** Null starts in the image's working directory. */
+        /**
+         * Null on a container starts in the image's working directory; always null for a pod, whose entry
+         * script picks it.
+         */
         String workspaceFolder();
     }
 
