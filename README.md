@@ -178,12 +178,12 @@ sha256sum --check checksums-sha256.txt --ignore-missing
 │              Spring Boot Controllers & Services             │
 ├───────────────┬────────────────────────┬────────────────────┤
 │    Harvest    │        Nursery         │       Apiary       │
-│  Devcontainer │    VM Provisioning     │   BeeKeeper (AI)   │
-│    Parsing    │    (QEMU, AWS, GCP,    │      OpenCode      │
-│               │         Azure)         │  (others planned)  │
+│  Devcontainer │    Grove Providers     │   BeeKeeper (AI)   │
+│    Parsing    │   (QEMU, container,    │      OpenCode      │
+│               │    Kubernetes, AWS)    │  (others planned)  │
 ├───────────────┴────────────────────────┴────────────────────┤
 │                    Vine (Substrate Exec)                    │
-│            CommandRunner / SshVine / SshExecutor            │
+│      CommandRunner over SSH, container or pod exec          │
 ├─────────────────────────────────────────────────────────────┤
 │                     Roots (Persistence)                     │
 │               JPA Entities, Spring Data Repos               │
@@ -201,7 +201,7 @@ We use orchard/gardening terminology throughout the codebase:
 |------|---------|
 | **Grove** | A development workspace: a plot plus the fruit growing on it |
 | **Cultivator** | A user who tends groves |
-| **Plot** | The substrate a grove is planted in (a VM today); holds one or more fruit |
+| **Plot** | The substrate a grove is planted in: a VM, the local container engine or a Kubernetes pod; holds one or more fruit |
 | **Seedling** | What is planted into a plot |
 | **Sapling** | A `ROOTED` plot, ready to grow fruit |
 | **Fruit** | A running devcontainer |
@@ -221,14 +221,14 @@ We use orchard/gardening terminology throughout the codebase:
 ```
 orchard/
 ├── core/       # Domain models (Java records)
-├── vine/       # Substrate-agnostic exec abstraction (Vine, CommandRunner, SshVine)
+├── vine/       # Substrate-agnostic exec abstraction (Vine, CommandRunner: SSH, container and pod exec)
 ├── roots/      # Persistence layer (JPA, Flyway)
 ├── harvest/    # Devcontainer spec parsing
-├── nursery/    # VM lifecycle management (QEMU, AWS, GCP, Azure)
+├── nursery/    # Grove providers (QEMU, container, Kubernetes, AWS; GCP and Azure stubbed)
 ├── greenhouse/ # Prebuild service (image caching)
 ├── apiary/     # AI assistant integration (BeeKeeper extension point)
 ├── fence/      # Authentication subsystem (OAuth2/OIDC device flow)
-├── gateway/    # SSH gateway (MINA SSHD jumphost relaying to VM and container groves)
+├── gateway/    # SSH gateway (MINA SSHD jumphost relaying to VM, container and pod groves)
 ├── trellis/    # Spring Boot application (REST API + services)
 └── trowel/     # Command-line interface
 ```

@@ -61,7 +61,7 @@ is not a Gradle module: it is the image Kubernetes grove pods run, tested by `gr
 ## Tech Stack
 
 - **Language**: Java 25 (records, virtual threads, pattern matching)
-- **Build**: Gradle 8.12 with Kotlin DSL
+- **Build**: Gradle 9 with Kotlin DSL
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
@@ -139,18 +139,16 @@ Any change that builds an OCI image must test the built image before it is publi
 
 ## Database
 
-Schema is in `roots/src/main/resources/db/migration/V1__initial_schema.sql`. Main tables:
+Schema is in the Flyway migrations under `roots/src/main/resources/db/migration/`. Main tables:
 - `cultivators` - users
 - `groves` - workspaces; each grove stores its plot as JSON
 - `provider_instances` - provider instances (type, name, config as JSON, default flag, version); seeded with `qemu-local` and `container` on first start
 
 ## Future Work
 
-- Authentication (OAuth2/OIDC)
-- Cloud providers (AWS EC2, GCP Compute)
+- Cloud providers: GCP Compute and Azure VMs are stubs
 - Moderne SaaS integration for OpenRewrite recipes
 - Prebuilds and image caching
-- WebSocket for real-time status updates
 
 ## Documentation
 
