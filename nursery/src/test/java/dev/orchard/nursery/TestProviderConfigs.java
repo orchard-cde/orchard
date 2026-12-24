@@ -62,7 +62,8 @@ final class TestProviderConfigs {
             }
             case KUBERNETES -> {
                 config.put("namespace", "orchard-groves");
-                config.put("hostImage", "ghcr.io/orchard-cde/grove-host:1");
+                config.put("buildNamespace", "orchard-builds");
+                config.put("builderImage", "ubuntu:26.04");
                 config.put("storageClass", "standard");
                 config.put("kubeconfig", null);
             }

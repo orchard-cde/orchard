@@ -4,8 +4,6 @@ import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderConfigurationException;
 import dev.orchard.nursery.ProviderConfigurations;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -19,7 +17,8 @@ class KubernetesConfigTest {
     private static Map<String, Object> map() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("namespace", "groves");
-        map.put("hostImage", "ghcr.io/orchard-cde/grove-host:1");
+        map.put("buildNamespace", "builds");
+        map.put("builderImage", "registry.example.com/builder:1");
         map.put("storageClass", "fast");
         map.put("kubeconfig", "/etc/orchard/kubeconfig");
         return map;
@@ -30,9 +29,9 @@ class KubernetesConfigTest {
     }
 
     @Test
-    void bindsTheFourStrings() {
+    void bindsTheFiveStrings() {
         assertThat(bind(map())).isEqualTo(new KubernetesConfig(
-            "groves", "ghcr.io/orchard-cde/grove-host:1", "fast", Path.of("/etc/orchard/kubeconfig")));
+            "groves", "builds", "registry.example.com/builder:1", "fast", Path.of("/etc/orchard/kubeconfig")));
     }
 
     @Test
@@ -55,18 +54,53 @@ class KubernetesConfigTest {
             .hasMessageContaining("namepsace");
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"namespace", "hostImage"})
-    void blankRequiredValueRejected(String key) {
+    @Test
+    void onlyNamespaceIsRequired() {
+        assertThat(bind(Map.of("namespace", "groves")))
+            .isEqualTo(new KubernetesConfig("groves", "groves-build", "ubuntu:26.04", null, null));
+    }
+
+    @Test
+    void blankBuildNamespaceAndBuilderImageTakeTheDefaults() {
         for (String value : new String[] {"", "  ", null}) {
             Map<String, Object> map = map();
-            map.put(key, value);
+            map.put("buildNamespace", value);
+            map.put("builderImage", value);
+
+            assertThat(bind(map).buildNamespace()).isEqualTo("groves-build");
+            assertThat(bind(map).builderImage()).isEqualTo("ubuntu:26.04");
+        }
+    }
+
+    @Test
+    void storedHostImageIsIgnored() {
+        Map<String, Object> stored = new LinkedHashMap<>();
+        stored.put("namespace", "groves");
+        stored.put("hostImage", "ghcr.io/orchard-cde/grove-host:1");
+        stored.put("storageClass", null);
+        stored.put("kubeconfig", null);
+
+        assertThat(bind(stored))
+            .isEqualTo(new KubernetesConfig("groves", "groves-build", "ubuntu:26.04", null, null));
+    }
+
+    @Test
+    void blankOrAbsentNamespaceRejected() {
+        for (String value : new String[] {"", "  ", null}) {
+            Map<String, Object> map = map();
+            map.put("namespace", value);
 
             assertThatThrownBy(() -> bind(map))
                 .isInstanceOf(ProviderConfigurationException.class)
                 .hasMessageStartingWith("kubernetes config: ")
-                .hasMessageContaining(key);
+                .hasMessageContaining("namespace");
         }
+        Map<String, Object> absent = map();
+        absent.remove("namespace");
+
+        assertThatThrownBy(() -> bind(absent))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("namespace");
     }
 
     @Test

@@ -45,6 +45,11 @@ public final class ProviderConfigurations {
             }))
         .build();
 
+    /** For Kubernetes, whose record defaults or rejects an absent value itself. */
+    private static final JsonMapper OPTIONAL_KEYS_MAPPER = MAPPER.rebuild()
+        .disable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+        .build();
+
     private ProviderConfigurations() {
     }
 
@@ -63,7 +68,8 @@ public final class ProviderConfigurations {
         Class<? extends ProviderConfiguration<?>> configClass = configClass(type);
         requireStringLeaves(type, "", config);
         try {
-            return MAPPER.convertValue(config, configClass);
+            JsonMapper mapper = type == ProviderType.KUBERNETES ? OPTIONAL_KEYS_MAPPER : MAPPER;
+            return mapper.convertValue(config, configClass);
         } catch (DatabindException e) {
             String path = e.getPath().stream()
                 .map(ref -> ref.getPropertyName() != null ? ref.getPropertyName() : "[" + ref.getIndex() + "]")

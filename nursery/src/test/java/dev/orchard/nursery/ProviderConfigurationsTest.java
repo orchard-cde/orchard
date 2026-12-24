@@ -191,6 +191,9 @@ class ProviderConfigurationsTest {
     @EnumSource(ProviderType.class)
     void bind_eachComponentRemoved_rejectedNamingIt(ProviderType type) {
         for (var component : ProviderConfigurations.configClass(type).getRecordComponents()) {
+            if (type == ProviderType.KUBERNETES && !component.getName().equals("namespace")) {
+                continue;
+            }
             Map<String, Object> map = TestProviderConfigs.full(type);
             map.remove(component.getName());
 

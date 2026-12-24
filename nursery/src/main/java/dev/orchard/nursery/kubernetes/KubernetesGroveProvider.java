@@ -309,7 +309,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     /** Creates the pod and waits until it is Ready, which its readiness probe ties to dockerd answering. */
     private void startPod(PodPlot plot) throws ApiException, InterruptedException {
-        KubernetesRetry.send(() -> api.createNamespacedPod(plot.namespace(), GrovePodSpec.pod(plot, config.hostImage())).execute(), false);
+        KubernetesRetry.send(() -> api.createNamespacedPod(plot.namespace(), GrovePodSpec.pod(plot, config.builderImage())).execute(), false);
         long deadline = System.nanoTime() + readyTimeout.toNanos();
         while (true) {
             V1Pod pod = pod(plot);

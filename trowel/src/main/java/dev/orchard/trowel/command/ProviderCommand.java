@@ -272,9 +272,17 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Command(name = "kubernetes", description = "Edit a kubernetes instance")
         int kubernetes(@CommandLine.Mixin(name = "options") ProviderOptions.Kubernetes options,
                        @CommandLine.Mixin EditArgs args,
+                       @CommandLine.Option(names = "--clear-build-namespace", description = "Set buildNamespace to null") boolean clearBuildNamespace,
+                       @CommandLine.Option(names = "--clear-builder-image", description = "Set builderImage to null") boolean clearBuilderImage,
                        @CommandLine.Option(names = "--clear-storage-class", description = "Set storageClass to null") boolean clearStorageClass,
                        @CommandLine.Option(names = "--clear-kubeconfig", description = "Set kubeconfig to null") boolean clearKubeconfig) {
             Set<String> cleared = args.cleared(clearStorageClass, "storageClass");
+            if (clearBuildNamespace) {
+                cleared.add("buildNamespace");
+            }
+            if (clearBuilderImage) {
+                cleared.add("builderImage");
+            }
             if (clearKubeconfig) {
                 cleared.add("kubeconfig");
             }

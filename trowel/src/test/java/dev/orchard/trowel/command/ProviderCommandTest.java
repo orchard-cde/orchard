@@ -240,25 +240,53 @@ class ProviderCommandTest {
 
     @Test
     void add_kubernetes_sendsEveryFieldWithNullForOmittedOptionals() {
-        int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves", "--host-image", "host:1");
+        int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves");
 
         assertThat(exit).isZero();
         assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
-            + "{\"namespace\":\"groves\",\"hostImage\":\"host:1\",\"storageClass\":null,\"kubeconfig\":null}}");
+            + "{\"namespace\":\"groves\",\"buildNamespace\":null,\"builderImage\":null,"
+            + "\"storageClass\":null,\"kubeconfig\":null}}");
+    }
+
+    @Test
+    void add_kubernetes_sendsBuildNamespaceAndBuilderImage() {
+        int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves",
+            "--build-namespace", "builds", "--builder-image", "builder:1");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
+            + "{\"namespace\":\"groves\",\"buildNamespace\":\"builds\",\"builderImage\":\"builder:1\","
+            + "\"storageClass\":null,\"kubeconfig\":null}}");
+    }
+
+    private void storedKubernetes() {
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"kubernetes\",\"name\":\"lab\",\"isDefault\":false,"
+            + "\"config\":{\"namespace\":\"groves\",\"buildNamespace\":\"builds\",\"builderImage\":\"builder:1\","
+            + "\"storageClass\":\"fast\",\"kubeconfig\":\"/k\"}," + STAMPS + "}]";
     }
 
     @Test
     void edit_kubernetes_overlaysOneKeyAndClearsStorageClass() {
-        String stored = "{\"id\":\"" + AWS_ID + "\",\"type\":\"kubernetes\",\"name\":\"lab\",\"isDefault\":false,"
-            + "\"config\":{\"namespace\":\"groves\",\"hostImage\":\"host:1\",\"storageClass\":\"fast\","
-            + "\"kubeconfig\":\"/k\"}," + STAMPS + "}";
-        listBody = "[" + stored + "]";
+        storedKubernetes();
 
-        int exit = run("edit", "kubernetes", "lab", "--host-image", "host:2", "--clear-storage-class");
+        int exit = run("edit", "kubernetes", "lab", "--builder-image", "builder:2", "--clear-storage-class");
 
         assertThat(exit).isZero();
         assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
-            + "{\"namespace\":\"groves\",\"hostImage\":\"host:2\",\"storageClass\":null,\"kubeconfig\":\"/k\"}}");
+            + "{\"namespace\":\"groves\",\"buildNamespace\":\"builds\",\"builderImage\":\"builder:2\","
+            + "\"storageClass\":null,\"kubeconfig\":\"/k\"}}");
+    }
+
+    @Test
+    void edit_kubernetes_clearsBuildNamespaceAndBuilderImage() {
+        storedKubernetes();
+
+        int exit = run("edit", "kubernetes", "lab", "--clear-build-namespace", "--clear-builder-image");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
+            + "{\"namespace\":\"groves\",\"buildNamespace\":null,\"builderImage\":null,"
+            + "\"storageClass\":\"fast\",\"kubeconfig\":\"/k\"}}");
     }
 
     @Test

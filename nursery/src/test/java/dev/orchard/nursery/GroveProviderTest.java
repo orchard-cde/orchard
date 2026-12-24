@@ -18,7 +18,7 @@ import static org.mockito.Mockito.when;
 class GroveProviderTest {
 
     @Test
-    void missingCliOnPodNamesHostImage() throws Exception {
+    void missingCliOnPodNamesBuilderImage() throws Exception {
         PodPlot plot = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "grove-1",
             PlotState.ROOTED, Instant.now(), Instant.now(), Path.of("/workspaces/p"),
             new ContainerSpec(2, 2048), null, "groves", "grove-1", 20);
@@ -27,7 +27,7 @@ class GroveProviderTest {
 
         assertThatThrownBy(() -> GroveProvider.verifyDevcontainerCli(plot, "0.93.0", runner))
             .isInstanceOf(SeedlingProvisioningException.class)
-            .hasMessageContaining("check the provider's hostImage")
+            .hasMessageContaining("check that the builder image can install packages")
             .hasMessageNotContaining("npm install");
     }
 }

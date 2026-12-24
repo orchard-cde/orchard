@@ -182,7 +182,7 @@ public interface GroveProvider {
         } catch (Exception e) {
             String remedy = switch (plot) {
                 case VmPlot vm -> "check cloud-init logs";
-                case PodPlot pod -> "check the provider's hostImage";
+                case PodPlot pod -> "check that the builder image can install packages";
                 case EngineContainerPlot engine ->
                     "install it with: npm install -g @devcontainers/cli@" + expectedVersion;
             };

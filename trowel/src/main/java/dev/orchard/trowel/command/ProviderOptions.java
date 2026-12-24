@@ -376,8 +376,13 @@ abstract class ProviderOptions {
         @CommandLine.Option(names = "--namespace", description = "Namespace for grove pods and volumes")
         String namespace;
 
-        @CommandLine.Option(names = "--host-image", description = "Grove host image the pods run")
-        String hostImage;
+        @CommandLine.Option(names = "--build-namespace",
+            description = "Namespace for build pods; omitted on add uses <namespace>-build")
+        String buildNamespace;
+
+        @CommandLine.Option(names = "--builder-image",
+            description = "Image build pods start from; omitted on add uses ubuntu:26.04")
+        String builderImage;
 
         @CommandLine.Option(names = "--storage-class",
             description = "StorageClass of grove volumes; omitted on add uses the cluster default")
@@ -391,7 +396,8 @@ abstract class ProviderOptions {
         @Override
         void collect(Fields f) {
             f.required("namespace", namespace);
-            f.required("hostImage", hostImage);
+            f.nullable("buildNamespace", buildNamespace);
+            f.nullable("builderImage", builderImage);
             f.nullable("storageClass", storageClass);
             f.nullable("kubeconfig", kubeconfig);
         }

@@ -57,7 +57,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class KubernetesGroveProviderTest {
 
     private static final String NS = "groves";
-    private static final String IMAGE = "ghcr.io/orchard-cde/grove-host:test";
+    private static final String IMAGE = "registry.example.com/builder:test";
     private static final SeedlingSpec SPEC = new SeedlingSpec("small", 2, 4096, 50, null);
 
     private final UUID providerId = UUID.randomUUID();
@@ -153,7 +153,7 @@ class KubernetesGroveProviderTest {
 
     private KubernetesGroveProvider provider(String storageClass) {
         return withRunners(
-            new KubernetesConfig(NS, IMAGE, storageClass, null), pod -> runner,
+            new KubernetesConfig(NS, null, IMAGE, storageClass, null), pod -> runner,
             Duration.ofSeconds(1));
     }
 
@@ -386,7 +386,7 @@ class KubernetesGroveProviderTest {
     void plantFailsAtOnceWhenThePodFails() {
         kubeletStatus = new V1PodStatus().phase("Failed").reason("Evicted");
         KubernetesGroveProvider provider = withRunners(
-            new KubernetesConfig(NS, IMAGE, null, null), pod -> runner,
+            new KubernetesConfig(NS, null, IMAGE, null, null), pod -> runner,
             Duration.ofMinutes(5));
 
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId))).hasMessageContaining("Evicted");
@@ -494,7 +494,7 @@ class KubernetesGroveProviderTest {
             }
         };
         KubernetesGroveProvider provider = withRunners(
-            new KubernetesConfig(NS, IMAGE, null, null), pod -> broken,
+            new KubernetesConfig(NS, null, IMAGE, null, null), pod -> broken,
             Duration.ofMinutes(5));
 
         assertThatThrownBy(() -> provider.inspect(plot).join()).hasMessageContaining("exec broke");
@@ -577,7 +577,7 @@ class KubernetesGroveProviderTest {
     @Test
     void forbiddenExecNamesNamespaceAndChartValue() {
         KubernetesGroveProvider provider = withRunners(
-            new KubernetesConfig(NS, IMAGE, null, null), pod -> new PodCommandRunner(new PodExec(client, pod)),
+            new KubernetesConfig(NS, null, IMAGE, null, null), pod -> new PodCommandRunner(new PodExec(client, pod)),
             Duration.ofSeconds(1));
         refused = request -> request.getTarget().contains("/exec?");
 

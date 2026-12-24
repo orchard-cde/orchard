@@ -138,7 +138,7 @@ class KubernetesGroveE2ETest {
         // The API wants every key present; a null storageClass is the cluster's default.
         Map<String, Object> config = new HashMap<>();
         config.put("namespace", KubernetesPrerequisiteExtension.NAMESPACE);
-        config.put("hostImage", KubernetesPrerequisiteExtension.HOST_IMAGE);
+        config.put("builderImage", KubernetesPrerequisiteExtension.HOST_IMAGE);
         config.put("storageClass", null);
         config.put("kubeconfig", KubernetesPrerequisiteExtension.kubeconfig().toString());
         var provider = groves.createProvider("kind", "kubernetes", config);
