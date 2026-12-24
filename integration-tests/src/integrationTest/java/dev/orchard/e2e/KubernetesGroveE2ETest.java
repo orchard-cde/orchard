@@ -188,7 +188,7 @@ class KubernetesGroveE2ETest {
 
         // smokeBee skips the test without curl, and takes a broken vine for that; here both must fail.
         assertThat(provider.vine(plot).commands().execute("command -v curl")).as("fruit curl").isNotBlank();
-        GroveClient.smokeBee(restTemplate, provider, plot, groveId, secret);
+        ContainerGroveE2ETest.smokeBee(restTemplate, groveId, provider, plot, secret);
 
         GroveClient.assertGatewaySshConfig(restTemplate, gatewayAddress, groveId);
         Ssh ssh = registerSshKey(groves, groveId);

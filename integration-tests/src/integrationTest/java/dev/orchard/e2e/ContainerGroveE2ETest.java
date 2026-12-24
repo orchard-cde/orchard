@@ -1,7 +1,11 @@
 package dev.orchard.e2e;
 
+import dev.orchard.api.dto.BeeResponse;
+import dev.orchard.api.dto.CreateBeeRequest;
 import dev.orchard.api.dto.GroveResponse;
 import dev.orchard.api.service.GroveService;
+import dev.orchard.core.model.BeeState;
+import dev.orchard.core.model.BeeType;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.GroveProvider;
@@ -22,6 +26,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.util.FileSystemUtils;
@@ -33,7 +39,11 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static dev.orchard.e2e.E2ETestConstants.E2E_SECRET_NAME;
+import static dev.orchard.e2e.E2ETestConstants.GROVE_DORMANT_TIMEOUT;
+import static dev.orchard.e2e.E2ETestConstants.POLL_INTERVAL;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assumptions.assumeThat;
+import static org.awaitility.Awaitility.await;
 
 @SpringBootTest(
     classes = OrchardApplication.class,
@@ -122,7 +132,7 @@ class ContainerGroveE2ETest {
         assertThat(provider.vine(plot).commands().execute("cd /workspaces/* && git rev-parse HEAD").trim())
             .as("vine: git works in the workspace as the remote user").matches("[0-9a-f]{40}");
 
-        GroveClient.smokeBee(restTemplate, provider, plot, groveId, secret);
+        smokeBee(restTemplate, groveId, provider, plot, secret);
 
         groves.stopAndAwaitDormant(groveId);
         ContainerPlot dormant = containerPlot(groves.get(groveId), PlotState.DORMANT);
@@ -157,6 +167,52 @@ class ContainerGroveE2ETest {
         assertThat(output.getAll()).as("trellis log: injection logged, value absent")
             .contains("Injected secrets [" + E2E_SECRET_NAME + "]")
             .doesNotContain(secret);
+    }
+
+    /** Hatches an OpenCode bee in the fruit, checks that its server answers, and smokes it. */
+    static void smokeBee(TestRestTemplate restTemplate, UUID groveId, GroveProvider provider, ContainerPlot plot,
+            String secret) throws Exception {
+        assumeThat(hasCurl(provider, plot)).as("fruit has curl, which bee provisioning needs").isTrue();
+
+        ResponseEntity<BeeResponse> hatched = restTemplate.postForEntity(
+            "/api/groves/" + groveId + "/bees", new CreateBeeRequest(BeeType.OPENCODE, null, null),
+            BeeResponse.class);
+        assertThat(hatched.getStatusCode()).as("bee: hatch status").isEqualTo(HttpStatus.ACCEPTED);
+        UUID beeId = hatched.getBody().id();
+
+        await().atMost(GROVE_DORMANT_TIMEOUT).pollInterval(POLL_INTERVAL)
+            .untilAsserted(() -> assertThat(beeState(restTemplate, groveId, beeId)).as("bee: hatched")
+                .isIn(BeeState.HIBERNATING, BeeState.BUZZING));
+        await().atMost(GROVE_DORMANT_TIMEOUT).pollInterval(POLL_INTERVAL)
+            .untilAsserted(() -> assertThat(beeState(restTemplate, groveId, beeId)).as("bee: buzzing")
+                .isEqualTo(BeeState.BUZZING));
+        String beeLog = provider.vine(plot).commands().execute("cat /tmp/opencode.log || true");
+        assertThat(provider.vine(plot).commands().execute(
+            "curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:4096/").trim())
+            .as("bee: opencode server answers inside the fruit; log: %s", beeLog).matches("\\d{3}");
+        String pid = restTemplate.getForObject("/api/groves/" + groveId + "/bees/" + beeId, BeeResponse.class)
+            .processId();
+        assertThat(pid).as("bee: process id").matches("\\d+");
+        assertThat(provider.vine(plot).commands().execute("cat /proc/" + pid + "/environ | tr '\\0' '\\n'").lines())
+            .as("bee: environment carries the secret").contains(E2E_SECRET_NAME + "=" + secret);
+
+        ResponseEntity<BeeResponse> smoked = restTemplate.postForEntity(
+            "/api/groves/" + groveId + "/bees/" + beeId + "/actions/smoke", null, BeeResponse.class);
+        assertThat(smoked.getStatusCode()).as("bee: smoke status").isEqualTo(HttpStatus.OK);
+        assertThat(smoked.getBody().state()).as("bee: smoked").isEqualTo(BeeState.SMOKED);
+    }
+
+    private static BeeState beeState(TestRestTemplate restTemplate, UUID groveId, UUID beeId) {
+        return restTemplate.getForObject("/api/groves/" + groveId + "/bees/" + beeId, BeeResponse.class).state();
+    }
+
+    private static boolean hasCurl(GroveProvider provider, ContainerPlot plot) throws InterruptedException {
+        try {
+            provider.vine(plot).commands().execute("command -v curl");
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /** The persisted plot, so the vine runs as the fruit's remote user exactly as a real grove does. */
