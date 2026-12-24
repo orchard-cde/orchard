@@ -326,6 +326,8 @@ class KubernetesGroveE2ETest {
         assertThat(enter.execute("cat \"$HOME/head\"").trim()).as("git in the workspace").matches("[0-9a-f]{40}");
         assertThat(enter.execute("cat /var/lib/hello/starts; grep -c ' /var/lib/hello ' /proc/mounts").lines())
             .as("the feature's entrypoint and volume").containsExactly("started", "1");
+        assertThat(enter.execute("grep '^Seccomp:' /proc/self/status").split("\\s+")[1])
+            .as("seccomp: filtered").isEqualTo("2");
         // The image's /bin is a link; in the pod it is a mounted directory, and packages must still install.
         assertThat(enter.execute("sudo sh -c 'apt-get update -qq && apt-get install -qq -y sl >/dev/null'"
             + " && test -x /usr/games/sl && echo installed", 600).trim()).as("apt").endsWith("installed");

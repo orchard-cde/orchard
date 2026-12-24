@@ -10,6 +10,7 @@ import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.models.V1Container;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1Pod;
+import io.kubernetes.client.openapi.models.V1SeccompProfile;
 import io.kubernetes.client.openapi.models.V1SecurityContext;
 import io.kubernetes.client.openapi.models.V1Volume;
 import io.kubernetes.client.openapi.models.V1VolumeMount;
@@ -185,7 +186,7 @@ class GrovePodSpecTest {
     }
 
     @Test
-    void theGrovePodIsThePauseImageWithOnlyAUserSet() {
+    void theGrovePodIsThePauseImageWithOnlyAUserAndTheDefaultSeccompProfileSet() {
         V1Pod pod = GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"));
 
         assertThat(pod.getMetadata().getName()).isEqualTo("grove-" + PLOT_ID);
@@ -197,7 +198,8 @@ class GrovePodSpecTest {
         V1Container grove = only(pod);
         assertThat(grove.getName()).isEqualTo("grove");
         assertThat(grove.getImage()).startsWith("registry.k8s.io/pause:");
-        assertThat(grove.getSecurityContext()).isEqualTo(new V1SecurityContext().runAsUser(0L).runAsGroup(0L));
+        assertThat(grove.getSecurityContext()).isEqualTo(new V1SecurityContext().runAsUser(0L).runAsGroup(0L)
+            .seccompProfile(new V1SeccompProfile().type("RuntimeDefault")));
         assertThat(grove.getResources().getLimits())
             .isEqualTo(Map.of("cpu", new Quantity("2"), "memory", new Quantity("2048Mi")));
         assertThat(grove.getResources().getRequests()).isEqualTo(grove.getResources().getLimits());

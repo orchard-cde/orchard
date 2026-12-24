@@ -229,7 +229,7 @@ A `kubernetes` instance plants each grove as one pod that is the dev container i
 
 A plant runs a build pod in the build namespace, where the devcontainer CLI builds the image with a rootless BuildKit; an unpack pod in the grove namespace then unpacks the image and the workspace onto the volume. Both are deleted before the grove pod starts.
 
-**Security.** No pod is privileged and none mounts a ServiceAccount token. The grove pod's only security setting is that it starts as root; commands switch to the devcontainer's user. The build pod runs BuildKit as UID 1000 with seccomp and AppArmor unconfined, and a repository's `Dockerfile` can inspect and kill processes in that container.
+**Security.** No pod is privileged and none mounts a ServiceAccount token. The grove pod starts as root, under the runtime's default seccomp profile; commands switch to the devcontainer's user. The build pod runs BuildKit as UID 1000 with seccomp and AppArmor unconfined, and a repository's `Dockerfile` can inspect and kill processes in that container.
 
 The cluster needs:
 

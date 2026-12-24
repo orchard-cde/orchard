@@ -159,7 +159,11 @@ final class GrovePodSpec {
             .name("grove")
             .image(PAUSE_IMAGE)
             // The pause image's own user is 65535; enter switches from root to the wanted one.
-            .securityContext(new V1SecurityContext().runAsUser(0L).runAsGroup(0L))
+            .securityContext(new V1SecurityContext()
+                .runAsUser(0L)
+                .runAsGroup(0L)
+                // As docker filters a container grove; Kubernetes' own default is unconfined.
+                .seccompProfile(new V1SeccompProfile().type("RuntimeDefault")))
             .command(groveCommand(devcontainer).stream().map(GrovePodSpec::unexpanded).toList())
             .env(devcontainer.env().entrySet().stream()
                 .map(v -> new V1EnvVar().name(v.getKey()).value(unexpanded(v.getValue())))
