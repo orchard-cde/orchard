@@ -28,7 +28,7 @@ orchard_fail() {
 orchard_name=${orchard_user%%:*}
 orchard_login=
 for orchard_key in name uid; do
-    while IFS=: read -r orchard_n orchard_x orchard_u orchard_g orchard_x orchard_h orchard_s; do
+    while IFS=: read -r orchard_n orchard_x orchard_u orchard_g orchard_x orchard_h orchard_s || [ -n "$orchard_n" ]; do
         case $orchard_key in
             name) [ "$orchard_n" = "$orchard_name" ] || continue ;;
             uid) [ "$orchard_u" = "$orchard_name" ] || continue ;;
@@ -46,7 +46,7 @@ case $orchard_user in
     *:*)
         orchard_group=${orchard_user#*:}
         orchard_gid=
-        while IFS=: read -r orchard_n orchard_x orchard_g orchard_x; do
+        while IFS=: read -r orchard_n orchard_x orchard_g orchard_x || [ -n "$orchard_n" ]; do
             if [ "$orchard_n" = "$orchard_group" ] || [ "$orchard_g" = "$orchard_group" ]; then
                 orchard_gid=$orchard_g
                 break

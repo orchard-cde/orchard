@@ -1,7 +1,7 @@
 #!/bin/sh
 # usage: serve.sh <out>, with the token on stdin
 # Serves <out>/image.tar and <out>/workspace.tar on port 8080, in the background, to requests bearing
-# the token. Returns once the server answers.
+# the token. Returns once that server is listening; fails if it cannot, as when the port is taken.
 set -eu
 
 out=$1
@@ -25,14 +25,16 @@ process.stdin.on("data", data => token += data).on("end", () => {
         const file = out + request.url;
         response.writeHead(200, {"content-length": fs.statSync(file).size});
         fs.createReadStream(file).pipe(response);
-    }).listen(8080);
+    }).listen(8080, () => fs.writeFileSync(out + "/serve.ready", ""));
 });
 '
+# Only the server started here writes this: asking the port would accept any answer.
+rm -f "$out/serve.ready"
 # A background command reads /dev/null unless given another input, hence the handover through fd 3.
 printf '%s' "$token" | { exec 3<&0; setsid node -e "$server" "$out" <&3 3<&- >"$out/serve.log" 2>&1 & }
 
 tries=0
-until curl -s -o /dev/null http://127.0.0.1:8080/; do
+until [ -e "$out/serve.ready" ]; do
     tries=$((tries + 1))
     if [ "$tries" -ge 100 ]; then
         cat "$out/serve.log" >&2

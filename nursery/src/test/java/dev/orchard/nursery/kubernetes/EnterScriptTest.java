@@ -1,26 +1,18 @@
 package dev.orchard.nursery.kubernetes;
 
+import dev.orchard.nursery.kubernetes.ScriptContainers.Result;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * {@code enter.sh} run in real containers, with util-linux's {@code su} (Debian) and BusyBox's (Alpine).
@@ -44,86 +36,41 @@ class EnterScriptTest {
         }
         """;
 
-    private record Result(int status, String out, String err) {}
-
     private final Map<String, String> containers = new HashMap<>();
-    private String engine;
+    private final ScriptContainers engine = new ScriptContainers();
 
     @AfterAll
     void removeContainers() throws Exception {
-        for (String container : containers.values()) {
-            run(null, engine, "rm", "-f", "-t", "0", container);
-        }
+        engine.close();
     }
 
     /** The name of a running container of {@code image} with a user {@code dev} and enter installed. */
     private String container(String image) throws Exception {
-        if (engine == null) {
-            engine = Stream.of("docker", "podman").filter(EnterScriptTest::answers).findFirst().orElse(null);
-        }
-        assumeTrue(engine != null, "no docker or podman engine");
         String name = containers.get(image);
         if (name != null) {
             return name;
         }
-        name = "orchard-enter-test-" + UUID.randomUUID();
-        Result started = run(null, engine, "run", "-d", "--name", name, "-e", "GONE=x", "-e", "KEPT=from the pod",
-            "-e", "PATH=/opt/tool:/usr/sbin:/usr/bin:/sbin:/bin", image, "sleep", "3600");
-        assumeTrue(started.status() == 0, () -> "cannot run " + image + ": " + started.err());
+        name = engine.start(image, "-e", "GONE=x", "-e", "KEPT=from the pod",
+            "-e", "PATH=/opt/tool:/usr/sbin:/usr/bin:/sbin:/bin");
         containers.put(image, name);
         String addUser = image.equals(ALPINE)
             ? "adduser -D -s /bin/sh dev && addgroup extra"
             // PAM's pam_env applies this file to su, over the image's own PATH.
             : "useradd -m -s /bin/bash dev && groupadd extra && echo PATH=/pam/path >/etc/environment";
-        sh(name, addUser + " && mkdir -p /.orchard '/work space' /tmp/other && chmod 755 '/work space'", null);
-        try (InputStream enter = getClass().getResourceAsStream("/kubernetes/enter.sh")) {
-            sh(name, "cat >/.orchard/enter && chmod 755 /.orchard/enter",
-                new String(enter.readAllBytes(), StandardCharsets.UTF_8));
-        }
-        sh(name, "cat >/.orchard/defaults", DEFAULTS);
+        engine.sh(name, addUser + " && mkdir -p /.orchard '/work space' /tmp/other && chmod 755 '/work space'"
+            // The last lines of both files, with no newline after them.
+            + " && printf 'last:x:2000:3000::/tmp:/bin/sh' >>/etc/passwd && printf 'tail:x:3000:' >>/etc/group"
+            // PAM refuses a user with no shadow entry.
+            + " && echo 'last:*:::::::' >>/etc/shadow");
+        engine.install(name, "enter.sh", "/.orchard/enter");
+        engine.write(name, "/.orchard/defaults", DEFAULTS);
         return name;
     }
 
-    private static boolean answers(String command) {
-        try {
-            return run(null, command, "info").status() == 0;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private void sh(String container, String script, String stdin) throws Exception {
-        Result result = run(stdin, engine, "exec", "-i", container, "sh", "-c", script);
-        assertThat(result.status()).as(result.err()).isZero();
-    }
-
     private Result enter(String image, String stdin, String... arguments) throws Exception {
-        String container = container(image);
-        List<String> command = new ArrayList<>(List.of(engine, "exec", "-i", container, "/.orchard/enter"));
+        List<String> command = new ArrayList<>(List.of("/.orchard/enter"));
         command.addAll(Arrays.asList(arguments));
-        return run(stdin, command.toArray(String[]::new));
-    }
-
-    private static Result run(String stdin, String... command) throws IOException, InterruptedException {
-        Path out = Files.createTempFile("enter", ".out");
-        Path err = Files.createTempFile("enter", ".err");
-        try {
-            Process process = new ProcessBuilder(command)
-                .redirectOutput(out.toFile()).redirectError(err.toFile()).start();
-            try (var input = process.getOutputStream()) {
-                if (stdin != null) {
-                    input.write(stdin.getBytes(StandardCharsets.UTF_8));
-                }
-            }
-            if (!process.waitFor(5, TimeUnit.MINUTES)) {
-                process.destroyForcibly();
-                throw new IOException("timed out: " + String.join(" ", command));
-            }
-            return new Result(process.exitValue(), Files.readString(out), Files.readString(err));
-        } finally {
-            Files.delete(out);
-            Files.delete(err);
-        }
+        return engine.exec(container(image), stdin, command.toArray(String[]::new));
     }
 
     private String output(String image, String... arguments) throws Exception {
@@ -194,15 +141,12 @@ class EnterScriptTest {
     @ParameterizedTest
     @ValueSource(strings = {DEBIAN, ALPINE})
     void keepsTheControllingTerminal(String image) throws Exception {
-        Result result = run(null, engine(image), "exec", "-t", container(image), "/.orchard/enter",
+        String container = container(image);
+
+        Result result = ScriptContainers.run(null, engine.engine(), "exec", "-t", container, "/.orchard/enter",
             "sh", "-c", "id -un; (: </dev/tty) && echo has a terminal");
 
         assertThat(result.out()).contains("dev", "has a terminal");
-    }
-
-    private String engine(String image) throws Exception {
-        container(image);
-        return engine;
     }
 
     @ParameterizedTest
@@ -226,5 +170,13 @@ class EnterScriptTest {
             assertThat(result.out()).as(result.err())
                 .isEqualTo("dev\nextra\n/opt/tool:/usr/sbin:/usr/bin:/sbin:/bin\n");
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {DEBIAN, ALPINE})
+    void readsTheLastLinesWithoutANewline(String image) throws Exception {
+        // By number: musl itself cannot read the name of an unterminated group.
+        assertThat(output(image, "-u", "last:tail", "-w", "/tmp", "sh", "-c", "id -u; id -g"))
+            .isEqualTo("2000\n3000\n");
     }
 }
