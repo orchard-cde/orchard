@@ -1,0 +1,252 @@
+package dev.orchard.nursery.kubernetes;
+
+import dev.orchard.core.model.DevcontainerSeed;
+import dev.orchard.nursery.kubernetes.PodDevcontainer.Hook;
+import dev.orchard.nursery.kubernetes.PodDevcontainer.ImageConfig;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PodDevcontainerTest {
+
+    private static final ImageConfig IMAGE = new ImageConfig(List.of("PATH=/usr/bin", "LANG=C"), "", List.of("/bin/sh"));
+    private static final String FOLDER = "/workspaces/plot-1";
+
+    /** Labels and image config recorded from {@code devcontainer build} 0.93.0. */
+    private static String resource(String name) throws IOException {
+        try (InputStream in = PodDevcontainerTest.class.getResourceAsStream("/kubernetes/" + name)) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static ImageConfig recordedImage() throws IOException {
+        JsonNode config = JsonMapper.shared().readTree(resource("image-config-alpine.json"));
+        List<String> command = new ArrayList<>();
+        config.path("Entrypoint").forEach(part -> command.add(part.asString()));
+        config.path("Cmd").forEach(part -> command.add(part.asString()));
+        List<String> env = new ArrayList<>();
+        config.path("Env").forEach(entry -> env.add(entry.asString()));
+        return new ImageConfig(env, config.path("User").asString(), command);
+    }
+
+    private static DevcontainerSeed.Builder seed() {
+        return DevcontainerSeed.devcontainer();
+    }
+
+    private static PodDevcontainer resolve(String label) {
+        return PodDevcontainer.resolve(label, IMAGE, seed().build(), "id1", FOLDER);
+    }
+
+    private static String rejection(String label, DevcontainerSeed seed) {
+        return assertThrows(UnsupportedDevcontainerException.class,
+            () -> PodDevcontainer.resolve(label, IMAGE, seed, "id1", FOLDER)).getMessage();
+    }
+
+    @Test
+    void readsARecordedLabel() throws IOException {
+        PodDevcontainer resolved = PodDevcontainer.resolve(
+            resource("metadata-features.json"), recordedImage(), seed().build(), "id1", FOLDER);
+
+        assertEquals("vscode", resolved.remoteUser());
+        assertEquals("root", resolved.containerUser());
+        assertEquals(FOLDER + "/tool", resolved.env().get("TOOL_HOME"));
+        assertEquals(Map.of("PATH", resolved.env().get("PATH") + ":/opt/tool/bin"), resolved.remoteEnv());
+        assertEquals(FOLDER, resolved.workspaceFolder());
+        assertEquals(List.of("/usr/local/share/tool-init.sh"), resolved.entrypoints());
+        assertTrue(resolved.overrideCommand());
+        assertTrue(resolved.init());
+        assertEquals(List.of(List.of("echo feature-created"), List.of("echo created")), resolved.hooks(Hook.ON_CREATE));
+        assertEquals(List.of(List.of("'echo' 'hello world'")), resolved.hooks(Hook.UPDATE_CONTENT));
+        assertEquals(List.of(List.of("echo a", "'echo' 'b b'")), resolved.hooks(Hook.POST_CREATE));
+        assertEquals(List.of(List.of("echo started")), resolved.hooks(Hook.POST_START));
+        assertEquals(List.of("/var/lib/tool", "/var/cache/app"), resolved.volumeMounts());
+        assertEquals(List.of("/scratch"), resolved.tmpfsMounts());
+        assertNull(resolved.shmSizeBytes());
+    }
+
+    @Test
+    void namesTheFeatureThatAsksForPrivileged() throws IOException {
+        String message = rejection(resource("metadata-privileged-feature.json"), seed().build());
+
+        assertTrue(message.contains("privileged"), message);
+        assertTrue(message.contains("./dind"), message);
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "privileged  | {\"privileged\":true}",
+        "capAdd      | {\"capAdd\":[\"SYS_PTRACE\"]}",
+        "securityOpt | {\"securityOpt\":[\"seccomp=unconfined\"]}",
+        "mounts      | {\"mounts\":[\"type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock\"]}",
+        "mounts      | {\"mounts\":[{\"type\":\"bind\",\"source\":\"/a\",\"target\":\"/b\"}]}",
+        "mounts      | {\"mounts\":[\"type=volume,source=a\"]}",
+    })
+    void rejectsByPropertyName(String property, String entry) {
+        String message = rejection("[" + entry + "]", seed().build());
+
+        assertTrue(message.startsWith(property), message);
+        assertFalse(message.contains("feature"), message);
+    }
+
+    @Test
+    void namesTheFeatureThatAsksForABindMount() {
+        String message = rejection(
+            "[{\"id\":\"f:1\",\"mounts\":[\"type=bind,source=/a,target=/b\"]}]", seed().build());
+
+        assertTrue(message.contains("feature f:1"), message);
+    }
+
+    @Test
+    void rejectsCompose() {
+        String message = rejection("[]", seed().dockerComposeFiles(List.of("compose.yml")).build());
+
+        assertTrue(message.startsWith("dockerComposeFile"), message);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"--network=host", "--privileged", "--env=ONLY_A_NAME", "--shm-size=lots", "-e"})
+    void rejectsRunArgs(String arg) {
+        String message = rejection("[]", seed().runArgs(List.of(arg)).build());
+
+        assertTrue(message.startsWith("runArgs"), message);
+    }
+
+    @Test
+    void takesEnvAndShmSizeFromRunArgs() {
+        DevcontainerSeed seed = seed().runArgs(List.of(
+            "--env", "A=1", "-e", "B=${devcontainerId}", "--env=LANG=en", "-eD=4", "--shm-size", "1g")).build();
+
+        PodDevcontainer resolved = PodDevcontainer.resolve(
+            "[{\"containerEnv\":{\"A\":\"0\"}}]", IMAGE, seed, "id1", FOLDER);
+
+        assertEquals(Map.of("PATH", "/usr/bin", "LANG", "en", "A", "1", "B", "id1", "D", "4"), resolved.env());
+        assertEquals(1L << 30, resolved.shmSizeBytes());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"--shm-size=512, 512", "--shm-size=64m, 67108864", "--shm-size=2GB, 2147483648", "--shm-size=1.5k, 1536"})
+    void readsShmSizes(String arg, long bytes) {
+        PodDevcontainer resolved = PodDevcontainer.resolve(
+            "[]", IMAGE, seed().runArgs(List.of(arg)).build(), "id1", FOLDER);
+
+        assertEquals(bytes, resolved.shmSizeBytes());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"[]", "{}"})
+    void anEmptyLabelLeavesTheImageAsItIs(String label) {
+        PodDevcontainer resolved = resolve(label);
+
+        assertEquals("root", resolved.containerUser());
+        assertEquals("root", resolved.remoteUser());
+        assertEquals(Map.of("PATH", "/usr/bin", "LANG", "C"), resolved.env());
+        assertTrue(resolved.remoteEnv().isEmpty());
+        assertEquals(FOLDER, resolved.workspaceFolder());
+        assertTrue(resolved.overrideCommand());
+        assertFalse(resolved.init());
+        assertTrue(resolved.entrypoints().isEmpty());
+        assertTrue(resolved.hooks(Hook.ON_CREATE).isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"node", "1000", "1000:1000"})
+    void keepsTheImageUserAsWritten(String user) {
+        PodDevcontainer resolved = PodDevcontainer.resolve(
+            "[]", new ImageConfig(List.of(), user, List.of()), seed().build(), "id1", FOLDER);
+
+        assertEquals(user, resolved.containerUser());
+        assertEquals(user, resolved.remoteUser());
+    }
+
+    @Test
+    void theLastEntryWinsForUsersAndOverrideCommand() {
+        PodDevcontainer resolved = resolve("""
+            [{"containerUser":"a","remoteUser":"b","overrideCommand":true,"init":true},
+             {"containerUser":"c","remoteUser":"d","overrideCommand":false,"init":false},
+             {}]""");
+
+        assertEquals("c", resolved.containerUser());
+        assertEquals("d", resolved.remoteUser());
+        assertFalse(resolved.overrideCommand());
+        assertTrue(resolved.init());
+    }
+
+    @Test
+    void mergesEnvMapsAndConcatenatesEntrypoints() {
+        PodDevcontainer resolved = resolve("""
+            [{"entrypoint":"one","containerEnv":{"A":"1","B":"1"},"remoteEnv":{"X":"1","Y":"1"}},
+             {"entrypoint":"two","containerEnv":{"B":"2"},"remoteEnv":{"X":null}}]""");
+
+        assertEquals(List.of("one", "two"), resolved.entrypoints());
+        assertEquals("1", resolved.env().get("A"));
+        assertEquals("2", resolved.env().get("B"));
+        assertEquals(Map.of("Y", "1"), resolved.remoteEnv());
+    }
+
+    @Test
+    void acceptsASingleObjectLabel() {
+        assertEquals("dev", resolve("{\"remoteUser\":\"dev\"}").remoteUser());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not json", "3", "[3]", "[{\"privileged\":\"maybe\"}]"})
+    void rejectsAnUnreadableLabel(String label) {
+        String message = rejection(label, seed().build());
+
+        assertTrue(message.startsWith("devcontainer.metadata"), message);
+    }
+
+    @Test
+    void substitutesVariables() {
+        PodDevcontainer resolved = PodDevcontainer.resolve("""
+            [{"containerEnv":{"PATH":"${containerEnv:PATH}:/x","ID":"${devcontainerId}",
+                              "HOST":"${localEnv:NOPE}-${localEnv:NOPE:fallback}"},
+              "remoteEnv":{"P":"${containerEnv:PATH}","D":"${containerEnv:NOPE:dflt}","E":"${containerEnv:NOPE}",
+                           "W":"${containerWorkspaceFolder} ${containerWorkspaceFolderBasename}"},
+              "onCreateCommand":"echo ${containerWorkspaceFolder} ${HOME:-none}"}]""",
+            IMAGE, seed().workspaceFolder("/src/${localWorkspaceFolderBasename}").build(), "id1", FOLDER);
+
+        assertEquals("/src/plot-1", resolved.workspaceFolder());
+        assertEquals("/usr/bin:/x", resolved.env().get("PATH"));
+        assertEquals("id1", resolved.env().get("ID"));
+        assertEquals("-fallback", resolved.env().get("HOST"));
+        assertEquals(Map.of("P", "/usr/bin:/x", "D", "dflt", "E", "", "W", "/src/plot-1 plot-1"),
+            resolved.remoteEnv());
+        assertEquals(List.of(List.of("echo /src/plot-1 ${HOME:-none}")), resolved.hooks(Hook.ON_CREATE));
+    }
+
+    @Test
+    void theLastMountOfATargetWins() {
+        PodDevcontainer resolved = resolve("""
+            [{"mounts":["type=bind,source=/a,target=/data","source=v,dst=/cache"]},
+             {"mounts":[{"type":"tmpfs","target":"/data"}]}]""");
+
+        assertEquals(List.of("/cache"), resolved.volumeMounts());
+        assertEquals(List.of("/data"), resolved.tmpfsMounts());
+    }
+
+    @Test
+    void anOverriddenMountMovesToTheLaterPosition() {
+        PodDevcontainer resolved = resolve("[{\"mounts\":[\"target=/a\",\"target=/b\"]},{\"mounts\":[\"target=/a\"]}]");
+
+        assertEquals(List.of("/b", "/a"), resolved.volumeMounts());
+    }
+}

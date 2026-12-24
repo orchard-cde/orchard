@@ -13,6 +13,8 @@ configurations.all {
 dependencies {
     api(project(":core"))
     api(project(":vine"))
+    // PodDevcontainer reads devcontainer.metadata entries with the devcontainer.json parser.
+    implementation(project(":harvest"))
 
     // DevcontainerCliConfig is a Spring @ConfigurationProperties record; spring-boot provides the annotation.
     // Versions resolved via the Spring Boot BOM applied in the root build.
