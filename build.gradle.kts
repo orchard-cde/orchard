@@ -27,7 +27,7 @@ subprojects {
 
     the<io.spring.gradle.dependencymanagement.dsl.DependencyManagementExtension>().apply {
         imports {
-            mavenBom("org.springframework.boot:spring-boot-dependencies:4.2.0")
+            mavenBom("org.springframework.boot:spring-boot-dependencies:4.2.1")
         }
     }
 
