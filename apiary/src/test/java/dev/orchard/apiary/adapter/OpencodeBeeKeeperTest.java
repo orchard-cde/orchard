@@ -9,15 +9,19 @@ import dev.orchard.vine.CommandRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.contains;
@@ -103,8 +107,27 @@ class OpencodeBeeKeeperTest {
 
         keeper.install(bee, bee.spec(), runner, ROOT).join();
 
+        ArgumentCaptor<byte[]> stdin = ArgumentCaptor.forClass(byte[].class);
         verify(runner).execute(argThat(cmd ->
-            cmd.contains("mkdir -p '/workspace/.opencode'") && cmd.contains("opencode.jsonc")));
+                cmd.contains("mkdir -p '/workspace/.opencode'") && cmd.contains("opencode.jsonc")),
+            stdin.capture(), anyLong());
+        assertThat(new String(stdin.getValue(), StandardCharsets.UTF_8))
+            .contains(bee.groveId().toString(), bee.id().toString());
+    }
+
+    /** A pod exec's command travels in its URL, which proxies and the API server log. */
+    @Test
+    void install_keepsTheConfigOffTheCommandLine() throws Exception {
+        Bee bee = Bee.hatching(groveId, new BeeSpec(BeeType.OPENCODE, null, Map.of("apiKey", "sk-secret")));
+        when(runner.execute(contains("command -v opencode"))).thenReturn("/usr/local/bin/opencode");
+
+        keeper.install(bee, bee.spec(), runner, ROOT).join();
+
+        String encoded = Base64.getEncoder().encodeToString(
+            keeper.renderConfig(bee, bee.spec(), ROOT).getBytes(StandardCharsets.UTF_8));
+        assertThat(mockingDetails(runner).getInvocations())
+            .extracting(invocation -> (String) invocation.getArgument(0))
+            .noneMatch(command -> command.contains("sk-secret") || command.contains(encoded));
     }
 
     @Test
@@ -116,7 +139,7 @@ class OpencodeBeeKeeperTest {
 
         verify(runner).execute(argThat(cmd ->
             cmd.contains("mkdir -p '/workspaces/repo/.opencode'")
-                && cmd.contains("> '/workspaces/repo/.opencode/opencode.jsonc'")));
+                && cmd.contains("> '/workspaces/repo/.opencode/opencode.jsonc'")), any(byte[].class), anyLong());
     }
 
     @Test
@@ -145,7 +168,8 @@ class OpencodeBeeKeeperTest {
     void install_commandFailure_wrapsInBeeProvisioningException() throws Exception {
         Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.OPENCODE));
         when(runner.execute(contains("command -v opencode"))).thenReturn("/usr/local/bin/opencode");
-        when(runner.execute(contains("mkdir -p"))).thenThrow(new IOException("disk full"));
+        when(runner.execute(contains("mkdir -p"), any(byte[].class), anyLong()))
+            .thenThrow(new IOException("disk full"));
 
         assertThatThrownBy(() -> keeper.install(bee, bee.spec(), runner, ROOT).join())
             .hasCauseInstanceOf(BeeProvisioningException.class);
