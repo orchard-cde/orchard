@@ -129,7 +129,7 @@ trowel provider add aws-ec2 --name ec2-east --region us-east-1 --ami-id ami-0123
     --ip-mode AUTO --ssh-key-path ~/.orchard/keys/orchard \
     --machine-type cpu-count=2,type=t3.small --machine-type cpu-count=4,type=t3.medium
 trowel provider add kubernetes --name cluster --namespace orchard-groves \
-    --host-image <registry>/orchard-grove-host:<tag>
+    --host-image registry.example.com/orchard/grove-host:latest
 trowel provider add qemu-local --name lab --qemu-binary /usr/bin/qemu-system-x86_64 ... \
     --machine-type cpu-count=2,memory-mb=4096,disk-gb=50
 trowel provider show local
@@ -238,7 +238,24 @@ The cluster needs:
 - an API server that serves the `v5.channel.k8s.io` exec protocol;
 - a StorageClass, named by `storageClass` or marked as the cluster default.
 
-Orchard publishes no grove host image: build it from `grove-host/` for your nodes' architecture (`docker build -t <registry>/orchard-grove-host:<tag> grove-host`), push it where the cluster can pull it, and pass that reference as `--host-image`. The pod requests and limits the grove size's CPU and memory, and the volume is created with its disk size. Planting and starting wait up to 5 minutes for the pod to become Ready, which it is once dockerd answers. When a plant fails, the cause is only in the Trellis log, except for a failed clone, which also sets the grove's `failureReason` code.
+### Grove host image
+
+Grove pods run the image built from `grove-host/`: Docker, the devcontainer CLI version Orchard expects, and an `orchard` user. A stock `docker:dind` image lacks the last two. Build it for your nodes' architecture and push it to a registry the cluster can pull from, using your own registry in place of `registry.example.com`:
+
+```bash
+docker build -t registry.example.com/orchard/grove-host:latest grove-host
+docker push registry.example.com/orchard/grove-host:latest
+```
+
+Rebuild it after upgrading Orchard.
+
+### Planting
+
+- The grove size sets the pod's CPU and memory (request and limit) and the volume's disk size.
+- Plant and start wait up to 5 minutes for the pod to become Ready.
+- If a plant fails, look in the Trellis log for the cause. A failed clone also sets the grove's `failureReason` code.
+
+### Stop, start and clear
 
 | Action | Pod | Volume |
 |--------|-----|--------|
