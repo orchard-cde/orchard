@@ -303,8 +303,12 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         };
         StringBuilder script = new StringBuilder("cd ").append(ShellQuote.quote(workspace))
             .append(" || exit\n");
-        // A subshell each, so that one step's cd or exit leaves the others alone.
-        steps.forEach(step -> script.append("(\n").append(String.join(" ", step)).append("\n) || exit\n"));
+        // A subshell each, so that one step's cd or exit leaves the others alone. The parsed command
+        // keeps a string as one element, which is for the shell; more elements were an array, an argv.
+        steps.stream()
+            .filter(step -> !step.isEmpty())
+            .map(step -> step.size() == 1 ? step.getFirst() : ShellQuote.join(step))
+            .forEach(line -> script.append("(\n").append(line).append("\n) || exit\n"));
         String path = upload(builder, "initialize", script.toString().getBytes(StandardCharsets.UTF_8));
         builder.execute(logged(path, ShellQuote.quote(SCRIPTS + "/initialize.log")), LONG_TIMEOUT_SECONDS);
     }

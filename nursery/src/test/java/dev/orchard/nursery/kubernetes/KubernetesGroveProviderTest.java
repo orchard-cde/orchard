@@ -490,8 +490,8 @@ class KubernetesGroveProviderTest {
             .initializeCommand(new LifecycleCommand.Sequential(List.of("touch", "ready"))).build());
 
         assertThat(exec("cat > '/tmp/orchard/initialize'").stdin())
-            .isEqualTo("cd '/var/lib/orchard/workspaces/" + plot.id() + "' || exit\n(\ntouch ready\n) || exit\n");
-        for (String command : List.of("touch ready", "make deps", "echo a", "./serve")) {
+            .isEqualTo("cd '/var/lib/orchard/workspaces/" + plot.id() + "' || exit\n(\n'touch' 'ready'\n) || exit\n");
+        for (String command : List.of("ready", "make deps", "echo a", "./serve")) {
             assertThat(execs).noneMatch(e -> e.command().contains(command));
             assertThat(requests).noneMatch(request ->
                 URLDecoder.decode(request, StandardCharsets.UTF_8).contains(command));
@@ -528,6 +528,23 @@ class KubernetesGroveProviderTest {
         assertThat(initialize(home, "cd sub && exit 0", "touch here # the workspace")).isZero();
         assertThat(home.resolve("here")).exists();
         assertThat(sub.resolve("here")).doesNotExist();
+    }
+
+    /** A one-element command is a string in devcontainer.json, a longer one an argv. */
+    @Test
+    void anInitializeCommandArrayKeepsItsArguments() throws Exception {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        execs.clear();
+        grow(provider, plot, DevcontainerSeed.builder().image("alpine")
+            .initializeCommand(new LifecycleCommand.Sequential(
+                List.of("sh", "-c", "printf '%s|' \"$@\" > out", "-", "a b", "$HOME", "c;d")))
+            .build());
+
+        String script = exec("cat > '/tmp/orchard/initialize'").stdin()
+            .replace(plot.workspacePath().toString(), home.toString());
+        assertThat(new ProcessBuilder("sh", "-c", script).inheritIO().start().waitFor()).isZero();
+        assertThat(home.resolve("out")).hasContent("a b|$HOME|c;d|");
     }
 
     /** As under {@code devcontainer up}, a hook returns while what it started in the background runs on. */
