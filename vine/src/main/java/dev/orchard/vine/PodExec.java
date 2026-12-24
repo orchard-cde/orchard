@@ -41,6 +41,8 @@ import java.util.concurrent.TimeoutException;
 public final class PodExec {
 
     private static final String PROTOCOL = "v5.channel.k8s.io";
+    /** How long a close may take before the connection is cut. */
+    private static final Duration CLOSE_GRACE = Duration.ofSeconds(10);
 
     private final ApiClient client;
     private final PodRef pod;
@@ -215,6 +217,12 @@ public final class PodExec {
                     }
                     super.onFailure(webSocket, failure, response);
                 }
+
+                @Override
+                public void onClosing(WebSocket webSocket, int code, String reason) {
+                    super.onClosing(webSocket, code, reason);
+                    cutLater(webSocket);
+                }
             };
         }
 
@@ -236,7 +244,7 @@ public final class PodExec {
                     stderr.deliver(ByteBuffer.wrap(message.readAllBytes()));
                 } else if (channel == STATUS) {
                     report(new String(message.readAllBytes(), StandardCharsets.UTF_8));
-                    socket.close(1000, "done");
+                    hangUp("done");
                 }
             }
 
@@ -249,12 +257,15 @@ public final class PodExec {
                 end(broken);
             }
 
-            /** The connection has ended, closed by either side or failed. */
+            /**
+             * The connection has ended, closed by either side or failed. The handler's own closing is
+             * left out: it waits ten seconds for unsent input that now never goes, on the transport's
+             * thread and ahead of its release of the socket, and nothing it closes is used here.
+             */
             @Override
             public void close() {
                 fail(new IOException(CLOSED_EARLY));
                 end(null);
-                super.close();
             }
         }
 
@@ -324,6 +335,21 @@ public final class PodExec {
             return exitCode;
         }
 
+        private void hangUp(String reason) {
+            socket.close(1000, reason);
+            cutLater(socket);
+        }
+
+        /**
+         * The close frame queues behind unsent input, which a server that has stopped reading never
+         * takes, and no write times out: cut the connection, which by now has nothing left to deliver.
+         * On a connection that has closed this does nothing.
+         */
+        private static void cutLater(WebSocket webSocket) {
+            CompletableFuture.delayedExecutor(CLOSE_GRACE.toMillis(), TimeUnit.MILLISECONDS)
+                .execute(webSocket::cancel);
+        }
+
         @Override
         public void resize(int columns, int rows) {
             if (columns < 0 || rows < 0 || exitCode.isDone()) {
@@ -337,10 +363,6 @@ public final class PodExec {
             }
         }
 
-        /**
-         * Closes the socket itself: {@link Handler#close()} would first wait, up to ten seconds, for
-         * unsent input to drain, which a server that has stopped reading never lets happen.
-         */
         @Override
         public void close() {
             fail(new IOException(CLOSED_EARLY));
@@ -350,7 +372,7 @@ public final class PodExec {
                 stderr.close();
             }
             if (socket != null) {
-                socket.close(1000, "Closing");
+                hangUp("Closing");
             }
         }
 

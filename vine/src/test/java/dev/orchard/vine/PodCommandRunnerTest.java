@@ -2,7 +2,6 @@ package dev.orchard.vine;
 
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
-import io.kubernetes.client.util.ClientBuilder;
 import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
@@ -15,11 +14,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -52,6 +54,12 @@ class PodCommandRunnerTest {
     private final List<byte[]> frames = new CopyOnWriteArrayList<>();
     private Consumer<WebSocket> onStdinClosed = socket -> { };
 
+    private int throttled;
+    private int throttleCode = 429;
+
+    @TempDir
+    Path home;
+
     private MockWebServer server;
     private ApiClient client;
     private PodExec exec;
@@ -67,7 +75,14 @@ class PodCommandRunnerTest {
             }
         });
         server.start();
-        client = new ClientBuilder().setBasePath("http://" + server.getHostName() + ":" + server.getPort()).build();
+        client = KubernetesClients.create(Files.writeString(home.resolve("kubeconfig"), """
+            apiVersion: v1
+            kind: Config
+            current-context: c
+            contexts: [{name: c, context: {cluster: c, user: u}}]
+            clusters: [{name: c, cluster: {server: "http://%s:%d"}}]
+            users: [{name: u, user: {}}]
+            """.formatted(server.getHostName(), server.getPort())));
         exec = new PodExec(client, new PodRef("ns", "grove"));
         runner = new PodCommandRunner(exec);
     }
@@ -80,6 +95,9 @@ class PodCommandRunnerTest {
 
     private MockResponse respond(RecordedRequest request) {
         execPaths.add(request.getTarget());
+        if (execPaths.size() <= throttled) {
+            return new MockResponse.Builder().code(throttleCode).build();
+        }
         if (execStatus != 101) {
             return new MockResponse.Builder().code(execStatus)
                 .addHeader("Content-Type", refusalType).body("forbidden").build();
@@ -622,6 +640,152 @@ class PodCommandRunnerTest {
         done.countDown();
         writer.join(10_000);
         assertThat(writer.isAlive()).isFalse();
+    }
+
+    /** The transport runs five requests to one host at a time unless told otherwise. */
+    @Test
+    void manySessionsCanBeHeldOpenAtOnce() throws Exception {
+        onOpen = socket -> { };
+        List<PodExec.Session> open = new ArrayList<>();
+        try {
+            for (int i = 0; i < 70; i++) {
+                open.add(exec.open(List.of("sleep", "99"), false, false));
+            }
+            assertThat(open).hasSize(70);
+        } finally {
+            open.forEach(PodExec.Session::close);
+        }
+    }
+
+    @Test
+    void aThrottledExecIsRetried() throws Exception {
+        throttled = 2;
+
+        try (PodExec.Session session = exec.open(List.of("true"), false, false)) {
+            assertThat(session.exitCode().get(10, TimeUnit.SECONDS)).isZero();
+        }
+        assertThat(execPaths).hasSize(3);
+    }
+
+    @Test
+    void anExecIsNotRepeatedAfterAServerError() {
+        throttled = 1;
+        throttleCode = 503;
+
+        assertThatThrownBy(() -> exec.open(List.of("true"), false, false))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("503");
+        assertThat(execPaths).hasSize(1);
+    }
+
+    /** Holds the server's reading thread, so that it takes no more input and answers no close. */
+    private static void stopReading(CountDownLatch until) {
+        try {
+            until.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private Thread flood(PodExec.Session session) {
+        return Thread.ofVirtual().start(() -> {
+            try {
+                session.stdin().write(new byte[48 * 1024 * 1024]);
+            } catch (IOException e) {
+                // the session ended
+            }
+        });
+    }
+
+    private void awaitNoConnection() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (client.getHttpClient().dispatcher().runningCallsCount() > 0 && System.nanoTime() < deadline) {
+            Thread.sleep(100);
+        }
+        assertThat(client.getHttpClient().dispatcher().runningCallsCount()).as("open connections").isZero();
+    }
+
+    @Test
+    void closingDropsTheConnectionOfAServerThatStoppedReading() throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        onOpen = socket -> { };
+        onStdin = socket -> stopReading(done);
+        try (PodExec.Session session = exec.open(List.of("cat"), true, false)) {
+            Thread writer = flood(session);
+            Thread.sleep(1000);
+
+            session.close();
+
+            awaitNoConnection();
+            writer.join(5_000);
+        } finally {
+            done.countDown();
+        }
+    }
+
+    @Test
+    void anExitStatusDropsTheConnectionOfAServerThatStoppedReading() throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        CountDownLatch flooded = new CountDownLatch(1);
+        onOpen = socket -> { };
+        onStdin = socket -> {
+            stopReading(flooded);
+            exit(socket, 0);
+            stopReading(done);
+        };
+        try (PodExec.Session session = exec.open(List.of("cat"), true, false)) {
+            flood(session);
+            Thread.sleep(1000);
+            flooded.countDown();
+
+            assertThat(session.exitCode().get(10, TimeUnit.SECONDS)).isZero();
+            awaitNoConnection();
+        } finally {
+            flooded.countDown();
+            done.countDown();
+        }
+    }
+
+    @Test
+    void aServerCloseEndsTheSessionOfAServerThatStoppedReading() throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        CountDownLatch flooded = new CountDownLatch(1);
+        onOpen = socket -> { };
+        onStdin = socket -> {
+            stopReading(flooded);
+            socket.close(1000, "enough");
+            stopReading(done);
+        };
+        try (PodExec.Session session = exec.open(List.of("cat"), true, false)) {
+            flood(session);
+            Thread.sleep(1000);
+            flooded.countDown();
+
+            // the session learns of the close only once the blocked write is cut short
+            assertThatThrownBy(() -> session.exitCode().get(15, TimeUnit.SECONDS))
+                .isInstanceOf(ExecutionException.class)
+                .hasCauseInstanceOf(IOException.class);
+        } finally {
+            flooded.countDown();
+            done.countDown();
+        }
+    }
+
+    /** The connection is dropped a while after the status; what came before it must not be. */
+    @Test
+    void aSlowReaderKeepsItsOutputAfterTheConnectionIsDropped() throws Exception {
+        onOpen = socket -> {
+            frame(socket, STDOUT, "a".repeat(16 * 1024));
+            frame(socket, STDOUT, "b".repeat(8 * 1024));
+            exit(socket, 0);
+        };
+
+        try (PodExec.Session session = exec.open(List.of("yes"), false, false)) {
+            assertThat(session.exitCode().get(10, TimeUnit.SECONDS)).isZero();
+            Thread.sleep(12_000);
+
+            assertThat(session.stdout().readAllBytes()).hasSize(24 * 1024);
+        }
     }
 
 }

@@ -7,17 +7,25 @@ import io.kubernetes.client.openapi.models.V1Pod;
 import io.kubernetes.client.util.ClientBuilder;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
+import mockwebserver3.SocketEffect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.File;
 import java.io.IOException;
+import java.net.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 class KubernetesClientsTest {
 
@@ -150,4 +158,193 @@ class KubernetesClientsTest {
         assertThat(pod.getStatus().getPhase()).isEqualTo("Running");
         assertThat(pod.getMetadata().getCreationTimestamp()).isNotNull();
     }
+    private Path kubeconfig(String name, String server, String clusterExtra) throws IOException {
+        return Files.writeString(account.resolve(name), """
+            apiVersion: v1
+            kind: Config
+            current-context: c
+            contexts: [{name: c, context: {cluster: c, user: u}}]
+            clusters: [{name: c, cluster: {server: "%s"%s}}]
+            users: [{name: u, user: {}}]
+            """.formatted(server, clusterExtra));
+    }
+
+    private void respond(int code, String... headers) {
+        MockResponse.Builder response = new MockResponse.Builder().code(code)
+            .addHeader("Content-Type", "application/json").body("{}");
+        for (int i = 0; i < headers.length; i += 2) {
+            response.addHeader(headers[i], headers[i + 1]);
+        }
+        server.enqueue(response.build());
+    }
+
+    private void drop() {
+        server.enqueue(new MockResponse.Builder()
+            .onResponseStart(new SocketEffect.CloseSocket(true, true, true)).build());
+    }
+
+    private CoreV1Api api() throws IOException {
+        return new CoreV1Api(KubernetesClients.create(kubeconfig()));
+    }
+
+    @Test
+    void everyMethodIsRetriedWhenThrottled() throws Exception {
+        CoreV1Api api = api();
+        respond(429);
+        respond(201);
+        api.createNamespacedPod("ns", new V1Pod()).execute();
+
+        assertThat(server.getRequestCount()).isEqualTo(2);
+    }
+
+    @Test
+    void readsAndDeletesAreRetriedAfterAServerErrorOrDroppedConnection() throws Exception {
+        CoreV1Api api = api();
+        respond(503);
+        drop();
+        respond(200);
+        api.readNamespacedPod("p", "ns").execute();
+        respond(500);
+        respond(200);
+        api.deleteNamespacedPod("p", "ns").execute();
+
+        assertThat(server.getRequestCount()).isEqualTo(5);
+    }
+
+    @Test
+    void aCreateIsNotRepeatedAfterAServerError() throws Exception {
+        CoreV1Api api = api();
+        respond(503);
+        respond(201);
+
+        assertThatThrownBy(() -> api.createNamespacedPod("ns", new V1Pod()).execute())
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo(503));
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void aCreateIsNotRepeatedAfterADroppedConnection() throws Exception {
+        CoreV1Api api = api();
+        drop();
+        respond(201);
+
+        assertThatThrownBy(() -> api.createNamespacedPod("ns", new V1Pod()).execute())
+            .isInstanceOf(ApiException.class);
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    @Test
+    void retryAfterIsHonoured() throws Exception {
+        CoreV1Api api = api();
+        respond(429, "Retry-After", "1");
+        respond(200);
+        long started = System.nanoTime();
+
+        api.readNamespacedPod("p", "ns").execute();
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(Duration.ofSeconds(1));
+    }
+
+    @Test
+    void retryingGivesUp() throws Exception {
+        CoreV1Api api = api();
+        for (int i = 0; i < 10; i++) {
+            respond(503);
+        }
+
+        assertThatThrownBy(() -> api.readNamespacedPod("p", "ns").execute())
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo(503));
+        assertThat(server.getRequestCount()).isEqualTo(6);
+    }
+
+    /** Waiting less than the server asked would only be refused again. */
+    @Test
+    void aWaitLongerThanTheBudgetIsNotStarted() throws Exception {
+        CoreV1Api api = api();
+        respond(429, "Retry-After", "60");
+
+        assertThatThrownBy(() -> api.readNamespacedPod("p", "ns").execute())
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo(429));
+        assertThat(server.getRequestCount()).isEqualTo(1);
+    }
+
+    /** A cluster that only the proxy, here the mock server, can reach. */
+    private static final String UNREACHABLE = "http://cluster.invalid:6443";
+
+    private String targetOfRead(ApiClient client) throws Exception {
+        respond(200);
+        readPod(client);
+        return server.takeRequest().getRequestLine();
+    }
+
+    @Test
+    void aKubeconfigProxyUrlIsUsed() throws Exception {
+        Path config = kubeconfig("proxied", UNREACHABLE, ", proxy-url: \"" + serverUrl() + "\"");
+
+        assertThat(targetOfRead(KubernetesClients.create(config))).contains(UNREACHABLE);
+    }
+
+    @Test
+    void theEnvironmentsProxyIsUsedForItsKubeconfig() throws Exception {
+        Path config = kubeconfig("plain", UNREACHABLE, "");
+
+        ApiClient client = KubernetesClients.create(null, Duration.ZERO,
+            Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", serverUrl()));
+
+        assertThat(targetOfRead(client)).contains(UNREACHABLE);
+    }
+
+    @Test
+    void proxyCredentialsAreOfferedWhenAskedFor() throws Exception {
+        Path config = kubeconfig("plain", UNREACHABLE, "");
+        ApiClient client = KubernetesClients.create(null, Duration.ZERO, Map.of("KUBECONFIG", config.toString(),
+            "HTTP_PROXY", "http://me:secret@" + server.getHostName() + ":" + server.getPort()));
+        respond(407, "Proxy-Authenticate", "Basic realm=p");
+        respond(200);
+
+        readPod(client);
+
+        server.takeRequest();
+        assertThat(server.takeRequest().getHeaders().get("Proxy-Authorization")).isEqualTo("Basic bWU6c2VjcmV0");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cluster.invalid", ".invalid", "other, invalid"})
+    void noProxyHostsAreReachedDirectly(String noProxy) throws Exception {
+        Path config = kubeconfig("plain", UNREACHABLE, "");
+
+        ApiClient client = KubernetesClients.create(null, Duration.ZERO,
+            Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", serverUrl(), "NO_PROXY", noProxy));
+
+        assertThat(client.getHttpClient().proxy()).isEqualTo(Proxy.NO_PROXY);
+    }
+
+    @Test
+    void noProxyMayNameAnAddressBlock() throws Exception {
+        Path config = kubeconfig("plain", "http://10.1.2.3:6443", "");
+
+        ApiClient client = KubernetesClients.create(null, Duration.ZERO,
+            Map.of("KUBECONFIG", config.toString(), "HTTP_PROXY", serverUrl(), "NO_PROXY", "10.0.0.0/8"));
+
+        assertThat(client.getHttpClient().proxy()).isEqualTo(Proxy.NO_PROXY);
+    }
+
+    @Test
+    void anExplicitKubeconfigIgnoresTheEnvironmentsProxy() throws Exception {
+        ApiClient client = KubernetesClients.create(kubeconfig("plain", UNREACHABLE, ""), Duration.ZERO,
+            Map.of("HTTP_PROXY", serverUrl()));
+
+        assertThat(client.getHttpClient().proxy()).isNull();
+    }
+
+    @Test
+    void theFirstKubeconfigThatExistsIsUsed() {
+        String listed = account.resolve("absent") + File.pathSeparator + "" + File.pathSeparator
+            + assertDoesNotThrow(() -> kubeconfig("second", UNREACHABLE, ""));
+
+        ApiClient client = KubernetesClients.create(null, Duration.ZERO, Map.of("KUBECONFIG", listed));
+
+        assertThat(client.getBasePath()).isEqualTo(UNREACHABLE);
+    }
+
 }

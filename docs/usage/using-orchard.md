@@ -223,6 +223,8 @@ A grove is a privileged pod running its own dockerd. A privileged pod can take o
 | `storageClass` | string | StorageClass of each grove's volume. Nullable: null (or blank) uses the cluster default. |
 | `kubeconfig` | path | A file on the server. Nullable: null uses the in-cluster ServiceAccount, then the environment's kubeconfig. |
 
+The environment's kubeconfig is the first file listed in `KUBECONFIG` that exists (the files are not merged), else `~/.kube/config`. A proxy to the API server is taken from the kubeconfig's `proxy-url`. With the environment's kubeconfig, `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (upper case) are read too; otherwise the JVM's `-Dhttps.proxyHost` and `-Dhttps.proxyPort` apply.
+
 ## Kubernetes groves
 
 A `kubernetes` instance plants each grove as one privileged pod running its own dockerd, with one `ReadWriteOnce` PersistentVolumeClaim that holds the workspace and `/var/lib/docker`. The fruit runs inside the pod's dockerd.

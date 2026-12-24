@@ -16,11 +16,13 @@ import io.kubernetes.client.openapi.models.V1Pod;
 import io.kubernetes.client.util.ClientBuilder;
 import io.kubernetes.client.util.KubeConfig;
 import io.kubernetes.client.util.credentials.TokenFileAuthentication;
+import okhttp3.OkHttpClient;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.UncheckedIOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -29,6 +31,7 @@ import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.temporal.ChronoField;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.Map;
 import java.util.Optional;
@@ -60,18 +63,39 @@ public final class KubernetesClients {
 
     /** As {@link #create(Path)}, pinging WebSockets every {@code pingInterval}, or never when it is zero. */
     public static ApiClient create(Path kubeconfig, Duration pingInterval) {
+        return create(kubeconfig, pingInterval, System.getenv());
+    }
+
+    static ApiClient create(Path kubeconfig, Duration pingInterval, Map<String, String> env) {
         try {
-            ClientBuilder builder;
+            Settings settings;
+            // The environment's proxy goes with the environment's kubeconfig, not with a named one
+            Map<String, String> proxyEnv = Map.of();
             if (kubeconfig != null) {
-                builder = fromKubeconfig(kubeconfig);
+                settings = fromKubeconfig(kubeconfig);
             } else {
-                Optional<ClientBuilder> inCluster = inCluster(System.getenv(), SERVICE_ACCOUNT);
-                builder = inCluster.isPresent() ? inCluster.get() : fromEnvironment(System.getenv());
+                Optional<ClientBuilder> inCluster = inCluster(env, SERVICE_ACCOUNT);
+                if (inCluster.isPresent()) {
+                    settings = new Settings(inCluster.get(), null);
+                } else {
+                    settings = fromEnvironment(env);
+                    proxyEnv = env;
+                }
             }
-            return builder.setPingInterval(pingInterval).setReadTimeout(REQUEST_TIMEOUT).build();
+            ApiClient client = settings.builder().setPingInterval(pingInterval).setReadTimeout(REQUEST_TIMEOUT).build();
+            OkHttpClient http = ApiProxy.apply(client.getHttpClient(), URI.create(client.getBasePath()),
+                settings.proxyUrl(), proxyEnv);
+            // Every exec holds its request open, and the transport's defaults allow five to one host
+            http.dispatcher().setMaxRequests(Integer.MAX_VALUE);
+            http.dispatcher().setMaxRequestsPerHost(Integer.MAX_VALUE);
+            return client.setHttpClient(http.newBuilder().addInterceptor(new RetryInterceptor()).build());
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot configure the Kubernetes client", e);
         }
+    }
+
+    /** What a kubeconfig or the ServiceAccount says about reaching the API server. */
+    private record Settings(ClientBuilder builder, String proxyUrl) {
     }
 
     /** Releases the client's threads and idle connections; {@link ApiClient} has no close of its own. */
@@ -96,25 +120,29 @@ public final class KubernetesClients {
             .setAuthentication(new TokenFileAuthentication(token.toString(), Duration.ZERO)));
     }
 
-    /** The first file of {@code KUBECONFIG}, else {@code ~/.kube/config}, else an unauthenticated default. */
-    private static ClientBuilder fromEnvironment(Map<String, String> env) throws IOException {
-        String listed = env.get("KUBECONFIG");
-        if (listed != null) {
-            Path first = Path.of(listed.split(File.pathSeparator)[0]);
-            if (Files.isRegularFile(first)) {
-                return fromKubeconfig(first);
-            }
+    /**
+     * The first file {@code KUBECONFIG} lists that exists, else {@code ~/.kube/config}, else an
+     * unauthenticated default.
+     */
+    private static Settings fromEnvironment(Map<String, String> env) throws IOException {
+        Optional<Path> listed = Arrays.stream(env.getOrDefault("KUBECONFIG", "").split(File.pathSeparator))
+            .filter(entry -> !entry.isEmpty())
+            .map(Path::of)
+            .filter(Files::isRegularFile)
+            .findFirst();
+        if (listed.isPresent()) {
+            return fromKubeconfig(listed.get());
         }
         Path home = Path.of(System.getProperty("user.home"), ".kube", "config");
-        return Files.isRegularFile(home) ? fromKubeconfig(home) : new ClientBuilder();
+        return Files.isRegularFile(home) ? fromKubeconfig(home) : new Settings(new ClientBuilder(), null);
     }
 
-    private static ClientBuilder fromKubeconfig(Path file) throws IOException {
+    private static Settings fromKubeconfig(Path file) throws IOException {
         try (Reader reader = Files.newBufferedReader(file)) {
             KubeConfig config = KubeConfig.loadKubeConfig(reader);
             // relative paths in the file are relative to it
             config.setFile(file.toFile());
-            return ClientBuilder.kubeconfig(config, TOKEN_REFRESH);
+            return new Settings(ClientBuilder.kubeconfig(config, TOKEN_REFRESH), ApiProxy.of(config));
         }
     }
 
