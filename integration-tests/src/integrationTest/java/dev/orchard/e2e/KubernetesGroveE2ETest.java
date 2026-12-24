@@ -197,7 +197,7 @@ class KubernetesGroveE2ETest {
             watch.assertNonePrivileged("build", "unpack", "grove");
         }
         assertThat(output.getAll()).as("trellis log: injection logged, value absent")
-            .contains("Injected secrets [" + E2E_SECRET_NAME + "]")
+            .contains("Injected secrets [" + E2E_SECRET_NAME + "]", "Ignoring build.options --network")
             .doesNotContain(secret);
         assertThat(Files.readString(gatewayLog())).as("gateway log: written, secret absent")
             .contains("SeedlingRelay up")
@@ -243,6 +243,11 @@ class KubernetesGroveE2ETest {
                 .as("the service's build with its args and target, and the feature")
                 .containsExactly("from-dot-env", "installed");
             assertThat(enter.execute("git status --porcelain").trim()).as("the workspace is as cloned").isEmpty();
+            // The pod is root's; its own command, whose loop sleeps, runs under enter as containerUser.
+            assertThat(provider.host(plot).execute(
+                    "ps -C sleep -o uid=,gid= | awk '{print $1\":\"$2}' | sort -u; getent passwd 1001").lines())
+                .as("the image's numeric USER runs the pod's command, and is listed for it")
+                .containsExactly("1001:0", "orchard-1001:*:1001:0::/:/bin/sh");
         });
     }
 

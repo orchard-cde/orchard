@@ -472,6 +472,36 @@ record PodDevcontainer(
         return word.toString();
     }
 
+    /** Build flags that ask BuildKit for what the build pod does not give. */
+    private static final Set<String> BUILD_PERMISSIONS =
+        Set.of("--allow", "--security-opt", "--cap-add", "--device", "--network");
+
+    /**
+     * {@code build.options} without those that ask for more than the build pod gives, each named in
+     * {@code ignored}. A network of {@code default} or {@code none} asks for nothing.
+     */
+    static List<String> buildOptions(List<String> options, Set<String> ignored) {
+        List<String> kept = new ArrayList<>();
+        for (int i = 0; i < options.size(); i++) {
+            String option = options.get(i);
+            int equals = option.indexOf('=');
+            String flag = equals < 0 ? option : option.substring(0, equals);
+            boolean separate = equals < 0 && BUILD_PERMISSIONS.contains(flag) && i + 1 < options.size();
+            String value = separate ? options.get(++i) : option.substring(equals + 1);
+            boolean refused = flag.equals("--privileged") || BUILD_PERMISSIONS.contains(flag)
+                && !(flag.equals("--network") && (value.equals("default") || value.equals("none")));
+            if (refused) {
+                ignored.add(named("build.options " + flag, null));
+            } else {
+                kept.add(option);
+                if (separate) {
+                    kept.add(value);
+                }
+            }
+        }
+        return kept;
+    }
+
     /**
      * Adds the {@code --env} values to {@code env} and returns the last {@code --shm-size}, if any. Every
      * other flag is ignored, with the value that follows it.

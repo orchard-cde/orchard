@@ -2,6 +2,7 @@ package dev.orchard.nursery.kubernetes;
 
 import dev.orchard.nursery.kubernetes.ScriptContainers.Result;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -147,6 +148,16 @@ class EnterScriptTest {
             "sh", "-c", "id -un; (: </dev/tty) && echo has a terminal");
 
         assertThat(result.out()).contains("dev", "has a terminal");
+    }
+
+    /** The entry {@code unpack.sh} adds for a number that has none, which PAM must let su take. */
+    @Test
+    void switchesToANumericUserThatUnpackingListed() throws Exception {
+        // The file's last line has no newline, which unpack.sh adds first.
+        engine.sh(container(DEBIAN), "printf '\\norchard-1001:*:1001:0::/:/bin/sh\\n' >>/etc/passwd");
+
+        assertThat(output(DEBIAN, "-u", "1001", "-w", "/tmp", "sh", "-c", "id -u; id -g; echo \"$HOME\""))
+            .isEqualTo("1001\n0\n/\n");
     }
 
     @ParameterizedTest

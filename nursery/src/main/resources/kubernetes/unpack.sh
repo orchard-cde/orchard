@@ -1,13 +1,15 @@
 #!/bin/sh
-# usage: unpack.sh <remote-user[:group]> [volume-mount-target]...
+# usage: unpack.sh <remote-user[:group]> <container-user[:group]> [volume-mount-target]...
 # Turns what fetch.sh downloaded into the grove volume at /v: rootfs/, workspace/ owned by the remote
 # user, and mounts/<n> for the n-th target, counting from 0. Prints {"rootDirs":[...]}.
+# A user given as a number that the image's /etc/passwd does not list is added to it, as docker runs one:
+# in group 0 unless a group is named, with / as its home.
 #
 # The image is not trusted: nothing here may follow one of its links out of rootfs/.
 set -eu
 
-remote_user=$1
-shift
+remote_user=$1 container_user=$2
+shift 2
 dir=/tmp/orchard root=/v/rootfs
 
 fail() {
@@ -49,10 +51,75 @@ resolve() {
     done
 }
 
-# Sets $file to the image's regular file at $1.
-image_file() {
-    resolve "$1" && [ -f "$root$resolved" ] || fail "the image has no file $1"
+# Sets $gid to the id of the image's group $1, a name or a number.
+group_id() {
+    gid=
+    if resolve /etc/group && [ -f "$root$resolved" ]; then
+        while IFS=: read -r n x g rest || [ -n "$n" ]; do
+            if [ "$n" = "$1" ] || [ "$g" = "$1" ]; then
+                gid=$g
+                break
+            fi
+        done <"$root$resolved"
+    fi
+    if [ -z "$gid" ]; then
+        case $1 in
+            '' | *[!0-9]*) fail "no group $1 in the image's /etc/group" ;;
+        esac
+        gid=$1
+    fi
+}
+
+# Sets $uid and $gid to those of $1, user[:group].
+user_ids() {
+    name=${1%%:*} group= uid= gid=
+    case $1 in
+        *:*)
+            group_id "${1#*:}"
+            group=$gid gid=
+            ;;
+    esac
+    resolve /etc/passwd || fail "the image's /etc/passwd is a loop of links"
+    # No part of this path is a link, so reading and replacing it stays in the image.
     file=$root$resolved
+    if [ -f "$file" ]; then
+        for key in name uid; do
+            while IFS=: read -r n x u g rest || [ -n "$n" ]; do
+                case $key in
+                    name) [ "$n" = "$name" ] || continue ;;
+                    uid) [ "$u" = "$name" ] || continue ;;
+                esac
+                uid=$u gid=$g
+                break
+            done <"$file"
+            [ -z "$uid" ] || break
+        done
+    fi
+    if [ -z "$uid" ]; then
+        case $name in
+            '' | *[!0-9]*) fail "no user $name in the image's /etc/passwd" ;;
+        esac
+        uid=$name gid=${group:-0}
+        add_user "$file"
+    fi
+    [ -z "$group" ] || gid=$group
+}
+
+# Lists $uid and $gid in the passwd file $1, which has no links on its path. A new file replaces it.
+add_user() {
+    [ ! -e "$1" ] || [ -f "$1" ] || fail "the image's /etc/passwd is not a regular file"
+    mkdir -p "${1%/*}"
+    new=$root/.orchard/passwd
+    if [ -f "$1" ]; then
+        cp -p "$1" "$new"
+    else
+        : >"$new"
+        chmod 644 "$new"
+    fi
+    [ ! -s "$new" ] || [ -z "$(tail -c 1 "$new")" ] || echo >>"$new"
+    # Not 'x', for which PAM would want a shadow entry.
+    echo "orchard-$uid:*:$uid:$gid::/:/bin/sh" >>"$new"
+    mv "$new" "$1"
 }
 
 mkdir -p "$dir/layout"
@@ -68,42 +135,13 @@ rm -rf /v/bundle
 rm -rf "$root/.orchard"
 mkdir -m 755 "$root/.orchard"
 
-name=${remote_user%%:*} uid= gid=
-image_file /etc/passwd
-for key in name uid; do
-    while IFS=: read -r n x u g rest || [ -n "$n" ]; do
-        case $key in
-            name) [ "$n" = "$name" ] || continue ;;
-            uid) [ "$u" = "$name" ] || continue ;;
-        esac
-        uid=$u gid=$g
-        break
-    done <"$file"
-    [ -z "$uid" ] || break
-done
-[ -n "$uid" ] || fail "no user $name in the image's /etc/passwd"
-case $remote_user in
-    *:*)
-        group=${remote_user#*:} gid=
-        image_file /etc/group
-        while IFS=: read -r n x g rest || [ -n "$n" ]; do
-            if [ "$n" = "$group" ] || [ "$g" = "$group" ]; then
-                gid=$g
-                break
-            fi
-        done <"$file"
-        if [ -z "$gid" ]; then
-            case $group in
-                '' | *[!0-9]*) fail "no group $group in the image's /etc/group" ;;
-            esac
-            gid=$group
-        fi
-        ;;
-esac
+user_ids "$remote_user"
+owner=$uid:$gid
+user_ids "$container_user"
 
 mkdir /v/workspace
 tar -xf "$dir/workspace.tar" -C /v/workspace
-chown -R "$uid:$gid" /v/workspace
+chown -R "$owner" /v/workspace
 
 # Like a new named volume, a mount source starts with what the image has at its target.
 mkdir /v/mounts

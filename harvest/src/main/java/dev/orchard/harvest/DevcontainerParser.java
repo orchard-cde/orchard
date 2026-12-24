@@ -11,6 +11,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -74,6 +75,13 @@ public class DevcontainerParser {
 
         log.info("No devcontainer.json found in {}", repositoryRoot);
         return Optional.empty();
+    }
+
+    /** {@code jsonContent}, a config that has a {@code build} object, with these as its {@code build.options}. */
+    public String withBuildOptions(String jsonContent, List<String> options) {
+        ObjectNode config = (ObjectNode) objectMapper.readTree(jsonContent);
+        ((ObjectNode) config.get("build")).set("options", objectMapper.valueToTree(options));
+        return objectMapper.writeValueAsString(config);
     }
 
     /**

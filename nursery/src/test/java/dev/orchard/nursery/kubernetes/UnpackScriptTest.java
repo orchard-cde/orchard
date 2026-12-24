@@ -67,7 +67,7 @@ class UnpackScriptTest {
     }
 
     private List<String> rootDirs() throws Exception {
-        Result result = unpack("dev");
+        Result result = unpack("dev", "dev");
         assertThat(result.status()).as(result.err()).isZero();
         return JsonMapper.shared().readTree(result.out()).path("rootDirs").valueStream()
             .map(dir -> dir.asString()).toList();
@@ -106,7 +106,7 @@ class UnpackScriptTest {
             ln -s ../opt/real /fixture/var/relative
             """);
 
-        Result result = unpack("dev", "/x/tmp/outside", "/l/", "/var/run", "/var/up", "/var/relative", "/x/new");
+        Result result = unpack("dev", "dev", "/x/tmp/outside", "/l/", "/var/run", "/var/up", "/var/relative", "/x/new");
 
         assertThat(result.status()).as(result.err()).isZero();
         assertThat(sh("cd /v/mounts && ls 0 1 2 3 4 5"))
@@ -115,7 +115,7 @@ class UnpackScriptTest {
 
     @Test
     void aMountTargetWithDotDotIsRejected() throws Exception {
-        Result result = unpack("dev", "/var/../../tmp/outside");
+        Result result = unpack("dev", "dev", "/var/../../tmp/outside");
 
         assertThat(result.status()).isNotZero();
         assertThat(result.err()).contains("/var/../../tmp/outside");
@@ -125,7 +125,7 @@ class UnpackScriptTest {
     void aLoopOfLinksIsRejected() throws Exception {
         sh("ln -s /b /fixture/a && ln -s /a /fixture/b");
 
-        assertThat(unpack("dev", "/a/c").status()).isNotZero();
+        assertThat(unpack("dev", "dev", "/a/c").status()).isNotZero();
     }
 
     @Test
@@ -135,7 +135,7 @@ class UnpackScriptTest {
             printf 'tail:x:3000:' >>/fixture/etc/group
             """);
 
-        Result result = unpack("last:tail");
+        Result result = unpack("last:tail", "last:tail");
 
         assertThat(result.status()).as(result.err()).isZero();
         assertThat(sh("stat -c '%u:%g' /v/workspace/file")).isEqualTo("2000:3000\n");
@@ -149,7 +149,7 @@ class UnpackScriptTest {
             ln -sf /usr/lib/orchard-passwd /fixture/etc/passwd
             """);
 
-        Result result = unpack("only");
+        Result result = unpack("only", "only");
 
         assertThat(result.status()).as(result.err()).isZero();
         assertThat(sh("stat -c '%u' /v/workspace/file")).isEqualTo("4000\n");
@@ -200,7 +200,7 @@ class UnpackScriptTest {
             freshFixture();
             sh("a=/tmp/orchard/workspace.tar; " + archive);
 
-            unpack("dev");
+            unpack("dev", "dev");
 
             assertThat(sh("""
                 ls -A /tmp/outside
@@ -209,5 +209,54 @@ class UnpackScriptTest {
                 stat -c %u /v/rootfs/etc/passwd 2>/dev/null || true
                 """)).as(archive).matches("secret\n0\n(0\n)?");
         }
+    }
+
+    /** As docker does: a number needs no entry, and then runs in group 0 with {@code /} as its home. */
+    @Test
+    void aNumericUserWithoutAnEntryIsGivenOne() throws Exception {
+        sh("printf 'last:x:2000:2000::/:/bin/sh' >>/fixture/etc/passwd");
+
+        Result result = unpack("1001", "1002:1000");
+
+        assertThat(result.status()).as(result.err()).isZero();
+        assertThat(sh("stat -c '%u:%g' /v/workspace/file")).isEqualTo("1001:0\n");
+        assertThat(sh("grep -E '^(last|orchard)' /v/rootfs/etc/passwd")).isEqualTo(
+            "last:x:2000:2000::/:/bin/sh\norchard-1001:*:1001:0::/:/bin/sh\n"
+                + "orchard-1002:*:1002:1000::/:/bin/sh\n");
+    }
+
+    @Test
+    void anImageWithoutPasswdGetsOneForANumericUser() throws Exception {
+        sh("rm /fixture/etc/passwd");
+
+        Result result = unpack("1001:1001", "1001:1001");
+
+        assertThat(result.status()).as(result.err()).isZero();
+        assertThat(sh("cat /v/rootfs/etc/passwd")).isEqualTo("orchard-1001:*:1001:1001::/:/bin/sh\n");
+    }
+
+    /** Absolute and climbing links of the image lead to places in the image, never outside it. */
+    @Test
+    void addingAUserWritesNothingOutsideTheImage() throws Exception {
+        List<String> links = List.of(
+            "ln -sf /tmp/outside/secret /fixture/etc/passwd",
+            "ln -sf ../../../../tmp/outside/secret /fixture/etc/passwd",
+            "rm -r /fixture/etc && ln -s /tmp/outside /fixture/etc");
+        for (String link : links) {
+            freshFixture();
+            sh(link);
+
+            Result result = unpack("1001:1001", "1001:1001");
+
+            assertThat(result.status()).as(link + "\n" + result.err()).isZero();
+            assertThat(sh("ls -A /tmp/outside; cat /tmp/outside/secret")).as(link).isEqualTo("secret\nsecret\n");
+            assertThat(sh("cd /v/rootfs/tmp/outside && cat passwd secret 2>/dev/null || true")).as(link)
+                .isEqualTo("orchard-1001:*:1001:1001::/:/bin/sh\n");
+        }
+    }
+
+    @Test
+    void anUnknownUserNameStillFails() throws Exception {
+        assertThat(unpack("nobody-here", "dev").err()).contains("no user nobody-here");
     }
 }

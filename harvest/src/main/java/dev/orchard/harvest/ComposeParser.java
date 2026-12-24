@@ -16,6 +16,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -30,8 +31,11 @@ import java.util.regex.Pattern;
 /**
  * Reads what one service of a compose project is built from, without a compose engine: its
  * {@code image} or {@code build}, over several files, {@code include} and {@code extends}. Everything else
- * of the project is named in {@link Service#ignored()}. There is no host environment: variables come from
- * the {@code .env} file beside the first compose file.
+ * of the project is named in {@link Service#ignored()}, as is any path outside the workspace. There is no
+ * host environment: variables come from the {@code .env} file beside the first compose file.
+ *
+ * <p>The files are a repository's, so what they can make this process do is bounded: the number of files,
+ * the chains of them, the length of what interpolation produces and its nesting.
  */
 public final class ComposeParser {
 
@@ -49,8 +53,18 @@ public final class ComposeParser {
         .enable(JsonReadFeature.ALLOW_TRAILING_COMMA)
         .build();
 
+    private static final int MAX_FILES = 50;
+    private static final int MAX_DEPTH = 20;
+    private static final int MAX_LENGTH = 1 << 20;
+
     private final Function<Path, Optional<String>> reader;
     private final String name;
+    private final Path root;
+    private final Set<Path> included = new HashSet<>();
+    private final Set<String> ignoredPaths = new LinkedHashSet<>();
+    /** Files read, and characters interpolation has produced. */
+    private int loaded;
+    private int length;
     private final Map<String, String> variables = new LinkedHashMap<>();
     private final Set<String> otherServices = new LinkedHashSet<>();
     private final Set<String> ignoredKeys = new LinkedHashSet<>();
@@ -60,7 +74,6 @@ public final class ComposeParser {
     private String image;
     private boolean builds;
     private Path context;
-    private Path contextBase;
     private String dockerfile;
     private String inline;
     private String target;
@@ -68,25 +81,32 @@ public final class ComposeParser {
     private boolean remoteContext;
     private boolean found;
 
-    private ComposeParser(Function<Path, Optional<String>> reader, String name) {
+    private ComposeParser(Function<Path, Optional<String>> reader, String name, Path root) {
         this.reader = reader;
         this.name = name;
+        this.root = root;
     }
 
     /**
      * @param files  the project's compose files in override order, absolute
+     * @param root   the workspace, outside which nothing is read or built
      * @param reader a file's content, or empty when it cannot be read
      * @throws IllegalArgumentException when the project cannot give the service anything to run
      */
-    public static Service service(List<Path> files, String name, Function<Path, Optional<String>> reader) {
+    public static Service service(List<Path> files, String name, Path root, Function<Path, Optional<String>> reader) {
         if (files.isEmpty() || name == null || name.isBlank()) {
             throw new IllegalArgumentException("devcontainer.json names no compose file or no service");
         }
-        ComposeParser parser = new ComposeParser(reader, name);
-        Path project = files.getFirst().getParent();
-        reader.apply(project.resolve(".env")).ifPresent(parser::environment);
-        files.forEach(file -> parser.file(file.normalize(), project));
-        return parser.result(project);
+        ComposeParser parser = new ComposeParser(reader, name, root);
+        Path project = files.getFirst().normalize().getParent();
+        if (project.startsWith(root)) {
+            reader.apply(project.resolve(".env")).ifPresent(parser::environment);
+        }
+        files.stream().map(Path::normalize).filter(file -> parser.inside(file, "file")).forEach(file -> {
+            parser.included.add(file);
+            parser.file(file, project, 0);
+        });
+        return parser.result(project.startsWith(root) ? project : root);
     }
 
     /**
@@ -129,7 +149,8 @@ public final class ComposeParser {
         Build build = null;
         if (builds && !remoteContext) {
             Path directory = context != null ? context : project;
-            build = new Build(directory, directory.resolve(dockerfile != null ? dockerfile : "Dockerfile").normalize(),
+            Path file = directory.resolve(dockerfile != null ? dockerfile : "Dockerfile").normalize();
+            build = new Build(directory, inside(file, "dockerfile") ? file : directory.resolve("Dockerfile"),
                 inline, target, args);
         }
         if (build == null && image == null) {
@@ -140,6 +161,7 @@ public final class ComposeParser {
         otherServices.forEach(other -> ignored.add("compose service " + other));
         ignoredKeys.forEach(key -> ignored.add("compose key " + key + " of service " + name));
         ignoredTopLevel.forEach(key -> ignored.add("compose top-level " + key));
+        ignored.addAll(ignoredPaths);
         if (remoteContext) {
             ignored.add("compose key build of service " + name + " (its context is not a directory)");
         }
@@ -147,23 +169,30 @@ public final class ComposeParser {
     }
 
     /** Merges one file, after what it includes, over what has been read. */
-    private void file(Path file, Path project) {
+    private void file(Path file, Path project, int depth) {
+        requireShallow(depth);
         Map<?, ?> content = load(file);
         for (Object include : list(content.get("include"))) {
-            Object paths = include instanceof Map<?, ?> map ? map.get("path") : include;
-            Object directory = include instanceof Map<?, ?> map ? map.get("project_directory") : null;
-            for (Object path : paths instanceof List<?> many ? many : List.of(String.valueOf(paths))) {
-                Path included = file.resolveSibling(interpolate(String.valueOf(path))).normalize();
-                file(included, directory == null ? included.getParent()
-                    : file.resolveSibling(interpolate(directory.toString())).normalize());
+            Map<?, ?> longForm = include instanceof Map<?, ?> map ? map : null;
+            Object paths = longForm != null ? longForm.get("path") : include;
+            Object declared = longForm != null ? longForm.get("project_directory") : null;
+            Path directory = declared == null ? null : file.resolveSibling(interpolate(text(declared))).normalize();
+            // Only the long form takes a list.
+            for (Object path : longForm != null && paths instanceof List<?> many ? many : List.of(text(paths))) {
+                Path other = file.resolveSibling(interpolate(text(path))).normalize();
+                // Once is enough, and so a file that includes itself ends there.
+                if (inside(other, "file") && included.add(other)) {
+                    file(other, directory != null && directory.startsWith(root) ? directory : other.getParent(),
+                        depth + 1);
+                }
             }
         }
-        content.keySet().stream().map(String::valueOf)
+        content.keySet().stream().map(ComposeParser::text)
             .filter(key -> !key.equals("services") && !key.equals("version") && !key.equals("name")
                 && !key.equals("include") && !key.startsWith("x-"))
             .forEach(ignoredTopLevel::add);
         Map<?, ?> services = content.get("services") instanceof Map<?, ?> map ? map : Map.of();
-        services.keySet().stream().map(String::valueOf).filter(other -> !other.equals(name))
+        services.keySet().stream().map(ComposeParser::text).filter(other -> !other.equals(name))
             .forEach(otherServices::add);
         if (services.containsKey(name)) {
             found = true;
@@ -176,26 +205,29 @@ public final class ComposeParser {
         if (!seen.add(file + "#" + service)) {
             throw new IllegalArgumentException("compose service " + service + " extends itself");
         }
+        requireShallow(seen.size() - 1);
         if (!(services.get(service) instanceof Map<?, ?> definition)) {
             throw new IllegalArgumentException("compose file " + file + " has no service " + service);
         }
         Object extended = definition.get("extends");
         if (extended instanceof Map<?, ?> other && other.get("file") != null) {
-            Path otherFile = file.resolveSibling(interpolate(other.get("file").toString())).normalize();
-            Map<?, ?> content = load(otherFile);
-            service(otherFile, otherFile.getParent(),
-                content.get("services") instanceof Map<?, ?> map ? map : Map.of(),
-                String.valueOf(other.get("service")), seen);
+            Path otherFile = file.resolveSibling(interpolate(text(other.get("file")))).normalize();
+            if (inside(otherFile, "file")) {
+                Map<?, ?> content = load(otherFile);
+                service(otherFile, otherFile.getParent(),
+                    content.get("services") instanceof Map<?, ?> map ? map : Map.of(),
+                    text(other.get("service")), seen);
+            }
         } else if (extended != null) {
             service(file, base, services,
-                String.valueOf(extended instanceof Map<?, ?> other ? other.get("service") : extended), seen);
+                text(extended instanceof Map<?, ?> other ? other.get("service") : extended), seen);
         }
         definition.forEach((key, value) -> {
-            switch (String.valueOf(key)) {
+            switch (text(key)) {
                 case "extends" -> { }
-                case "image" -> image = value == null ? image : interpolate(value.toString());
+                case "image" -> image = value == null ? image : interpolate(text(value));
                 case "build" -> build(value, base);
-                default -> ignoredKeys.add(String.valueOf(key));
+                default -> ignoredKeys.add(text(key));
             }
         });
     }
@@ -207,36 +239,37 @@ public final class ComposeParser {
         builds = true;
         Map<?, ?> build = value instanceof Map<?, ?> map ? map : Map.of("context", value);
         if (build.get("context") != null) {
-            String directory = interpolate(build.get("context").toString());
+            String directory = interpolate(text(build.get("context")));
             remoteContext = directory.contains("://") || directory.startsWith("git@");
-            context = remoteContext ? null : base.resolve(directory).normalize();
+            Path resolved = remoteContext ? null : base.resolve(directory).normalize();
+            context = resolved != null && inside(resolved, "build context") ? resolved : null;
         }
         if (build.get("dockerfile") != null) {
-            dockerfile = interpolate(build.get("dockerfile").toString());
+            dockerfile = interpolate(text(build.get("dockerfile")));
         }
         if (build.get("dockerfile_inline") != null) {
-            inline = interpolate(build.get("dockerfile_inline").toString());
+            inline = interpolate(text(build.get("dockerfile_inline")));
         }
         if (build.get("target") != null) {
-            target = interpolate(build.get("target").toString());
+            target = interpolate(text(build.get("target")));
         }
         Object declared = build.get("args");
         if (declared instanceof Map<?, ?> map) {
-            map.forEach((key, argument) -> argument(String.valueOf(key), argument));
+            map.forEach((key, argument) -> argument(text(key), argument));
         } else {
             for (Object assignment : list(declared)) {
-                String text = String.valueOf(assignment);
+                String text = text(assignment);
                 int equals = text.indexOf('=');
                 argument(equals < 0 ? text : text.substring(0, equals), equals < 0 ? null : text.substring(equals + 1));
             }
         }
-        build.keySet().stream().map(String::valueOf).filter(key -> !BUILD_KEYS.contains(key))
+        build.keySet().stream().map(ComposeParser::text).filter(key -> !BUILD_KEYS.contains(key))
             .forEach(key -> ignoredKeys.add("build." + key));
     }
 
     /** An argument without a value takes the environment's, and is left out when that has none. */
     private void argument(String key, Object value) {
-        String text = value == null ? variables.get(key) : interpolate(value.toString());
+        String text = value == null ? variables.get(key) : interpolate(text(value));
         if (text != null) {
             args.put(key, text);
         }
@@ -246,16 +279,42 @@ public final class ComposeParser {
         return value instanceof List<?> list ? list : List.of();
     }
 
+    /** Whether {@code path} is in the workspace; one that is not is named as ignored. */
+    private boolean inside(Path path, String kind) {
+        if (path.startsWith(root)) {
+            return true;
+        }
+        ignoredPaths.add("compose " + kind + " " + path + " (outside the workspace)");
+        return false;
+    }
+
+    /** A YAML scalar as text. A collection's text can be far larger than the file, through aliases. */
+    private static String text(Object value) {
+        if (value instanceof Collection<?> || value instanceof Map<?, ?>) {
+            throw new IllegalArgumentException("a compose value that must be a single value is a collection");
+        }
+        return String.valueOf(value);
+    }
+
+    private static void requireShallow(int depth) {
+        if (depth > MAX_DEPTH) {
+            throw new IllegalArgumentException("the compose project chains too many files or services");
+        }
+    }
+
     private Map<?, ?> load(Path file) {
+        if (++loaded > MAX_FILES) {
+            throw new IllegalArgumentException("the compose project reads too many files");
+        }
         String content = reader.apply(file)
             .orElseThrow(() -> new IllegalArgumentException("compose file " + file + " cannot be read"));
-        Object loaded;
+        Object document;
         try {
-            loaded = new Yaml(new ComposeConstructor()).load(content);
+            document = new Yaml(new ComposeConstructor()).load(content);
         } catch (YAMLException e) {
             throw new IllegalArgumentException("compose file " + file + " cannot be read: " + e.getMessage(), e);
         }
-        if (!(loaded instanceof Map<?, ?> map)) {
+        if (!(document instanceof Map<?, ?> map)) {
             throw new IllegalArgumentException("compose file " + file + " cannot be read: it is not a mapping");
         }
         return map;
@@ -266,19 +325,37 @@ public final class ComposeParser {
             .forEach(line -> {
                 int equals = line.indexOf('=');
                 String key = line.substring(0, equals).replaceFirst("^export\\s+", "").strip();
-                String value = line.substring(equals + 1).strip();
-                if (value.length() > 1 && (value.startsWith("\"") && value.endsWith("\"")
-                        || value.startsWith("'") && value.endsWith("'"))) {
-                    value = value.substring(1, value.length() - 1);
-                }
-                variables.put(key, value);
+                variables.put(key, value(line.substring(equals + 1)));
             });
+    }
+
+    /**
+     * As compose reads what follows the {@code =}: what is between quotes, or else what comes before a
+     * {@code #} that follows a space.
+     */
+    private static String value(String written) {
+        String value = written.strip();
+        if (value.startsWith("\"") || value.startsWith("'")) {
+            int closing = value.indexOf(value.charAt(0), 1);
+            if (closing > 0) {
+                return value.substring(1, closing);
+            }
+        }
+        return written.replaceFirst("\\s#.*", "").strip();
     }
 
     /** Compose's interpolation. A required variable that is unset reads as empty, like any other. */
     private String interpolate(String text) {
+        return interpolate(text, 0);
+    }
+
+    private String interpolate(String text, int depth) {
+        if (depth > MAX_DEPTH) {
+            throw new IllegalArgumentException("a compose value's variables are nested too deeply");
+        }
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < text.length(); i++) {
+            requireShort(length + out.length());
             char c = text.charAt(i);
             if (c != '$' || i + 1 == text.length()) {
                 out.append(c);
@@ -291,7 +368,7 @@ public final class ComposeParser {
                     out.append(text.substring(i));
                     break;
                 }
-                out.append(expression(text.substring(i + 2, end)));
+                out.append(expression(text.substring(i + 2, end), depth));
                 i = end;
             } else {
                 Matcher matcher = NAME.matcher(text).region(i + 1, text.length());
@@ -303,11 +380,19 @@ public final class ComposeParser {
                 }
             }
         }
+        length += out.length();
+        requireShort(length);
         return out.toString();
     }
 
+    private static void requireShort(int length) {
+        if (length > MAX_LENGTH) {
+            throw new IllegalArgumentException("the compose project's interpolated values are too long");
+        }
+    }
+
     /** What is between {@code ${}} and {@code }}: a name, then perhaps an operator and a word. */
-    private String expression(String expression) {
+    private String expression(String expression, int depth) {
         Matcher matcher = NAME.matcher(expression);
         if (!matcher.lookingAt()) {
             return "";
@@ -318,10 +403,10 @@ public final class ComposeParser {
         rest = emptyIsUnset ? rest.substring(1) : rest;
         boolean set = value != null && !(emptyIsUnset && value.isEmpty());
         if (rest.startsWith("-")) {
-            return set ? value : interpolate(rest.substring(1));
+            return set ? value : interpolate(rest.substring(1), depth + 1);
         }
         if (rest.startsWith("+")) {
-            return set ? interpolate(rest.substring(1)) : "";
+            return set ? interpolate(rest.substring(1), depth + 1) : "";
         }
         return value != null ? value : "";
     }

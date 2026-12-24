@@ -53,16 +53,19 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -85,6 +88,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final int RECORD_ATTEMPTS = 5;
     private static final int ARCHIVE_PORT = 8080;
     private static final int TOKEN_BYTES = 32;
+    /** Of a repository's file read into this process; {@code read.sh} sends one byte more. */
+    private static final int MAX_CONFIG_BYTES = 1 << 20;
 
     /** The hooks run once, at plant, in order. */
     private static final List<PodDevcontainer.Hook> PLANT_HOOKS = List.of(PodDevcontainer.Hook.ON_CREATE,
@@ -249,7 +254,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return CompletableFuture.supplyAsync(() -> {
             try {
                 return explainingRefusals(() -> grow(pod, fruit));
-            } catch (Exception e) {
+            } catch (Exception | StackOverflowError | OutOfMemoryError e) {
+                // A repository's config can bring on either error, and its pods must still go.
                 log.error("Failed to grow fruit {} on plot {}", fruit.id(), pod.id(), e);
                 deleteQuietly(buildRef(pod));
                 deleteQuietly(unpackRef(pod));
@@ -279,7 +285,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
                     initialize(builder, workspace, seed.initializeCommand());
                 }
                 build = seed.dockerComposeFile() == null
-                    ? build(builder, workspace)
+                    ? buildAsConfigured(plot, builder, workspace, seed)
                     : buildComposeService(plot, builder, workspace, seed);
                 devcontainer = PodDevcontainer.resolve(build.label(), build.image(), seed, plot.id().toString(),
                     "/workspaces/" + plot.id());
@@ -337,45 +343,98 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     /**
+     * Builds with the workspace's own config, or, when its {@code build.options} ask for more than the build
+     * pod gives, from a copy of the workspace whose config is without them.
+     */
+    private Build buildAsConfigured(PodPlot plot, CommandRunner builder, String workspace, DevcontainerSeed seed)
+            throws IOException, InterruptedException {
+        Set<String> dropped = new LinkedHashSet<>();
+        List<String> options = PodDevcontainer.buildOptions(seed.buildOptions(), dropped);
+        if (dropped.isEmpty()) {
+            return build(builder, workspace);
+        }
+        dropped.forEach(what -> ignoring(plot, what));
+        Config found = findConfig(builder, workspace, parsed -> !parsed.buildOptions().isEmpty());
+        Path source = copyWorkspace(builder, workspace);
+        place(builder, source, found.path(), new DevcontainerParser().withBuildOptions(found.content(), options));
+        return build(builder, workspace, source.toString(), source.resolve(found.path()).toString());
+    }
+
+    /** A devcontainer.json of the workspace, by its path in it. */
+    private record Config(Path path, String content) {
+    }
+
+    /**
+     * The first devcontainer.json that is {@code wanted}. Trellis writes a config beside a repository's
+     * .devcontainer.json, so the first one there is may not be it.
+     */
+    private Config findConfig(CommandRunner builder, String workspace, Predicate<DevcontainerSeed> wanted) {
+        DevcontainerParser parser = new DevcontainerParser();
+        for (String name : List.of(".devcontainer/devcontainer.json", ".devcontainer.json")) {
+            Optional<String> content = read(builder, workspace, Path.of(workspace, name));
+            if (content.flatMap(parser::parseJson).filter(wanted).isPresent()) {
+                return new Config(Path.of(name), content.get());
+            }
+        }
+        throw new IllegalStateException("cannot read the workspace's devcontainer.json again");
+    }
+
+    /** A copy of the workspace to build from with a rewritten config, which the user never sees. */
+    private Path copyWorkspace(CommandRunner builder, String workspace) throws IOException, InterruptedException {
+        builder.execute("rm -rf " + SCRIPTS + "/src && mkdir -p " + SCRIPTS + "/src && cp -a "
+            + ShellQuote.quote(workspace) + " " + SCRIPTS + "/src/", LONG_TIMEOUT_SECONDS);
+        return Path.of(SCRIPTS, "src").resolve(Path.of(workspace).getFileName());
+    }
+
+    /**
      * Builds the image of the compose service devcontainer.json names, as a single container: from a copy of
      * the workspace whose config has the service's image or build in place of compose.
      */
     private Build buildComposeService(PodPlot plot, CommandRunner builder, String workspace, DevcontainerSeed seed)
             throws IOException, InterruptedException {
         Path root = Path.of(workspace);
-        DevcontainerParser parser = new DevcontainerParser();
-        // Trellis writes a config beside a repository's .devcontainer.json, so the first one may not be it.
-        for (String name : List.of(".devcontainer/devcontainer.json", ".devcontainer.json")) {
-            Path config = root.resolve(name);
-            String content = builder.readFile(config.toString()).orElse(null);
-            if (content == null || parser.parseJson(content).map(DevcontainerSeed::dockerComposeFile).isEmpty()) {
-                continue;
-            }
-            Path directory = config.getParent();
-            ComposeParser.Service service = ComposeParser.service(seed.dockerComposeFiles().stream()
-                    .map(file -> directory.resolve(file.replace("${localWorkspaceFolder}", workspace)).normalize())
-                    .toList(),
-                seed.service(), file -> builder.readFile(file.toString()));
-            service.ignored().forEach(what -> ignoring(plot, what));
+        Config found = findConfig(builder, workspace, parsed -> parsed.dockerComposeFile() != null);
+        Path directory = root.resolve(found.path()).getParent();
+        ComposeParser.Service service = ComposeParser.service(seed.dockerComposeFiles().stream()
+                .map(file -> directory.resolve(file.replace("${localWorkspaceFolder}", workspace)).normalize())
+                .toList(),
+            seed.service(), root, file -> read(builder, workspace, file));
+        service.ignored().forEach(what -> ignoring(plot, what));
 
-            Path source = Path.of(SCRIPTS, "src", root.getFileName().toString());
-            builder.execute("rm -rf " + SCRIPTS + "/src && mkdir -p " + SCRIPTS + "/src && cp -a "
-                + ShellQuote.quote(workspace) + " " + SCRIPTS + "/src/", LONG_TIMEOUT_SECONDS);
-            Path copy = source.resolve(name);
-            Path dockerfile = null;
-            if (service.build() != null) {
-                dockerfile = service.build().dockerfile();
-                if (service.build().inline() != null) {
-                    dockerfile = directory.resolve("orchard-inline.Dockerfile");
-                    write(builder, source.resolve(root.relativize(dockerfile)).toString(), "644",
-                        service.build().inline().getBytes(StandardCharsets.UTF_8));
-                }
+        Path source = copyWorkspace(builder, workspace);
+        Path dockerfile = null;
+        if (service.build() != null) {
+            dockerfile = service.build().dockerfile();
+            if (service.build().inline() != null) {
+                dockerfile = directory.resolve("orchard-inline.Dockerfile");
+                place(builder, source, root.relativize(dockerfile), service.build().inline());
             }
-            write(builder, copy.toString(), "644", ComposeParser.singleContainerConfig(content, service, directory,
-                dockerfile).getBytes(StandardCharsets.UTF_8));
-            return build(builder, workspace, source.toString(), copy.toString());
         }
-        throw new IllegalStateException("no devcontainer.json in the workspace names a compose file");
+        place(builder, source, found.path(),
+            ComposeParser.singleContainerConfig(found.content(), service, directory, dockerfile));
+        return build(builder, workspace, source.toString(), source.resolve(found.path()).toString());
+    }
+
+    private Optional<String> read(CommandRunner pod, String workspace, Path file) {
+        try {
+            String content = runScript(pod, "read.sh", null, FILE_TIMEOUT_SECONDS, workspace, file.toString());
+            if (content.getBytes(StandardCharsets.UTF_8).length > MAX_CONFIG_BYTES) {
+                throw new IllegalArgumentException(file + " is larger than 1 MiB");
+            }
+            return content.isEmpty() ? Optional.empty() : Optional.of(content);
+        } catch (IOException e) {
+            log.warn("Cannot read {}", file, e);
+            return Optional.empty();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new CompletionException(e);
+        }
+    }
+
+    private void place(CommandRunner pod, Path copy, Path file, String content)
+            throws IOException, InterruptedException {
+        runScript(pod, "place.sh", content.getBytes(StandardCharsets.UTF_8), FILE_TIMEOUT_SECONDS,
+            copy.toString(), file.toString());
     }
 
     /** Runs {@code initializeCommand} or a devfile's {@code preStart} where the workspace is cloned, as the CLI does on its host. */
@@ -422,7 +481,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         runScript(unpacker, "fetch.sh", token, LONG_TIMEOUT_SECONDS, "http://" + host + ":" + ARCHIVE_PORT,
             build.imageSha256(), build.workspaceSha256());
 
-        List<String> arguments = new ArrayList<>(List.of(devcontainer.remoteUser()));
+        List<String> arguments = new ArrayList<>(List.of(devcontainer.remoteUser(), devcontainer.containerUser()));
         devcontainer.volumeMounts().forEach(mount -> arguments.add(mount.target()));
         Unpacked unpacked = JsonMapper.shared().readValue(runScript(unpacker, "unpack.sh", null,
             LONG_TIMEOUT_SECONDS, arguments.toArray(String[]::new)), Unpacked.class);

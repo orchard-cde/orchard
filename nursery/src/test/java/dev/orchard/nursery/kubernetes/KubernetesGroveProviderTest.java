@@ -147,8 +147,8 @@ class KubernetesGroveProviderTest {
             stdout = JsonMapper.shared().writeValueAsString(Map.of("label", label, "env", List.of("PATH=/bin"),
                 "user", "root", "entrypoint", List.of(), "entrypointAndCmd", List.of("sleep", "1"), "imageSha256", "1111",
                 "workspaceSha256", "2222")) + "\n";
-        } else if (exec.command().startsWith("cat '")) {
-            stdout = files.getOrDefault(exec.command().split("'")[1], "");
+        } else if (exec.command().startsWith("'sh' '/tmp/orchard/read.sh'")) {
+            stdout = files.getOrDefault(exec.command().split("'")[7], "");
         } else if (exec.command().startsWith("'sh' '/tmp/orchard/unpack.sh'")) {
             stdout = "{\"rootDirs\":[\"etc\",\"proc\",\"usr\"]}\n";
         }
@@ -429,7 +429,7 @@ class KubernetesGroveProviderTest {
             unpack + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/fetch.sh'",
             unpack + "'sh' '/tmp/orchard/fetch.sh' 'http://10.1.2.3:8080' '1111' '2222'",
             unpack + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/unpack.sh'",
-            unpack + "'sh' '/tmp/orchard/unpack.sh' 'vscode'",
+            unpack + "'sh' '/tmp/orchard/unpack.sh' 'vscode' 'root'",
             unpack + "cat > '/v/rootfs/.orchard/enter' && chmod 755 '/v/rootfs/.orchard/enter'",
             unpack + "cat > '/v/rootfs/.orchard/defaults' && chmod 644 '/v/rootfs/.orchard/defaults'",
             unpack + "cat > '/v/rootfs/.orchard/on-create' && chmod 644 '/v/rootfs/.orchard/on-create'",
@@ -718,7 +718,7 @@ class KubernetesGroveProviderTest {
         String copy = "/tmp/orchard/src/" + plot.id();
         String config = copy + "/.devcontainer/devcontainer.json";
         assertThat(exec("cp -a").command()).contains("cp -a '" + workspace + "' /tmp/orchard/src/");
-        assertThat(JsonMapper.shared().readTree(exec("cat > '" + config + "'").stdin()))
+        assertThat(JsonMapper.shared().readTree(placed(copy, ".devcontainer/devcontainer.json")))
             .isEqualTo(JsonMapper.shared().readTree(
                 "{\"remoteUser\":\"dev\",\"build\":{\"context\":\"..\",\"dockerfile\":\"../Dockerfile\"}}"));
         assertThat(exec("'sh' '/tmp/orchard/build.sh'").command()).isEqualTo(
@@ -738,8 +738,8 @@ class KubernetesGroveProviderTest {
         assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
 
         String copy = "/tmp/orchard/src/" + plot.id();
-        assertThat(exec("cat > '" + copy + "/orchard-inline.Dockerfile'").stdin()).isEqualTo("FROM alpine");
-        assertThat(JsonMapper.shared().readTree(exec("cat > '" + copy + "/.devcontainer.json'").stdin())
+        assertThat(placed(copy, "orchard-inline.Dockerfile")).isEqualTo("FROM alpine");
+        assertThat(JsonMapper.shared().readTree(placed(copy, ".devcontainer.json"))
             .path("build").path("dockerfile").asString()).isEqualTo("orchard-inline.Dockerfile");
     }
 
@@ -753,6 +753,48 @@ class KubernetesGroveProviderTest {
         assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.ROTTED);
         assertThat(buildPod(plot)).isNull();
         assertThat(execs).noneMatch(e -> e.command().contains("build.sh"));
+    }
+
+    private String placed(String copy, String file) {
+        return exec("'sh' '/tmp/orchard/place.sh' '" + copy + "' '" + file + "'").stdin();
+    }
+
+    @Test
+    void buildOptionsAPodCannotGiveAreDroppedFromACopysConfig() {
+        String json = "{\"build\":{\"dockerfile\":\"Dockerfile\",\"options\":[\"--network=host\",\"--label=a\","
+            + "\"--allow\",\"network.host\",\"--security-opt=seccomp=unconfined\",\"--network=none\"]}}";
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        String workspace = plot.workspacePath().toString();
+        files.put(workspace + "/.devcontainer/devcontainer.json", json);
+        execs.clear();
+
+        assertThat(grow(provider, plot, new DevcontainerParser().parseJson(json).orElseThrow()).state())
+            .isEqualTo(FruitState.RIPE);
+
+        String copy = "/tmp/orchard/src/" + plot.id();
+        assertThat(JsonMapper.shared().readTree(placed(copy, ".devcontainer/devcontainer.json"))
+            .path("build").path("options").toString()).isEqualTo("[\"--label=a\",\"--network=none\"]");
+        assertThat(exec("'sh' '/tmp/orchard/build.sh'").command()).endsWith(
+            "'" + copy + "' '" + copy + "/.devcontainer/devcontainer.json'");
+    }
+
+    /** An Error is no Exception, and must not leave the plant's pods behind either. */
+    @Test
+    void anErrorWhileGrowingRotsTheFruitAndDeletesThePlantPods() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        AtomicInteger left = new AtomicInteger(1);
+        client.setHttpClient(client.getHttpClient().newBuilder().addInterceptor(chain -> {
+            if (chain.request().method().equals("POST") && chain.request().url().encodedPath().endsWith("/pods")
+                    && left.getAndDecrement() > 0) {
+                throw new StackOverflowError("deep");
+            }
+            return chain.proceed(chain.request());
+        }).build());
+
+        assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.ROTTED);
+        assertThat(buildPod(plot)).isNull();
     }
 
     private static DevfileSeed devfileSeed() {
