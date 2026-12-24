@@ -68,14 +68,24 @@ class GrovePodSpecTest {
         }
     }
 
-    /** RUN steps execute in buildkitd, not in the builder. */
+    /** RUN steps execute in buildkitd, so it gets the size; the builder only asks for a little beside it. */
     @Test
-    void bothBuildContainersAreHeldToThePlotsSize() {
+    void theBuildPodAsksForAboutThePlotsSize() {
         V1Pod pod = GrovePodSpec.buildPod(PLOT, CONFIG);
-        var size = pod.getSpec().getContainers().getFirst().getResources();
+        var size = only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources();
+        var builder = only(pod).getResources();
 
-        assertThat(size.getLimits()).isNotEmpty();
         assertThat(pod.getSpec().getInitContainers().getFirst().getResources()).isEqualTo(size);
+        assertThat(builder.getLimits()).isEqualTo(size.getLimits());
+        assertThat(builder.getRequests()).containsOnly(
+            Map.entry("cpu", new Quantity("100m")), Map.entry("memory", new Quantity("256Mi")));
+    }
+
+    /** A local volume stays on the node the unpack pod lands on, which must then have room for the grove. */
+    @Test
+    void theUnpackPodAsksForWhatTheGrovePodWill() {
+        assertThat(only(GrovePodSpec.unpackPod(PLOT, CONFIG)).getResources())
+            .isEqualTo(only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources());
     }
 
     @Test
@@ -120,7 +130,6 @@ class GrovePodSpecTest {
             .seccompProfile(builder.getSecurityContext().getSeccompProfile()));
         assertThat(builder.getSecurityContext().getSeccompProfile().getType()).isEqualTo("RuntimeDefault");
         Map<String, Quantity> resources = Map.of("cpu", new Quantity("2"), "memory", new Quantity("2048Mi"));
-        assertThat(builder.getResources().getRequests()).isEqualTo(resources);
         assertThat(builder.getResources().getLimits()).isEqualTo(resources);
         assertThat(builder.getVolumeMounts()).extracting(V1VolumeMount::getName, V1VolumeMount::getMountPath)
             .containsExactly(tuple("shared", "/shared"), tuple("out", "/out"));

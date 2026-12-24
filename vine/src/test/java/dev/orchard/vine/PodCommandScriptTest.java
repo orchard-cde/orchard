@@ -136,6 +136,31 @@ class PodCommandScriptTest {
         assertThat(run("exit 3", new byte[1 << 20], 10).exitCode()).isEqualTo(3);
     }
 
+    /** An {@code env} without {@code --default-signal}, as BusyBox's is. */
+    private void putAnEnvWithoutDefaultSignalOnThePath() throws Exception {
+        Path env = Files.writeString(dir.resolve("env"), "#!/bin/sh\necho 'env: unrecognized option' >&2\nexit 1\n");
+        assertThat(env.toFile().setExecutable(true)).isTrue();
+    }
+
+    @Test
+    void anEnvWithoutDefaultSignalStillRunsTheCommand() throws Exception {
+        putAnEnvWithoutDefaultSignalOnThePath();
+
+        assertThat(run("echo hi; exit 3", null, 10)).isEqualTo(new Result(3, "hi\n"));
+        assertThat(run("cat", "tok\n".getBytes(StandardCharsets.UTF_8), 10)).isEqualTo(new Result(0, "tok\n"));
+    }
+
+    @Test
+    void anEnvWithoutDefaultSignalStillKillsWhatOverruns() throws Exception {
+        putAnEnvWithoutDefaultSignalOnThePath();
+        Path pid = dir.resolve("pid");
+
+        Result result = run("(trap '' TERM; exec sleep 20 >/dev/null) & echo $! > " + pid + "; wait", null, 1);
+
+        assertThat(result.exitCode()).isEqualTo(124);
+        assertThat(died(pid)).isTrue();
+    }
+
     @Test
     void commandReadingStdinIsStillKilled() throws Exception {
         Path pid = dir.resolve("pid");

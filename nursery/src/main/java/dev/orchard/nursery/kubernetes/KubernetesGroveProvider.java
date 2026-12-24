@@ -79,8 +79,14 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final String SCRIPTS = "/tmp/orchard";
     private static final String INSTALLED = "/v/rootfs/.orchard/";
     private static final String POST_START = "sh /.orchard/post-start";
+    /** How often the claim is read and replaced before a conflict is given up on. */
+    private static final int RECORD_ATTEMPTS = 5;
     private static final int ARCHIVE_PORT = 8080;
     private static final int TOKEN_BYTES = 32;
+
+    /** The hooks run once, at plant, in order. */
+    private static final List<PodDevcontainer.Hook> PLANT_HOOKS = List.of(PodDevcontainer.Hook.ON_CREATE,
+        PodDevcontainer.Hook.UPDATE_CONTENT, PodDevcontainer.Hook.POST_CREATE);
 
     private static final Duration READY_TIMEOUT = Duration.ofMinutes(5);
     private static final Duration DELETE_TIMEOUT = Duration.ofSeconds(120);
@@ -278,10 +284,9 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
         CommandRunner grove = runner(refOf(plot));
         trustWorkspace(grove, devcontainer.workspaceFolder());
-        for (var hook : List.of(PodDevcontainer.Hook.ON_CREATE, PodDevcontainer.Hook.UPDATE_CONTENT,
-                PodDevcontainer.Hook.POST_CREATE)) {
+        for (var hook : PLANT_HOOKS) {
             if (!devcontainer.hooks(hook).isEmpty()) {
-                grove.execute(hookScript(devcontainer.hooks(hook)), LONG_TIMEOUT_SECONDS);
+                grove.execute("sh /.orchard/" + fileName(hook), LONG_TIMEOUT_SECONDS);
             }
         }
         grove.execute(POST_START, LONG_TIMEOUT_SECONDS);
@@ -297,10 +302,11 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             case LifecycleCommand.Sequential sequential -> List.of(sequential.args());
             case LifecycleCommand.Parallel parallel -> List.copyOf(parallel.steps().values());
         };
-        for (List<String> step : steps) {
-            builder.execute("cd " + ShellQuote.quote(workspace) + " || exit\n" + String.join(" ", step),
-                LONG_TIMEOUT_SECONDS);
-        }
+        StringBuilder script = new StringBuilder("cd ").append(ShellQuote.quote(workspace))
+            .append(" || exit\nset -e\n");
+        steps.forEach(step -> script.append(String.join(" ", step)).append('\n'));
+        String path = upload(builder, "initialize", script.toString().getBytes(StandardCharsets.UTF_8));
+        builder.execute("sh " + path, LONG_TIMEOUT_SECONDS);
     }
 
     /** Unpacks the built image and the workspace onto the volume and returns the image's top-level directories. */
@@ -326,9 +332,25 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
         write(unpacker, INSTALLED + "enter", "755", script("enter.sh"));
         write(unpacker, INSTALLED + "defaults", "644", defaults(devcontainer).getBytes(StandardCharsets.UTF_8));
-        write(unpacker, INSTALLED + "post-start", "755",
-            hookScript(devcontainer.hooks(PodDevcontainer.Hook.POST_START)).getBytes(StandardCharsets.UTF_8));
+        // Run from the volume, so that the commands are not arguments of an exec.
+        for (var hook : PodDevcontainer.Hook.values()) {
+            // ripenFruit runs post-start without knowing whether there are any commands.
+            if (hook == PodDevcontainer.Hook.POST_START || !devcontainer.hooks(hook).isEmpty()) {
+                write(unpacker, INSTALLED + fileName(hook), "644",
+                    hookScript(devcontainer.hooks(hook)).getBytes(StandardCharsets.UTF_8));
+            }
+        }
         return unpacked.rootDirs();
+    }
+
+    /** The name of the hook's script under {@code /.orchard}. */
+    private static String fileName(PodDevcontainer.Hook hook) {
+        return switch (hook) {
+            case ON_CREATE -> "on-create";
+            case UPDATE_CONTENT -> "update-content";
+            case POST_CREATE -> "post-create";
+            case POST_START -> "post-start";
+        };
     }
 
     /** What {@code /.orchard/enter} reads. */
@@ -382,14 +404,20 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     /** Runs a script of this module's {@code kubernetes} resources in a pod. */
     private String runScript(CommandRunner pod, String name, byte[] stdin, long timeoutSeconds, String... args)
             throws IOException, InterruptedException {
-        String path = ShellQuote.quote(SCRIPTS + "/" + name);
-        // Sent on stdin: an exec's arguments travel in its URL, which proxies limit.
-        pod.execute("mkdir -p " + SCRIPTS + " && cat > " + path, script(name), FILE_TIMEOUT_SECONDS);
+        upload(pod, name, script(name));
         List<String> command = new ArrayList<>(List.of("sh", SCRIPTS + "/" + name));
         command.addAll(List.of(args));
         return stdin == null
             ? pod.execute(ShellQuote.join(command), timeoutSeconds)
             : pod.execute(ShellQuote.join(command), stdin, timeoutSeconds);
+    }
+
+    /** Writes a script to the pod on stdin, as an exec's arguments travel in its URL, and returns its quoted path. */
+    private static String upload(CommandRunner pod, String name, byte[] content)
+            throws IOException, InterruptedException {
+        String path = ShellQuote.quote(SCRIPTS + "/" + name);
+        pod.execute("mkdir -p " + SCRIPTS + " && cat > " + path, content, FILE_TIMEOUT_SECONDS);
+        return path;
     }
 
     private static byte[] script(String name) throws IOException {
@@ -406,10 +434,21 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     /** Keeps the grove pod's manifest on its volume's claim, for {@link #water}. */
     private void recordPod(PodPlot plot, V1Pod grovePod) throws ApiException {
-        V1PersistentVolumeClaim claim = claim(plot);
-        claim.getMetadata().putAnnotationsItem(POD_ANNOTATION, JSON.serialize(grovePod));
-        KubernetesRetry.send(() -> api.replaceNamespacedPersistentVolumeClaim(plot.podName(), plot.namespace(),
-            claim).execute(), false);
+        String manifest = JSON.serialize(grovePod);
+        for (int attempt = 1; ; attempt++) {
+            V1PersistentVolumeClaim claim = claim(plot);
+            claim.getMetadata().putAnnotationsItem(POD_ANNOTATION, manifest);
+            try {
+                KubernetesRetry.send(() -> api.replaceNamespacedPersistentVolumeClaim(plot.podName(),
+                    plot.namespace(), claim).execute(), false);
+                return;
+            } catch (ApiException e) {
+                // The volume's controllers write to the claim too.
+                if (e.getCode() != 409 || attempt == RECORD_ATTEMPTS) {
+                    throw e;
+                }
+            }
+        }
     }
 
     /** Replaces whatever pod is left with the one recorded on the volume. */
@@ -435,6 +474,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     public CompletableFuture<Plot> dormant(Plot plot) {
         PodPlot pod = narrow(plot);
         return async(() -> {
+            deletePod(buildRef(pod));
+            deletePod(unpackRef(pod));
             deletePod(refOf(pod));
             return pod.withState(PlotState.DORMANT);
         });

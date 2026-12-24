@@ -19,9 +19,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
- * Runs commands in a pod as the pod's own user, under GNU coreutils {@code timeout} so that a
- * command which overruns is killed in the pod, with the processes it started. The image must provide that
- * {@code timeout}; BusyBox's reports a timeout differently and leaves children running.
+ * Runs commands in a pod as the pod's own user, under {@code timeout} so that a command which overruns
+ * is killed in the pod, with the processes it started. The image must provide GNU coreutils'
+ * {@code timeout}, or BusyBox's and {@code setsid}.
  */
 public final class PodCommandRunner implements CommandRunner {
 
@@ -30,6 +30,8 @@ public final class PodCommandRunner implements CommandRunner {
     private static final int TIMEOUT_EXIT_CODE = 124;
     /** A command that ignored SIGTERM was killed; so was one the kernel chose to reclaim memory from. */
     private static final int KILLED_EXIT_CODE = 137;
+    /** BusyBox's timeout ends with the SIGTERM it sent rather than {@link #TIMEOUT_EXIT_CODE}. */
+    private static final int TERMINATED_EXIT_CODE = 143;
     /** How long past the in-pod timeout to wait for the server before giving up on it. */
     private static final long SERVER_GRACE_SECONDS = 5;
     private static final long DRAIN_GRACE_MS = 2_000L;
@@ -65,7 +67,7 @@ public final class PodCommandRunner implements CommandRunner {
     private String buffered(String command, byte[] stdin, long timeoutSeconds)
         throws IOException, InterruptedException {
         StringBuffer stdout = new StringBuffer();
-        run(command, stdin, timeoutSeconds, in -> drain(in, stdout, Integer.MAX_VALUE));
+        run(command, stdin, timeoutSeconds, in -> drain(in, stdout));
         return stdout.toString();
     }
 
@@ -136,17 +138,18 @@ public final class PodCommandRunner implements CommandRunner {
                 }
             });
             Thread stderrReader = Thread.ofVirtual().name("exec-stderr")
-                .start(() -> drain(session.stderr(), stderr, STDERR_CAPTURE_CAP_CHARS));
+                .start(() -> drainTail(session.stderr(), stderr, STDERR_CAPTURE_CAP_CHARS));
 
             int exitCode = awaitExit(session, timeoutSeconds, command);
             stdoutReader.join(DRAIN_GRACE_MS);
             stderrReader.join(DRAIN_GRACE_MS);
             boolean limitElapsed = System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(timeoutSeconds);
-            if (exitCode == TIMEOUT_EXIT_CODE || exitCode == KILLED_EXIT_CODE && limitElapsed) {
+            boolean signalled = exitCode == KILLED_EXIT_CODE || exitCode == TERMINATED_EXIT_CODE;
+            if (exitCode == TIMEOUT_EXIT_CODE || signalled && limitElapsed) {
                 throw timedOut(timeoutSeconds, command);
             }
             if (exitCode != 0) {
-                String tail = stderr.toString().trim();
+                String tail = stderr.substring(Math.max(0, stderr.length() - STDERR_CAPTURE_CAP_CHARS)).trim();
                 log.error("Pod command failed (exit {}): {} - stderr: {}", exitCode, command, tail);
                 throw new IOException("Pod command failed with exit code " + exitCode + ": " + command
                     + (tail.isEmpty() ? "" : " - " + tail));
@@ -164,14 +167,23 @@ public final class PodCommandRunner implements CommandRunner {
      * script's shell dies, leaving descendants that ignore SIGTERM. A shell starts a background job
      * reading {@code /dev/null} and, in BusyBox, ignoring SIGINT and SIGQUIT, hence the handover of
      * stdin and the reset of those signals.
+     *
+     * <p>An {@code env} that cannot reset signals, BusyBox's among them, leaves them ignored, and
+     * {@code setsid} then makes the process group, which BusyBox's {@code timeout} does not.
      */
     private static final String WATCHDOG = """
         exec 3<&0
-        env --default-signal=INT,QUIT timeout -k 2 "$1" /bin/sh -c "$2" <&3 3<&- &
+        if env --default-signal=INT,QUIT true 2>/dev/null; then
+            reaper=coreutils
+            env --default-signal=INT,QUIT timeout -k 2 "$1" /bin/sh -c "$2" <&3 3<&- &
+        else
+            reaper=other
+            setsid timeout -k 2 "$1" /bin/sh -c "$2" <&3 3<&- &
+        fi
         group=$!
         wait "$group"
         status=$?
-        case $status in 124|137) kill -s KILL -- "-$group" 2>/dev/null ;; esac
+        case $status:$reaper in 124:*|137:*|143:other) kill -s KILL -- "-$group" 2>/dev/null ;; esac
         exit "$status"
         """;
 
@@ -219,19 +231,31 @@ public final class PodCommandRunner implements CommandRunner {
         return new IOException("Pod command timed out after " + timeoutSeconds + "s: " + command);
     }
 
+    /** Reads to the end, keeping at least the last {@code capChars} and at most twice that. */
+    private static void drainTail(InputStream in, StringBuffer sink, int capChars) {
+        try (BufferedReader reader = reader(in)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sink.append(line).append('\n');
+                // Trimmed in bulk, so that a long output is not shifted once for every line.
+                if (sink.length() > 2 * capChars) {
+                    sink.delete(0, sink.length() - capChars);
+                }
+            }
+        } catch (IOException e) {
+            log.debug("Pod command output reader hit IO error: {}", e.getMessage());
+        }
+    }
+
     private static BufferedReader reader(InputStream in) {
         return new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
     }
 
-    /** Reads to the end, keeping whole lines, or the part of one that still fits under {@code capChars}. */
-    private static boolean drain(InputStream in, StringBuffer sink, int capChars) {
+    private static boolean drain(InputStream in, StringBuffer sink) {
         try (BufferedReader reader = reader(in)) {
             String line;
             while ((line = reader.readLine()) != null) {
-                int room = capChars - sink.length();
-                if (room > 0) {
-                    sink.append(line, 0, Math.min(line.length(), room)).append('\n');
-                }
+                sink.append(line).append('\n');
             }
         } catch (IOException e) {
             log.debug("Pod command output reader hit IO error: {}", e.getMessage());

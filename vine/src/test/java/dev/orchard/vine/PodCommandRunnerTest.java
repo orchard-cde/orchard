@@ -215,6 +215,39 @@ class PodCommandRunnerTest {
             .satisfies(e -> assertThat(e.getMessage()).hasSizeLessThan(66 * 1024));
     }
 
+    /** A build says why it failed last. */
+    @Test
+    void theEndOfALongStderrIsKept() {
+        onOpen = socket -> {
+            frame(socket, STDERR, "first line\n" + ("progress\n").repeat(30_000) + "the actual error\n");
+            exit(socket, 1);
+        };
+
+        assertThatThrownBy(() -> runner.execute("build"))
+            .isInstanceOf(IOException.class)
+            .hasMessageEndingWith("progress\nthe actual error")
+            .hasMessageNotContaining("first line")
+            .satisfies(e -> assertThat(e.getMessage()).hasSizeLessThan(66 * 1024));
+    }
+
+    /** BusyBox's timeout ends with the signal it sent. */
+    @Test
+    void terminationAfterTheLimitIsReportedAsTimeout() {
+        onOpen = socket -> CompletableFuture.delayedExecutor(1100, TimeUnit.MILLISECONDS)
+            .execute(() -> exit(socket, 143));
+
+        assertThatThrownBy(() -> runner.execute("sleep 99", 1))
+            .hasMessageContaining("timed out after 1s");
+    }
+
+    @Test
+    void terminationBeforeTheLimitKeepsItsExitCode() {
+        onOpen = socket -> exit(socket, 143);
+
+        assertThatThrownBy(() -> runner.execute("stopped", 60))
+            .hasMessageContaining("exit code 143");
+    }
+
     @Test
     void timeoutExitIsReportedAsTimeout() {
         onOpen = socket -> exit(socket, 124);

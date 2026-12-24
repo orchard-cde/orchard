@@ -46,6 +46,9 @@ final class GrovePodSpec {
     /** Top-level directories the runtime provides. */
     private static final Set<String> RUNTIME_DIRS = Set.of("proc", "sys", "dev");
 
+    private static final Map<String, Quantity> BUILDER_REQUESTS =
+        Map.of("cpu", new Quantity("100m"), "memory", new Quantity("256Mi"));
+
     private GrovePodSpec() {
     }
 
@@ -92,7 +95,8 @@ final class GrovePodSpec {
         V1Container builder = sleeper("builder", config)
             // Rootless BuildKit's client needs it, and an exec does not set it.
             .env(List.of(new V1EnvVar().name("HOME").value("/root")))
-            .resources(resources(plot))
+            // buildkitd asks for the plot's size; asking for it twice would need twice the room.
+            .resources(resources(plot).requests(BUILDER_REQUESTS))
             .volumeMounts(List.of(
                 new V1VolumeMount().name("shared").mountPath("/shared"),
                 new V1VolumeMount().name("out").mountPath("/out")));
@@ -108,6 +112,8 @@ final class GrovePodSpec {
     /** Unpacks the built image onto the grove volume, at {@code /v}. */
     static V1Pod unpackPod(PodPlot plot, KubernetesConfig config) {
         V1Container unpacker = sleeper("unpacker", config)
+            // As the grove pod's, so that a local volume is not bound to a node without room for it.
+            .resources(resources(plot))
             .volumeMounts(List.of(new V1VolumeMount().name(VOLUME).mountPath("/v")));
         return pod(plot, "-unpack", plot.namespace(), "unpack", new V1PodSpec()
             .activeDeadlineSeconds(PLANT_DEADLINE_SECONDS)

@@ -409,7 +409,8 @@ class KubernetesGroveProviderTest {
         String unpack = "exec " + grove + "-unpack ";
         String run = "exec " + grove + " ";
         List<String> expected = List.of(
-            build + "cd '/var/lib/orchard/workspaces/" + plot.id() + "' || exit\ntouch ready",
+            build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/initialize'",
+            build + "sh '/tmp/orchard/initialize'",
             build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/build.sh'",
             build + "'sh' '/tmp/orchard/build.sh' '/var/lib/orchard/workspaces/" + plot.id() + "' '/out'",
             "POST " + NS + "/pods/" + grove + "-unpack",
@@ -423,7 +424,10 @@ class KubernetesGroveProviderTest {
             unpack + "'sh' '/tmp/orchard/unpack.sh' 'vscode'",
             unpack + "cat > '/v/rootfs/.orchard/enter' && chmod 755 '/v/rootfs/.orchard/enter'",
             unpack + "cat > '/v/rootfs/.orchard/defaults' && chmod 644 '/v/rootfs/.orchard/defaults'",
-            unpack + "cat > '/v/rootfs/.orchard/post-start' && chmod 755 '/v/rootfs/.orchard/post-start'",
+            unpack + "cat > '/v/rootfs/.orchard/on-create' && chmod 644 '/v/rootfs/.orchard/on-create'",
+            unpack + "cat > '/v/rootfs/.orchard/update-content' && chmod 644 '/v/rootfs/.orchard/update-content'",
+            unpack + "cat > '/v/rootfs/.orchard/post-create' && chmod 644 '/v/rootfs/.orchard/post-create'",
+            unpack + "cat > '/v/rootfs/.orchard/post-start' && chmod 644 '/v/rootfs/.orchard/post-start'",
             "DELETE " + BUILD_NS + "/pods/" + grove + "-build",
             "DELETE " + NS + "/pods/" + grove + "-unpack",
             "PUT " + NS + "/persistentvolumeclaims/" + grove,
@@ -433,19 +437,8 @@ class KubernetesGroveProviderTest {
         assertThat(after).hasSize(5).allSatisfy(entry -> assertThat(entry).startsWith(run));
         assertThat(after.get(0)).contains("'/.orchard/enter' '-u' 'root'", "safe.directory",
             "/workspaces/" + plot.id());
-        assertThat(after.get(1)).isEqualTo(run + "#!/bin/sh\nset -e\n" + inPod("make deps") + "\n");
-        assertThat(after.get(2)).isEqualTo(run + "#!/bin/sh\nset -e\n" + inPod("make") + "\n");
-        assertThat(after.get(3)).isEqualTo(run + """
-            #!/bin/sh
-            set -e
-            pids=
-            %s & pids="$pids $!"
-            %s & pids="$pids $!"
-            status=0
-            for pid in $pids; do wait "$pid" || status=$?; done
-            [ "$status" = 0 ]
-            """.formatted(inPod("echo a"), inPod(ShellQuote.join(List.of("echo", "b c")))));
-        assertThat(after.get(4)).isEqualTo(run + "sh /.orchard/post-start");
+        assertThat(after.subList(1, 5)).containsExactly(run + "sh /.orchard/on-create",
+            run + "sh /.orchard/update-content", run + "sh /.orchard/post-create", run + "sh /.orchard/post-start");
         assertThat(buildPod(plot)).isNull();
         assertThat(unpackPod(plot)).isNull();
         assertThat(pod(plot)).isNotNull();
@@ -465,8 +458,40 @@ class KubernetesGroveProviderTest {
             unset GONE
             }
             """.formatted(plot.id()));
-        assertThat(exec("cat > '/v/rootfs/.orchard/post-start'").stdin())
-            .isEqualTo("#!/bin/sh\nset -e\n" + inPod("./serve") + "\n");
+        assertThat(installed("on-create")).isEqualTo("#!/bin/sh\nset -e\n" + inPod("make deps") + "\n");
+        assertThat(installed("update-content")).isEqualTo("#!/bin/sh\nset -e\n" + inPod("make") + "\n");
+        assertThat(installed("post-create")).isEqualTo("""
+            #!/bin/sh
+            set -e
+            pids=
+            %s & pids="$pids $!"
+            %s & pids="$pids $!"
+            status=0
+            for pid in $pids; do wait "$pid" || status=$?; done
+            [ "$status" = 0 ]
+            """.formatted(inPod("echo a"), inPod(ShellQuote.join(List.of("echo", "b c")))));
+        assertThat(installed("post-start")).isEqualTo("#!/bin/sh\nset -e\n" + inPod("./serve") + "\n");
+    }
+
+    private String installed(String name) {
+        return exec("cat > '/v/rootfs/.orchard/" + name + "'").stdin();
+    }
+
+    /** An exec's arguments travel in its URL, which proxies limit and log. */
+    @Test
+    void lifecycleCommandsAreSentOnStandardInputOnly() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        grow(provider, plot, DevcontainerSeed.builder().image("alpine")
+            .initializeCommand(new LifecycleCommand.Sequential(List.of("touch", "ready"))).build());
+
+        assertThat(exec("cat > '/tmp/orchard/initialize'").stdin())
+            .isEqualTo("cd '/var/lib/orchard/workspaces/" + plot.id() + "' || exit\nset -e\ntouch ready\n");
+        for (String command : List.of("touch ready", "make deps", "echo a", "./serve")) {
+            assertThat(execs).noneMatch(e -> e.command().contains(command));
+            assertThat(requests).noneMatch(request ->
+                URLDecoder.decode(request, StandardCharsets.UTF_8).contains(command));
+        }
     }
 
     @Test
@@ -538,7 +563,7 @@ class KubernetesGroveProviderTest {
 
     @Test
     void aFailingHookRotsTheFruit() {
-        failing = "make deps";
+        failing = "sh /.orchard/on-create";
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
 
@@ -742,6 +767,43 @@ class KubernetesGroveProviderTest {
         assertThat(provider.dormant(plot).join().state()).isEqualTo(PlotState.DORMANT);
         assertThat(pod(plot)).isNull();
         assertThat(pvc(plot)).isNotNull();
+    }
+
+    /** A stop may arrive while a plant's pods are still there, holding the plot's size. */
+    @Test
+    void dormantDeletesThePlantPodsToo() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        server.put("pods", plot.podName() + "-unpack",
+            new V1Pod().metadata(new V1ObjectMeta().name(plot.podName() + "-unpack")));
+
+        provider.dormant(plot).join();
+
+        assertThat(buildPod(plot)).isNull();
+        assertThat(unpackPod(plot)).isNull();
+    }
+
+    @Test
+    void theGrovePodIsRecordedAgainWhenTheClaimChangedUnderneath() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        requests.clear();
+        fail(1, "PUT", "/persistentvolumeclaims", FakeApiServer.status(409, "the object has been modified"));
+
+        assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.RIPE);
+        assertThat(count("PUT", "/persistentvolumeclaims")).isEqualTo(2);
+        assertThat(count("GET", "/persistentvolumeclaims")).isEqualTo(2);
+        assertThat(pvc(plot).getMetadata().getAnnotations()).containsKey("orchard.dev/grove-pod");
+    }
+
+    @Test
+    void aClaimThatKeepsChangingIsGivenUpOn() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        fail(100, "PUT", "/persistentvolumeclaims", FakeApiServer.status(409, "the object has been modified"));
+
+        assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.ROTTED);
+        assertThat(count("PUT", "/persistentvolumeclaims")).isEqualTo(5);
     }
 
     @Test
