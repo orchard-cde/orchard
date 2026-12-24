@@ -344,11 +344,11 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     private List<String> claimEvents(PodPlot plot) {
-        List<Event> events = client.v1().events().inNamespace(plot.namespace()).list().getItems();
+        List<Event> events = client.v1().events().inNamespace(plot.namespace())
+            .withField("involvedObject.kind", "PersistentVolumeClaim")
+            .withField("involvedObject.name", plot.podName())
+            .list().getItems();
         return events.stream()
-            .filter(e -> e.getInvolvedObject() != null
-                && "PersistentVolumeClaim".equals(e.getInvolvedObject().getKind())
-                && plot.podName().equals(e.getInvolvedObject().getName()))
             .map(e -> "volume " + e.getReason() + ": " + e.getMessage())
             .toList();
     }

@@ -3,15 +3,12 @@ package dev.orchard.gateway.relay;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
 import dev.orchard.vine.ContainerCommandRunner;
-import dev.orchard.vine.ContainerExec;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.channel.ChannelSession;
-import org.apache.sshd.server.command.AbstractCommandSupport;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 /**
@@ -26,13 +23,8 @@ import java.util.List;
  * groves. Docker refuses {@code -t} when its stdin is a pipe, so docker shells run {@code /bin/sh -il}
  * without a TTY: no line editing or curses apps. Podman accepts {@code -t} and gets a real PTY.
  */
-public class ContainerExecCommand extends AbstractCommandSupport {
+public class ContainerExecCommand extends DockerExecCommand {
 
-    static final String SFTP_REFUSED = "sftp is not available for container groves";
-
-    private final GatewayRoute route;
-    private final RelayCommand.Mode mode;
-    private final String command;
     private final ProcessLauncher launcher;
 
     private final Object lock = new Object();
@@ -40,25 +32,12 @@ public class ContainerExecCommand extends AbstractCommandSupport {
     private boolean destroyed;
 
     public ContainerExecCommand(GatewayRoute route, RelayCommand.Mode mode, String command, ProcessLauncher launcher) {
-        super(command, null);
-        this.route = route;
-        this.mode = mode;
-        this.command = command;
+        super(route, mode, command);
         this.launcher = launcher;
     }
 
     @Override
-    public void run() {
-        if (mode == RelayCommand.Mode.SUBSYSTEM) {
-            writeError(SFTP_REFUSED);
-            onExit(1);
-            return;
-        }
-        if (route.runtime() == null) {
-            writeError("container route for grove " + route.groveId() + " has no runtime");
-            onExit(255);
-            return;
-        }
+    void exec() {
         Process started;
         try {
             started = launcher.launch(argv(ptyTerm()), new ContainerCommandRunner(route.engineUrl()).engineEnv());
@@ -107,13 +86,7 @@ public class ContainerExecCommand extends AbstractCommandSupport {
 
     List<String> argv(String term) {
         boolean podman = route.runtime() == ContainerRuntime.PODMAN;
-        ContainerExec exec = ContainerExec.of(route.runtime().cli(), route.containerId())
-                .interactive(true, term != null && podman);
-        if (term != null) {
-            exec = exec.env("TERM", term);
-        }
-        exec = exec.user(route.user()).workdir(route.workspaceFolder());
-        return mode == RelayCommand.Mode.EXEC ? exec.shell(command).argv() : exec.loginShell(!podman).argv();
+        return dockerExecArgv(term, term != null && podman, !podman);
     }
 
     /** MINA records a pty-req as the {@code TERM} environment variable; absent means no PTY was requested. */
@@ -131,16 +104,6 @@ public class ContainerExecCommand extends AbstractCommandSupport {
         }
         process.destroyForcibly();
         descendants.forEach(ProcessHandle::destroyForcibly);
-    }
-
-    private void writeError(String message) {
-        try {
-            OutputStream err = getErrorStream();
-            err.write((message + "\n").getBytes(StandardCharsets.UTF_8));
-            err.flush();
-        } catch (IOException e) {
-            log.debug("Could not write to stderr: {}", e.toString());
-        }
     }
 
     private static void pump(InputStream in, OutputStream out) {

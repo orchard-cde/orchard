@@ -13,6 +13,7 @@ import dev.orchard.vine.PodCommandRunner;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import io.fabric8.kubernetes.api.model.EventBuilder;
+import io.fabric8.kubernetes.api.model.EventList;
 import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.api.model.PodBuilder;
@@ -23,6 +24,7 @@ import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
+import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
 import io.fabric8.kubernetes.client.server.mock.KubernetesCrudDispatcher;
 import io.fabric8.mockwebserver.MockWebServer;
 import io.fabric8.mockwebserver.http.Dispatcher;
@@ -37,6 +39,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -46,6 +49,8 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -75,7 +80,7 @@ class KubernetesGroveProviderTest {
     @BeforeEach
     void start() {
         server = new MockWebServer();
-        Dispatcher crud = new KubernetesCrudDispatcher();
+        KubernetesCrudDispatcher crud = new KubernetesCrudDispatcher();
         server.setDispatcher(new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
@@ -84,6 +89,9 @@ class KubernetesGroveProviderTest {
                     return new MockResponse().setResponseCode(refusalCode)
                         .setHeader("Content-Type", "application/json")
                         .setBody("{\"kind\":\"Status\",\"code\":" + refusalCode + ",\"message\":\"refused\"}");
+                }
+                if (request.getPath().contains("/events?fieldSelector=")) {
+                    return selectedEvents(crud, request.getPath());
                 }
                 return crud.dispatch(request);
             }
@@ -108,6 +116,22 @@ class KubernetesGroveProviderTest {
         kubelet.join();
         client.close();
         server.shutdown();
+    }
+
+    /** The CRUD mock cannot select events by their involved object, so the selector is applied here. */
+    private static MockResponse selectedEvents(KubernetesCrudDispatcher crud, String path) {
+        URI uri = URI.create(path);
+        Map<String, String> selector = Stream.of(uri.getQuery().substring("fieldSelector=".length()).split(","))
+            .map(term -> term.split("=", 2))
+            .collect(Collectors.toMap(term -> term[0], term -> term[1]));
+        KubernetesSerialization json = new KubernetesSerialization();
+        EventList events = json.unmarshal(crud.handleGet(uri.getPath()).getBody().readUtf8(), EventList.class);
+        events.getItems().removeIf(event ->
+            !event.getInvolvedObject().getKind().equals(selector.get("involvedObject.kind"))
+                || !event.getInvolvedObject().getName().equals(selector.get("involvedObject.name")));
+        return new MockResponse().setResponseCode(200)
+            .setHeader("Content-Type", "application/json")
+            .setBody(json.asJson(events));
     }
 
     private void runKubelet() {
@@ -277,11 +301,25 @@ class KubernetesGroveProviderTest {
             .endInvolvedObject()
             .withReason("ProvisioningFailed").withMessage("volume plugin exploded")
             .build()).create();
+        client.v1().events().inNamespace(NS).resource(new EventBuilder()
+            .withNewMetadata().withName("e2").withNamespace(NS).endMetadata()
+            .withNewInvolvedObject().withKind("PersistentVolumeClaim").withName("another-claim").withNamespace(NS)
+            .endInvolvedObject()
+            .withReason("ProvisioningFailed").withMessage("another grove's trouble")
+            .build()).create();
+        client.v1().events().inNamespace(NS).resource(new EventBuilder()
+            .withNewMetadata().withName("e3").withNamespace(NS).endMetadata()
+            .withNewInvolvedObject().withKind("Pod").withName(plot.podName()).withNamespace(NS)
+            .endInvolvedObject()
+            .withReason("Scheduled").withMessage("not a volume event")
+            .build()).create();
         assertThatThrownBy(() -> provider.launch(plot))
             .hasMessageContaining("Unschedulable")
             .hasMessageContaining("insufficient memory")
             .hasMessageContaining("ImagePullBackOff")
             .hasMessageContaining("volume plugin exploded")
+            .hasMessageNotContaining("another grove's trouble")
+            .hasMessageNotContaining("not a volume event")
             .hasMessageNotContaining("storageClass");
     }
 

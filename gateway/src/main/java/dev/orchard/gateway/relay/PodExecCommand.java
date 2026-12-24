@@ -1,18 +1,16 @@
 package dev.orchard.gateway.relay;
 
 import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.vine.ContainerExec;
+import dev.orchard.vine.PodCommandRunner;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;
 import org.apache.sshd.server.channel.ChannelSession;
-import org.apache.sshd.server.command.AbstractCommandSupport;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
@@ -27,7 +25,7 @@ import java.util.concurrent.ExecutionException;
  * <p>Closing the channel drops the exec connection; a process in the pod that does not notice keeps
  * running.
  */
-public class PodExecCommand extends AbstractCommandSupport {
+public class PodExecCommand extends DockerExecCommand {
 
     /**
      * Runs {@code "$@"}, then takes whatever input it left unread, until the client pauses or ends
@@ -41,12 +39,6 @@ public class PodExecCommand extends AbstractCommandSupport {
         exit "$status"
         """;
 
-    private static final List<String> AS_ORCHARD = List.of(
-        "setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups", "env", "HOME=/home/orchard");
-
-    private final GatewayRoute route;
-    private final RelayCommand.Mode mode;
-    private final String command;
     private final PodExecOpener opener;
 
     private final Object lock = new Object();
@@ -56,25 +48,12 @@ public class PodExecCommand extends AbstractCommandSupport {
     private volatile String lost;
 
     PodExecCommand(GatewayRoute route, RelayCommand.Mode mode, String command, PodExecOpener opener) {
-        super(command, null);
-        this.route = route;
-        this.mode = mode;
-        this.command = command;
+        super(route, mode, command);
         this.opener = opener;
     }
 
     @Override
-    public void run() {
-        if (mode == RelayCommand.Mode.SUBSYSTEM) {
-            writeError(ContainerExecCommand.SFTP_REFUSED);
-            onExit(1);
-            return;
-        }
-        if (route.runtime() == null) {
-            writeError("container route for grove " + route.groveId() + " has no runtime");
-            onExit(255);
-            return;
-        }
+    void exec() {
         Environment env = getEnvironment();
         // MINA records a pty-req as the TERM environment variable; absent means no PTY was requested.
         String term = env.getEnv().get(Environment.ENV_TERM);
@@ -149,18 +128,11 @@ public class PodExecCommand extends AbstractCommandSupport {
     }
 
     private List<String> argv(String term) {
-        ContainerExec exec = ContainerExec.of(route.runtime().cli(), route.containerId())
-                .interactive(true, term != null);
-        if (term != null) {
-            exec = exec.env("TERM", term);
-        }
-        exec = exec.user(route.user()).workdir(route.workspaceFolder());
-
-        List<String> argv = new ArrayList<>(AS_ORCHARD);
+        List<String> argv = new ArrayList<>(PodCommandRunner.AS_ORCHARD);
         if (term == null) {
             argv.addAll(List.of("/bin/sh", "-c", DRAIN, "orchard-exec"));
         }
-        argv.addAll(mode == RelayCommand.Mode.EXEC ? exec.shell(command).argv() : exec.loginShell(false).argv());
+        argv.addAll(dockerExecArgv(term, term != null, false));
         return argv;
     }
 
@@ -218,16 +190,6 @@ public class PodExecCommand extends AbstractCommandSupport {
             out.close();
         } catch (IOException e) {
             log.debug("Could not close a channel stream: {}", e.toString());
-        }
-    }
-
-    private void writeError(String message) {
-        try {
-            OutputStream err = getErrorStream();
-            err.write((message + "\n").getBytes(StandardCharsets.UTF_8));
-            err.flush();
-        } catch (IOException e) {
-            log.debug("Could not write to stderr: {}", e.toString());
         }
     }
 }

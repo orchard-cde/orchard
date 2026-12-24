@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 /**
  * Runs commands in a grove pod as user {@code orchard}, under GNU coreutils {@code timeout} so that a
@@ -34,6 +35,10 @@ public final class PodCommandRunner implements CommandRunner {
     private static final long SERVER_GRACE_SECONDS = 5;
     private static final long DRAIN_GRACE_MS = 2_000L;
     private static final int STDERR_CAPTURE_CAP_CHARS = 64 * 1024;
+
+    /** Argv prefix that runs the rest of an exec in a grove pod as user {@code orchard}. */
+    public static final List<String> AS_ORCHARD = List.of(
+        "setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups", "env", "HOME=/home/orchard");
 
     private final PodExec exec;
 
@@ -108,16 +113,7 @@ public final class PodCommandRunner implements CommandRunner {
 
     @Override
     public Optional<String> readFile(String remotePath) {
-        try {
-            String content = execute("cat " + ShellQuote.quote(remotePath) + " 2>/dev/null");
-            return content.isEmpty() ? Optional.empty() : Optional.of(content);
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            log.debug("File not found or unreadable in pod: {}", remotePath);
-            return Optional.empty();
-        }
+        return ProcessCommandRunner.catFile(this, remotePath, log, "in pod");
     }
 
     /** Consumes stdout; returning {@code false} abandons the command. */
@@ -186,9 +182,8 @@ public final class PodCommandRunner implements CommandRunner {
 
     static List<String> argv(String command, byte[] stdin, long timeoutSeconds) {
         String script = stdin == null ? command : readingFromPipe(command, stdin.length);
-        return List.of("setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups",
-            "env", "HOME=/home/orchard", "/bin/sh", "-c", WATCHDOG, "orchard-exec",
-            Long.toString(timeoutSeconds), script);
+        return Stream.concat(AS_ORCHARD.stream(),
+            Stream.of("/bin/sh", "-c", WATCHDOG, "orchard-exec", Long.toString(timeoutSeconds), script)).toList();
     }
 
     /**

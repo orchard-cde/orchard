@@ -3,7 +3,6 @@ package dev.orchard.vine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.util.Map;
 import java.util.Optional;
 
@@ -36,15 +35,6 @@ public final class LocalCommandRunner extends ProcessCommandRunner {
 
     @Override
     public Optional<String> readFile(String path) {
-        try {
-            String content = execute("cat " + ShellQuote.quote(path) + " 2>/dev/null");
-            return content.isEmpty() ? Optional.empty() : Optional.of(content);
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            log.debug("File not found or unreadable locally: {}", path);
-            return Optional.empty();
-        }
+        return catFile(this, path, log, "locally");
     }
 }

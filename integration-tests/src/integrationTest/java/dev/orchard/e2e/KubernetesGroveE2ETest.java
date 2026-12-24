@@ -5,7 +5,6 @@ import dev.orchard.api.service.GroveService;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.PodPlot;
-import dev.orchard.fence.FenceApplication;
 import dev.orchard.nursery.DevcontainerCli;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
@@ -22,7 +21,6 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -109,29 +107,12 @@ class KubernetesGroveE2ETest {
         registry.add("orchard.gateway.ssh-port", () -> GATEWAY_SSH_PORT);
     }
 
-    /** The same arguments as {@link FenceLoginE2ETest}, which says why fence needs all of them here. */
     @BeforeAll
     static void startFence() {
         int fencePort = freePort();
         fenceUrl = "http://localhost:" + fencePort;
-        fence = new SpringApplicationBuilder(FenceApplication.class)
-            .run(
-                "--server.port=" + fencePort,
-                "--spring.security.oauth2.client.registration.google.client-id=test-google-client-id",
-                "--spring.security.oauth2.client.registration.google.client-secret=test-google-client-secret",
-                "--spring.security.oauth2.client.registration.google.scope=openid,profile,email",
-                "--spring.security.oauth2.client.provider.google.issuer-uri=https://accounts.google.com",
-                "--fence.issuer=" + fenceUrl,
-                "--fence.signing-key.path=" + scratch.resolve("signing-key.jwk"),
-                "--fence.client.client-id=orchard-ui",
-                "--fence.client.redirect-uri=http://localhost:3000/callback",
-                "--fence.client.post-logout-redirect-uri=http://localhost:3000/",
-                "--fence.gateway-client.client-id=orchard-gateway",
-                "--fence.gateway-client.client-secret=" + GATEWAY_CLIENT_SECRET,
-                "--fence.upstream.registration-id=google",
-                "--spring.autoconfigure.exclude="
-                    + "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration,"
-                    + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration");
+        fence = FenceLoginE2ETest.startFence(fencePort, scratch.resolve("signing-key.jwk").toString(),
+            GATEWAY_CLIENT_SECRET);
     }
 
     @AfterAll

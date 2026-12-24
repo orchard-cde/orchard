@@ -175,11 +175,11 @@ public class SeedlingRelay {
 
     private Command command(ChannelSession channel, RelayCommand.Mode mode, String argument) {
         GatewayRoute route = channel.getSession().getAttribute(KeyAuthenticator.ROUTE_KEY);
-        if (route != null && route.kind() == RouteKind.CONTAINER && route.podName() != null) {
-            return new PodExecCommand(route, mode, argument,
-                    (pod, argv, stdin, tty) -> new PodExec(kubernetes(), pod).open(argv, stdin, tty));
-        }
         if (route != null && route.kind() == RouteKind.CONTAINER) {
+            if (route.podName() != null) {
+                return new PodExecCommand(route, mode, argument,
+                        (pod, argv, stdin, tty) -> new PodExec(kubernetes(), pod).open(argv, stdin, tty));
+            }
             return new ContainerExecCommand(route, mode, argument, launcher);
         }
         return new RelayCommand(this, mode, argument);
