@@ -88,7 +88,7 @@ public final class KubernetesClients {
             // Every exec holds its request open, and the transport's defaults allow five to one host
             http.dispatcher().setMaxRequests(Integer.MAX_VALUE);
             http.dispatcher().setMaxRequestsPerHost(Integer.MAX_VALUE);
-            return client.setHttpClient(http.newBuilder().addInterceptor(new RetryInterceptor()).build());
+            return client.setHttpClient(http);
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot configure the Kubernetes client", e);
         }

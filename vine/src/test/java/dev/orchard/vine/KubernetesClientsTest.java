@@ -182,94 +182,8 @@ class KubernetesClientsTest {
         server.enqueue(response.build());
     }
 
-    private void drop() {
-        server.enqueue(new MockResponse.Builder()
-            .onResponseStart(new SocketEffect.CloseSocket(true, true, true)).build());
-    }
-
     private CoreV1Api api() throws IOException {
         return new CoreV1Api(KubernetesClients.create(kubeconfig()));
-    }
-
-    @Test
-    void everyMethodIsRetriedWhenThrottled() throws Exception {
-        CoreV1Api api = api();
-        respond(429);
-        respond(201);
-        api.createNamespacedPod("ns", new V1Pod()).execute();
-
-        assertThat(server.getRequestCount()).isEqualTo(2);
-    }
-
-    @Test
-    void readsAndDeletesAreRetriedAfterAServerErrorOrDroppedConnection() throws Exception {
-        CoreV1Api api = api();
-        respond(503);
-        drop();
-        respond(200);
-        api.readNamespacedPod("p", "ns").execute();
-        respond(500);
-        respond(200);
-        api.deleteNamespacedPod("p", "ns").execute();
-
-        assertThat(server.getRequestCount()).isEqualTo(5);
-    }
-
-    @Test
-    void aCreateIsNotRepeatedAfterAServerError() throws Exception {
-        CoreV1Api api = api();
-        respond(503);
-        respond(201);
-
-        assertThatThrownBy(() -> api.createNamespacedPod("ns", new V1Pod()).execute())
-            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo(503));
-        assertThat(server.getRequestCount()).isEqualTo(1);
-    }
-
-    @Test
-    void aCreateIsNotRepeatedAfterADroppedConnection() throws Exception {
-        CoreV1Api api = api();
-        drop();
-        respond(201);
-
-        assertThatThrownBy(() -> api.createNamespacedPod("ns", new V1Pod()).execute())
-            .isInstanceOf(ApiException.class);
-        assertThat(server.getRequestCount()).isEqualTo(1);
-    }
-
-    @Test
-    void retryAfterIsHonoured() throws Exception {
-        CoreV1Api api = api();
-        respond(429, "Retry-After", "1");
-        respond(200);
-        long started = System.nanoTime();
-
-        api.readNamespacedPod("p", "ns").execute();
-
-        assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(Duration.ofSeconds(1));
-    }
-
-    @Test
-    void retryingGivesUp() throws Exception {
-        CoreV1Api api = api();
-        for (int i = 0; i < 10; i++) {
-            respond(503);
-        }
-
-        assertThatThrownBy(() -> api.readNamespacedPod("p", "ns").execute())
-            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo(503));
-        assertThat(server.getRequestCount()).isEqualTo(6);
-    }
-
-    /** Waiting less than the server asked would only be refused again. */
-    @Test
-    void aWaitLongerThanTheBudgetIsNotStarted() throws Exception {
-        CoreV1Api api = api();
-        respond(429, "Retry-After", "60");
-
-        assertThatThrownBy(() -> api.readNamespacedPod("p", "ns").execute())
-            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo(429));
-        assertThat(server.getRequestCount()).isEqualTo(1);
     }
 
     /** A cluster that only the proxy, here the mock server, can reach. */
@@ -383,7 +297,8 @@ class KubernetesClientsTest {
             server.enqueue(new MockResponse.Builder().code(503).headersDelay(3, TimeUnit.SECONDS).build());
         }
 
-        assertThatThrownBy(() -> api.readNamespacedPod("p", "ns").execute()).isInstanceOf(ApiException.class);
+        assertThatThrownBy(() -> KubernetesRetry.send(() -> api.readNamespacedPod("p", "ns").execute(), true))
+            .isInstanceOf(ApiException.class);
 
         assertThat(server.getRequestCount()).isEqualTo(3);
     }

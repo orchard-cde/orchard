@@ -95,6 +95,11 @@ public final class PodExec {
      *     {@link ApiException} with its status code as the cause.
      */
     public Session open(List<String> argv, boolean stdin, boolean tty) throws IOException {
+        // Never repeatable: an exec starts a process. A throttled one was not acted on.
+        return KubernetesRetry.send(() -> attempt(argv, stdin, tty), false);
+    }
+
+    private Session attempt(List<String> argv, boolean stdin, boolean tty) throws IOException {
         ExecSession session = new ExecSession(stdin, tty);
         WebSocket socket;
         try {
@@ -146,10 +151,12 @@ public final class PodExec {
 
         private final int code;
         private final String contentType;
+        private final String retryAfter;
 
-        Refusal(int code, String contentType) {
+        Refusal(int code, String contentType, String retryAfter) {
             this.code = code;
             this.contentType = contentType;
+            this.retryAfter = retryAfter;
         }
     }
 
@@ -165,7 +172,9 @@ public final class PodExec {
         }
         String message = "pods/exec in " + pod.namespace() + "/" + pod.name() + " was refused with HTTP "
             + refusal.code;
-        return couldNotStart("HTTP " + refusal.code, new ApiException(refusal.code, message));
+        Map<String, List<String>> headers = refusal.retryAfter == null
+            ? Map.of() : Map.of("Retry-After", List.of(refusal.retryAfter));
+        return couldNotStart("HTTP " + refusal.code, new ApiException(refusal.code, message, headers, null));
     }
 
     private IOException couldNotStart(String reason, Throwable cause) {
@@ -213,7 +222,8 @@ public final class PodExec {
                 public void onFailure(WebSocket webSocket, Throwable failure, Response response) {
                     if (response != null && response.code() != 101) {
                         negotiated.completeExceptionally(
-                            new Refusal(response.code(), response.header("Content-Type")));
+                            new Refusal(response.code(), response.header("Content-Type"),
+                                response.header("Retry-After")));
                     }
                     super.onFailure(webSocket, failure, response);
                 }

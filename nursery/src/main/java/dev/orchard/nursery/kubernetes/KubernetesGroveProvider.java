@@ -20,6 +20,7 @@ import dev.orchard.vine.PodRef;
 import dev.orchard.vine.ShellQuote;
 import dev.orchard.vine.Vine;
 import dev.orchard.vine.KubernetesClients;
+import dev.orchard.vine.KubernetesRetry;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.JSON;
@@ -97,7 +98,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     @Override
     public boolean isAvailable() {
         try {
-            api.listNamespacedPod(config.namespace()).limit(1).execute();
+            KubernetesRetry.send(() -> api.listNamespacedPod(config.namespace()).limit(1).execute(), true);
             return true;
         } catch (ApiException | RuntimeException e) {
             log.debug("Cannot list pods in namespace {}", config.namespace(), e);
@@ -117,8 +118,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     @Override
     protected PodRef launch(PodPlot plot) throws Exception {
         return explainingRefusals(plot.namespace(), () -> {
-            api.createNamespacedPersistentVolumeClaim(plot.namespace(),
-                GrovePodSpec.claim(plot, config.storageClass())).execute();
+            KubernetesRetry.send(() -> api.createNamespacedPersistentVolumeClaim(plot.namespace(),
+                GrovePodSpec.claim(plot, config.storageClass())).execute(), false);
             startPod(plot);
             hostFor(plot).execute("mkdir -p " + ShellQuote.quote(workspacePathFor(plot)));
             return refOf(plot);
@@ -273,10 +274,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         T execute() throws ApiException;
     }
 
-    /** What {@code read} finds, or null when the server has no such object. */
-    private static <T> T orNull(Call<T> read) throws ApiException {
+    /** What the repeatable {@code call} finds, or null when the server has no such object. */
+    private static <T> T orNull(Call<T> call) throws ApiException {
         try {
-            return read.execute();
+            return KubernetesRetry.send(call::execute, true);
         } catch (ApiException e) {
             if (e.getCode() == 404) {
                 return null;
@@ -308,7 +309,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     /** Creates the pod and waits until it is Ready, which its readiness probe ties to dockerd answering. */
     private void startPod(PodPlot plot) throws ApiException, InterruptedException {
-        api.createNamespacedPod(plot.namespace(), GrovePodSpec.pod(plot, config.hostImage())).execute();
+        KubernetesRetry.send(() -> api.createNamespacedPod(plot.namespace(), GrovePodSpec.pod(plot, config.hostImage())).execute(), false);
         long deadline = System.nanoTime() + readyTimeout.toNanos();
         while (true) {
             V1Pod pod = pod(plot);
@@ -384,9 +385,9 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     private List<String> claimEvents(PodPlot plot) throws ApiException {
-        return api.listNamespacedEvent(plot.namespace())
-            .fieldSelector("involvedObject.kind=PersistentVolumeClaim,involvedObject.name=" + plot.podName())
-            .execute().getItems().stream()
+        var events = api.listNamespacedEvent(plot.namespace())
+            .fieldSelector("involvedObject.kind=PersistentVolumeClaim,involvedObject.name=" + plot.podName());
+        return KubernetesRetry.send(events::execute, true).getItems().stream()
             .map(e -> "volume " + e.getReason() + ": " + e.getMessage())
             .toList();
     }

@@ -25,7 +25,9 @@ import io.kubernetes.client.openapi.models.V1PersistentVolumeClaim;
 import io.kubernetes.client.openapi.models.V1PodCondition;
 import io.kubernetes.client.openapi.models.V1Pod;
 import io.kubernetes.client.openapi.models.V1PodStatus;
+import mockwebserver3.MockResponse;
 import mockwebserver3.RecordedRequest;
+import mockwebserver3.SocketEffect;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,6 +44,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -67,6 +70,7 @@ class KubernetesGroveProviderTest {
     private volatile String runningContainers = "abc123\n";
     private volatile Predicate<RecordedRequest> refused = request -> false;
     private volatile int refusalCode = 403;
+    private volatile Function<RecordedRequest, MockResponse> failures = request -> null;
 
     private final FakeApiServer server = new FakeApiServer();
     private ApiClient client;
@@ -79,6 +83,10 @@ class KubernetesGroveProviderTest {
     void start() throws IOException {
         server.start(request -> {
             requests.add(request.getMethod() + " " + request.getTarget());
+            MockResponse failure = failures.apply(request);
+            if (failure != null) {
+                return failure;
+            }
             return refused.test(request) ? FakeApiServer.status(refusalCode, "refused") : null;
         });
         client = KubernetesClients.create(server.kubeconfig(home));
@@ -187,6 +195,110 @@ class KubernetesGroveProviderTest {
 
     private void deletePod(PodPlot plot) {
         server.remove("pods", plot.podName());
+    }
+
+    /** Answers the first {@code times} requests of {@code method} on {@code resource} with {@code response}. */
+    private void fail(int times, String method, String resource, MockResponse response) {
+        AtomicInteger left = new AtomicInteger(times);
+        failures = request -> request.getMethod().equals(method) && request.getTarget().contains(resource)
+            && left.getAndDecrement() > 0 ? response : null;
+    }
+
+    private static MockResponse dropped() {
+        return new MockResponse.Builder()
+            .onResponseStart(new SocketEffect.CloseSocket(true, true, true)).build();
+    }
+
+    private long count(String method, String resource) {
+        return requests.stream().filter(r -> r.startsWith(method + " ") && r.contains(resource)).count();
+    }
+
+    @Test
+    void aReadIsRepeatedAfterAServerErrorOrADroppedConnection() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+
+        for (MockResponse failure : List.of(FakeApiServer.status(503, "unavailable"), dropped())) {
+            fail(2, "GET", "/pods/", failure);
+            assertThat(provider.inspect(plot).join().state()).isEqualTo(PlotState.ROOTED);
+        }
+    }
+
+    @Test
+    void aReadIsGivenUpAfterFiveRepeats() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        requests.clear();
+        fail(100, "GET", "/pods/", FakeApiServer.status(503, "unavailable"));
+
+        assertThatThrownBy(() -> provider.inspect(plot).join()).hasMessageContaining("unavailable");
+        assertThat(count("GET", "/pods/")).isEqualTo(6);
+    }
+
+    @Test
+    void aThrottledCreateIsRepeated() {
+        KubernetesGroveProvider provider = provider();
+        fail(1, "POST", "/pods", FakeApiServer.status(429, "slow down"));
+
+        planted(provider);
+
+        assertThat(count("POST", "/pods")).isEqualTo(2);
+    }
+
+    @Test
+    void aCreateIsNotRepeatedAfterAServerError() {
+        assertCreateSentOnce(FakeApiServer.status(503, "unavailable"));
+    }
+
+    /** On a fresh connection; on a reused one the transport itself may send it again. */
+    @Test
+    void aCreateIsNotRepeatedAfterADroppedConnection() {
+        assertCreateSentOnce(dropped());
+    }
+
+    private void assertCreateSentOnce(MockResponse failure) {
+        KubernetesGroveProvider provider = provider();
+        fail(1, "POST", "/persistentvolumeclaims", failure);
+
+        assertThat(provider.plantSubstrate(draft(provider, groveId)).join().state()).isEqualTo(PlotState.BLIGHTED);
+        assertThat(count("POST", "/persistentvolumeclaims")).isEqualTo(1);
+    }
+
+    @Test
+    void aDeleteIsRepeatedAfterAServerError() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        fail(1, "DELETE", "/pods/", FakeApiServer.status(500, "unavailable"));
+
+        provider.uproot(plot).join();
+
+        assertThat(pod(plot)).isNull();
+    }
+
+    @Test
+    void retryAfterIsHonoured() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        fail(1, "GET", "/pods/", FakeApiServer.status(429, "slow down").newBuilder()
+            .addHeader("Retry-After", "1").build());
+        long started = System.nanoTime();
+
+        provider.inspect(plot).join();
+
+        assertThat(Duration.ofNanos(System.nanoTime() - started)).isGreaterThanOrEqualTo(Duration.ofSeconds(1));
+    }
+
+    /** Waiting less than the server asked would only be refused again. */
+    @Test
+    void aWaitLongerThanTheBudgetIsNotStarted() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        requests.clear();
+        fail(1, "GET", "/pods/", FakeApiServer.status(429, "slow down").newBuilder()
+            .addHeader("Retry-After", "60").build());
+
+        assertThatThrownBy(() -> provider.inspect(plot).join()).hasMessageContaining("slow down");
+        assertThat(count("GET", "/pods/")).isEqualTo(1);
     }
 
     @Test
@@ -314,8 +426,8 @@ class KubernetesGroveProviderTest {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
         deletePod(plot);
-        kubeletStatus = unschedulable();
-        server.put("pods", plot.podName(), new V1Pod().metadata(new V1ObjectMeta().name(plot.podName())));
+        server.put("pods", plot.podName(),
+            new V1Pod().metadata(new V1ObjectMeta().name(plot.podName())).status(unschedulable()));
 
         assertThat(provider.inspect(plot).join().state()).isEqualTo(PlotState.DORMANT);
     }

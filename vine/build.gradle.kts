@@ -11,6 +11,8 @@ dependencies {
     api("io.kubernetes:client-java:28.0.0")
     // SshExecutor logs command execution/failures over SSH.
     implementation("org.slf4j:slf4j-api")
+    // RetryTemplate, for Kubernetes API calls.
+    implementation("org.springframework:spring-core")
 
     testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.0")
     testImplementation("org.springframework:spring-test")
