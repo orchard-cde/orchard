@@ -304,7 +304,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             }
         }
         grove.execute(runHook(PodDevcontainer.Hook.POST_START), LONG_TIMEOUT_SECONDS);
-        return fruit.withContainerDetails(plot.podName(), List.of())
+        return fruit.withContainerDetails(plot.namespace() + "/" + plot.podName(), List.of())
             .withRemoteEnv(devcontainer.workspaceFolder(), remoteUser)
             .withState(FruitState.RIPE);
     }

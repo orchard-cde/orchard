@@ -54,8 +54,9 @@ public sealed interface RouteConnectionDetails {
         }
     }
 
-    /** A Kubernetes pod that is the fruit. */
-    record Pod(String namespace, String podName) implements RouteConnectionDetails {
+    /** A Kubernetes pod that is the fruit. {@code user} and {@code workspaceFolder} may be null. */
+    record Pod(String namespace, String podName, String user, String workspaceFolder)
+            implements RouteConnectionDetails {
 
         @Override
         public String kind() {
@@ -67,6 +68,8 @@ public sealed interface RouteConnectionDetails {
             Map<String, Object> fields = new LinkedHashMap<>();
             fields.put("namespace", namespace);
             fields.put("podName", podName);
+            fields.put("user", user);
+            fields.put("workspaceFolder", workspaceFolder);
             return fields;
         }
     }

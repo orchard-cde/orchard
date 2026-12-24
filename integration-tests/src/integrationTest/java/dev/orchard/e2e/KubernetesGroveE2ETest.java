@@ -339,6 +339,7 @@ class KubernetesGroveE2ETest {
         GroveClient.assertGatewaySshConfig(restTemplate, gatewayAddress, groveId);
         Ssh ssh = registerSshKey(groves, groveId);
         assertSshWorks(ssh, fruit);
+        assertUserAndFolderComeFromTheRoute(ssh, provider, plot, fruit, groveId);
 
         String marker = "marker-" + UUID.randomUUID();
         String markerFile = fruit.workspaceFolder() + "/orchard-e2e-marker";
@@ -438,6 +439,29 @@ class KubernetesGroveE2ETest {
         assertThat(shell.out()).as("interactive shell (%s)", shell)
             .contains("/dev/pts/", "answer-42", "user-" + fruit.remoteUser());
         assertThat(shell.exit()).as("interactive shell: exit code (%s)", shell).isEqualTo(5);
+    }
+
+    /** With other defaults in the pod's entry script, SSH still lands where the route says. */
+    private void assertUserAndFolderComeFromTheRoute(Ssh ssh, GroveProvider provider, PodPlot plot, Fruit fruit,
+                                                     UUID groveId) throws Exception {
+        assertThat(fruit.containerId()).as("container id")
+            .isEqualTo(KubernetesPrerequisiteExtension.NAMESPACE + "/" + plot.podName());
+        assertThat(restTemplate.getForObject("/api/gateway/groves/" + groveId, String.class)).as("route").contains(
+            "\"podName\":\"" + plot.podName() + "\"", "\"user\":\"" + fruit.remoteUser() + "\"",
+            "\"workspaceFolder\":\"" + fruit.workspaceFolder() + "\"");
+
+        CommandRunner root = provider.host(plot);
+        root.execute("cp /.orchard/defaults /tmp/orchard-defaults"
+            + " && sed -i 's/^orchard_user=.*/orchard_user=root/; s|^orchard_workdir=.*|orchard_workdir=/|'"
+            + " /.orchard/defaults");
+        try {
+            assertThat(provider.vine(plot).commands().execute("pwd").trim()).as("the changed default").isEqualTo("/");
+            Result landed = ssh.run("id -un; pwd", null);
+            assertThat(landed.out().lines()).as("ssh: user and folder (%s)", landed)
+                .containsExactly(fruit.remoteUser(), fruit.workspaceFolder());
+        } finally {
+            root.execute("cp /tmp/orchard-defaults /.orchard/defaults");
+        }
     }
 
     private void assertResumed(Ssh ssh, UUID groveId, String markerFile, String marker, String containerId,

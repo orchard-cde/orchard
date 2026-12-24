@@ -161,7 +161,7 @@ class SeedlingRelayTest {
     }
 
     private static GatewayRoute podRoute() {
-        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1"));
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1", null, null));
     }
 
     @Test

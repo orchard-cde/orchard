@@ -49,7 +49,7 @@ class PodExecCommandTest {
     private record Opened(PodRef pod, List<String> argv, boolean stdin, boolean tty) {}
 
     private static GatewayRoute route() {
-        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1"));
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1", null, null));
     }
 
     private static List<String> concat(List<String> first, String... rest) {
@@ -294,10 +294,31 @@ class PodExecCommandTest {
     }
 
     @Test
+    void theRoutesUserAndFolderReachTheEntryScript() throws Exception {
+        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
+                new Pod("groves", "grove-1", "vscode", "/workspaces/p"));
+
+        Run run = start(route, RelayCommand.Mode.EXEC, "id", "", Map.of());
+        session.exit(0);
+
+        assertThat(run.awaitExit()).isZero();
+        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"), drained(
+                "/.orchard/enter", "-u", "vscode", "-w", "/workspaces/p", "/bin/sh", "-c", "id"), true, false));
+    }
+
+    @Test
+    void aPodIsNamedByItsNamespaceAndName() {
+        Pod pod = new Pod("groves", "grove-1", null, null);
+
+        assertThat(pod.containerId()).isEqualTo("groves/grove-1");
+        assertThat(pod.runtime()).isNull();
+    }
+
+    @Test
     @Timeout(10)
     void routeNamingNoPod_exits255() throws Exception {
         GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
-                new Pod("groves", null));
+                new Pod("groves", null, null, null));
 
         Run run = start(route, RelayCommand.Mode.EXEC, "true", "", Map.of());
 

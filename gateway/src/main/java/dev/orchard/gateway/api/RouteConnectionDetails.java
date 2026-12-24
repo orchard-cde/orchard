@@ -17,18 +17,16 @@ public sealed interface RouteConnectionDetails {
     /** A fruit reached through an exec: {@code <runtime> exec} into a container, or into a grove pod. */
     sealed interface ExecTarget extends RouteConnectionDetails {
 
-        /** Null when the exec target is the grove itself. */
+        /** Null when the exec target is the grove itself: a pod, which has no engine. */
         ContainerRuntime runtime();
 
+        /** The container's id, or a pod's {@code namespace/name}. */
         String containerId();
 
-        /** Null on a container runs as the image's user; always null for a pod, whose entry script picks it. */
+        /** Null runs as the image's user, or in a pod as its entry script's default. */
         String user();
 
-        /**
-         * Null on a container starts in the image's working directory; always null for a pod, whose entry
-         * script picks it.
-         */
+        /** Null starts in the image's working directory, or in a pod in its entry script's default. */
         String workspaceFolder();
     }
 
@@ -36,8 +34,8 @@ public sealed interface RouteConnectionDetails {
     record Container(ContainerRuntime runtime, String containerId, String user, String workspaceFolder,
                      String engineUrl) implements ExecTarget {}
 
-    /** A Kubernetes pod that is the fruit; its entry script picks the user and working directory. */
-    record Pod(String namespace, String podName) implements ExecTarget {
+    /** A Kubernetes pod that is the fruit. */
+    record Pod(String namespace, String podName, String user, String workspaceFolder) implements ExecTarget {
 
         @Override
         public ContainerRuntime runtime() {
@@ -46,17 +44,7 @@ public sealed interface RouteConnectionDetails {
 
         @Override
         public String containerId() {
-            return podName;
-        }
-
-        @Override
-        public String user() {
-            return null;
-        }
-
-        @Override
-        public String workspaceFolder() {
-            return null;
+            return namespace + "/" + podName;
         }
     }
 }

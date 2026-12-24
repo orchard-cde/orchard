@@ -408,7 +408,7 @@ class KubernetesGroveProviderTest {
             .initializeCommand(new LifecycleCommand.Sequential(List.of("touch", "ready"))).build());
 
         assertThat(fruit.state()).isEqualTo(FruitState.RIPE);
-        assertThat(fruit.containerId()).isEqualTo(plot.podName());
+        assertThat(fruit.containerId()).isEqualTo(NS + "/" + plot.podName());
         assertThat(fruit.remoteUser()).isEqualTo("vscode");
         assertThat(fruit.workspaceFolder()).isEqualTo("/workspaces/" + plot.id());
 

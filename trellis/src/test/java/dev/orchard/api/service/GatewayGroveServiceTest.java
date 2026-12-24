@@ -176,7 +176,7 @@ class GatewayGroveServiceTest {
     }
 
     @Test
-    void podRouteCarriesNamespaceAndPod() {
+    void podRouteCarriesThePodAndTheFruitsUserAndFolder() {
         UUID providerId = UUID.randomUUID();
         PodPlot plot = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), providerId, "grove-1", PlotState.ROOTED,
             Instant.now(), Instant.now(), Path.of("/workspaces/p"),
@@ -185,13 +185,12 @@ class GatewayGroveServiceTest {
         when(kubernetes.containerAccess(plot)).thenReturn(new ContainerAccess.Pod(new PodRef("groves", "grove-1")));
         when(registry.provider(providerId)).thenReturn(kubernetes);
         Grove grove = groveWith(GroveState.FLOURISHING, plot)
-            .withFruits(List.of(fruit(FruitState.RIPE, "abc123", "vscode", "/w")));
+            .withFruits(List.of(fruit(FruitState.RIPE, "groves/grove-1", "vscode", "/w")));
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
 
         var route = service.resolveRoute(grove.id()).orElseThrow();
 
-        assertThat(route.details()).isEqualTo(
-            new Pod("groves", "grove-1"));
+        assertThat(route.details()).isEqualTo(new Pod("groves", "grove-1", "vscode", "/w"));
     }
 
     @Test

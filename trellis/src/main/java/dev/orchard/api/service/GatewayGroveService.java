@@ -129,7 +129,8 @@ public class GatewayGroveService {
         RouteConnectionDetails details = switch (registry.provider(container.providerId()).containerAccess(container)) {
             case ContainerAccess.Engine(String engineUrl) -> new Container(((EngineContainerPlot) container).runtime(),
                 fruit.containerId(), fruit.remoteUser(), fruit.workspaceFolder(), engineUrl);
-            case ContainerAccess.Pod(PodRef pod) -> new Pod(pod.namespace(), pod.name());
+            case ContainerAccess.Pod(PodRef pod) -> new Pod(pod.namespace(), pod.name(),
+                fruit.remoteUser(), fruit.workspaceFolder());
         };
         return Optional.of(response(grove, details));
     }

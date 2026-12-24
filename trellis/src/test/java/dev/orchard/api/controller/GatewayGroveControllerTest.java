@@ -103,10 +103,10 @@ class GatewayGroveControllerTest {
         UUID cultivatorId = UUID.fromString("22222222-2222-2222-2222-222222222222");
 
         assertWireBytes(new GatewayGroveResponse(groveId, cultivatorId, "FLOURISHING",
-                new Pod("groves", "grove-1")), """
+                new Pod("groves", "grove-1", "vscode", null)), """
             {"groveId":"11111111-1111-1111-1111-111111111111",\
             "cultivatorId":"22222222-2222-2222-2222-222222222222","state":"FLOURISHING","kind":"pod",\
-            "namespace":"groves","podName":"grove-1"}""");
+            "namespace":"groves","podName":"grove-1","user":"vscode","workspaceFolder":null}""");
     }
 
     private void assertWireBytes(GatewayGroveResponse route, String expected) throws Exception {

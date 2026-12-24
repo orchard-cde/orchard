@@ -128,7 +128,7 @@ class RelayDirectTcpipChannelTest {
     void podRouteRefusesDirectTcpip() throws Exception {
         SeedlingRelay relay = mock(SeedlingRelay.class);
         ServerSession serverSession = mock(ServerSession.class);
-        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1")));
+        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1", null, null)));
         RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
         setSession(channel, serverSession);
 
