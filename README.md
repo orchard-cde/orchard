@@ -19,7 +19,8 @@ Orchard is a cloud development environment (CDE) platform that provisions ready-
 
 - **devcontainer Support**: Full compatibility with the `.devcontainer` specification
 - **VM-based Isolation**: Each workspace runs in its own QEMU VM with Docker, or on the local docker/podman engine with the container provider
-- **VS Code Remote SSH**: Connect directly from your local VS Code
+- **Kubernetes provider**: Each workspace runs as a privileged pod with its own dockerd; a grove can take over its node (see [Kubernetes groves](docs/usage/using-orchard.md#kubernetes-groves))
+- **VS Code Remote SSH**: Connect directly from your local VS Code to a VM grove
 - **Web UI (Canopy)**: Manage workspaces from your browser — [separate repo](https://github.com/orchard-cde/orchard-ui)
 - **CLI (Trowel)**: Plant and manage groves from the command line
 - **AI Coding Assistants**: Attach AI-powered Bees to any grove — OpenCode today; Claude Code ([#41](https://github.com/orchard-cde/orchard/issues/41)), Gemini ([#42](https://github.com/orchard-cde/orchard/issues/42)) and Codex ([#43](https://github.com/orchard-cde/orchard/issues/43)) are planned

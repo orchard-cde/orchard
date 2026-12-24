@@ -21,6 +21,9 @@ watchdog=$(sed -n '/String WATCHDOG = """$/,/""";$/p' "$here/../vine/src/main/ja
 
 name=grove-host-test-$$
 workspaces=/var/lib/orchard/workspaces
+# Smaller than dockerd's default of 1500, like an overlay pod network.
+mtu=1450
+if "$engine" --version | grep -qi podman; then mtu_option=mtu; else mtu_option=com.docker.network.driver.mtu; fi
 
 cleanup() {
     status=$?
@@ -30,6 +33,7 @@ cleanup() {
     fi
     "$engine" rm -f -v "$name" >/dev/null 2>&1 || true
     "$engine" volume rm -f "$name" >/dev/null 2>&1 || true
+    "$engine" network rm "$name" >/dev/null 2>&1 || true
     exit "$status"
 }
 trap cleanup EXIT
@@ -50,7 +54,8 @@ orchard_run() {
 running() { as_root ps -o args | grep -Fx "$1" >/dev/null; }
 
 "$engine" volume create "$name" >/dev/null
-"$engine" run -d --privileged --name "$name" -v "$name:$workspaces" "$image" >/dev/null
+"$engine" network create --opt "$mtu_option=$mtu" "$name" >/dev/null
+"$engine" run -d --privileged --network "$name" --name "$name" -v "$name:$workspaces" "$image" >/dev/null
 
 tries=0
 until orchard_run 10 'docker info' >/dev/null 2>&1; do
@@ -69,8 +74,8 @@ echo "$identity" | tail -n 1 | grep -qw docker || fail "orchard is not in group 
 pass "commands run as orchard (uid 1000) in group docker"
 
 version=$(orchard_run 30 'devcontainer --version')
-[ "$version" = 0.93.0 ] && [ "$pin" = 0.93.0 ] || fail "devcontainer version '$version', pin '$pin', expected 0.93.0"
-pass "devcontainer --version is 0.93.0"
+[ -n "$pin" ] && [ "$version" = "$pin" ] || fail "devcontainer version '$version' differs from the pin '$pin'"
+pass "devcontainer --version is the pinned $pin"
 
 orchard_run 30 'git --version && ssh -V && node --version && docker compose version && docker buildx version' \
     >/dev/null 2>&1 || fail "a required tool is missing"
@@ -143,3 +148,12 @@ pass "orchard reads back the file the remote user wrote"
 
 no_tcp_listener
 pass "no TCP listener with a devcontainer running"
+
+outer=$(as_root cat /sys/class/net/eth0/mtu)
+[ "$outer" = "$mtu" ] || fail "control: the outer network gave MTU $outer, expected $mtu"
+inner=$(orchard_run 120 'docker run --rm alpine:3.23 cat /sys/class/net/eth0/mtu')
+[ "$inner" = "$mtu" ] || fail "default bridge MTU is '$inner', expected $mtu"
+inner=$(orchard_run 120 'docker network create mtu-probe >/dev/null \
+    && docker run --rm --network mtu-probe alpine:3.23 cat /sys/class/net/eth0/mtu')
+[ "$inner" = "$mtu" ] || fail "user-defined network MTU is '$inner', expected $mtu"
+pass "default-bridge and user-defined networks take the MTU of the pod's interface"

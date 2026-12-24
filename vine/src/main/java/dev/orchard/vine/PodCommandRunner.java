@@ -192,8 +192,8 @@ public final class PodCommandRunner implements CommandRunner {
     }
 
     /**
-     * The exec protocol cannot signal end of input, so the command reads a pipe that {@code head -c}
-     * ends after {@code length} bytes. Whatever the command leaves unread is then discarded: the
+     * This runner does not close the exec's standard input ({@code v5.channel.k8s.io} can, see
+     * {@link PodExec}), so the command reads a pipe that {@code head -c} ends after {@code length} bytes. Whatever the command leaves unread is then discarded: the
      * server holds back the exit status while enough input is still undelivered.
      */
     private static String readingFromPipe(String command, int length) {

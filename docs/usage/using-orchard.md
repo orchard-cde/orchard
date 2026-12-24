@@ -227,7 +227,7 @@ A grove is a privileged pod running its own dockerd. A privileged pod can take o
 
 A `kubernetes` instance plants each grove as one privileged pod running its own dockerd, with one `ReadWriteOnce` PersistentVolumeClaim that holds the workspace and `/var/lib/docker`. The fruit runs inside the pod's dockerd.
 
-**Security.** Grove pods are privileged, so a grove can take over its node, and with it whatever else runs there. Anyone who can plant a grove, or change its devcontainer, has that reach. Use a cluster or node pool where that is acceptable. The pod does not mount a ServiceAccount token.
+**Security.** Grove pods are privileged, so a grove can take over its node, and with it whatever else runs there. Anyone who can plant a grove, or change its devcontainer, has that reach. Use a cluster where that is acceptable; the provider has no node selector or toleration setting to confine grove pods to a node pool. The pod does not mount a ServiceAccount token.
 
 The cluster needs:
 
@@ -236,7 +236,7 @@ The cluster needs:
 - an API server that serves the `v5.channel.k8s.io` exec protocol;
 - a StorageClass, named by `storageClass` or marked as the cluster default.
 
-The release workflow publishes the grove host image for linux/amd64 and linux/arm64 as `ghcr.io/orchard-cde/orchard-grove-host:vX.Y.Z`. The pod requests and limits the grove size's CPU and memory, and the volume is created with its disk size. Planting and starting wait up to 5 minutes for the pod to become Ready, which it is once dockerd answers.
+The release workflow publishes the grove host image for linux/amd64 and linux/arm64 as `ghcr.io/orchard-cde/orchard-grove-host:vX.Y.Z`. The pod requests and limits the grove size's CPU and memory, and the volume is created with its disk size. Planting and starting wait up to 5 minutes for the pod to become Ready, which it is once dockerd answers. When a plant fails, the cause is only in the Trellis log, except for a failed clone, which also sets the grove's `failureReason` code.
 
 | Action | Pod | Volume |
 |--------|-----|--------|
@@ -253,6 +253,7 @@ The gateway runs `docker exec` in the grove's pod over the Kubernetes exec API, 
 Limits:
 
 - No sftp and no port forwarding.
+- A command passed as `ssh <grove> '...'` is part of the exec request's URL, so it appears in the Kubernetes API server's audit log. Do not put secrets in it.
 - Disconnecting drops the exec connection but does not kill processes: one that does not notice keeps running in the grove.
 - Without a PTY, a command that exits while the client is still sending input without pause never returns. `yes | ssh <grove> 'exit 4'` hangs until interrupted.
 
@@ -264,7 +265,7 @@ Once a grove reaches FLOURISHING, connect via SSH:
 trowel grove connect <grove-id>
 ```
 
-You can also connect directly with VS Code Remote SSH using the SSH config from `trowel grove show`.
+For a VM grove you can also connect directly with VS Code Remote SSH (container and Kubernetes groves do not support it), using the SSH config from `trowel grove show`.
 
 `IdentitiesOnly=yes` still offers identities configured in `~/.ssh/config` (such as a `Host *` `IdentityFile`) alongside the target's key.
 
