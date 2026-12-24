@@ -247,22 +247,32 @@ Orchard does not create NetworkPolicies. The build pod serves the built image to
 
 - The grove size sets the volume's disk size and the CPU and memory of the grove pod (request and limit). The build pod requests less and is limited to the same size per container.
 - The volume holds a full copy of the image; layers are not shared between groves.
-- Each pod has 5 minutes to become Ready. The build pod lives for at most an hour, which covers installing its tools, the clone, `initializeCommand`, the build and handing the image over.
+- Each pod has 5 minutes to become Ready. The build pod lives for at most an hour, which covers installing its tools, the clone, `initializeCommand` (or a devfile's `preStart`), the build and handing the image over.
 - `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand` all run before the grove is ready, and a failing one fails the plant. `postAttachCommand` is not run.
 - A process a lifecycle command leaves in the background keeps running until the grove stops. Its output goes to the command's log in the grove, `/.orchard/<hook>.log` (for example `post-start.log`).
 - `userEnvProbe` is not performed: variables set only in shell profiles are absent from lifecycle commands and Bees.
 - If a plant fails, look in the Trellis log for the cause. A failed clone also sets the grove's `failureReason` code.
 
-### Unsupported devcontainer properties
+### What a pod grove leaves out
 
-The plant fails, naming the property and the feature that asked for it, for:
+A devcontainer, or one of its features, may ask for something a pod grove does not give. The plant goes on without it, and the Trellis log has a warning naming it and the feature that asked. Nothing below is ever added to a pod:
 
-- `privileged` (so the `docker-in-docker` feature), `capAdd` and `securityOpt`;
-- `dockerComposeFile`, and devfile seeds;
-- bind mounts; volume and tmpfs mounts work;
-- `runArgs` other than `--env` and `--shm-size`.
+- `privileged`, `capAdd` and `securityOpt`;
+- bind mounts and other mount types; volume and tmpfs mounts work, and `workspaceMount` is not used (the workspace is mounted at `workspaceFolder`);
+- `runArgs` other than `--env` and `--shm-size`;
+- variables in `containerEnv`, `remoteEnv` or `--env` whose names a shell cannot hold.
 
-`workspaceMount` is ignored: the workspace is always mounted from the grove's volume, at `workspaceFolder`.
+A feature's `entrypoint` runs when the grove pod starts, in its own subshell; one that fails for lack of privileges leaves the grove running. So a `docker-in-docker` grove starts, without a working Docker daemon.
+
+### Compose devcontainers
+
+There is no compose engine. The grove is the one `service` devcontainer.json names, built from its `image` or `build` (`context`, `dockerfile`, `dockerfile_inline`, `target`, `args`) with the devcontainer's features and settings. The compose files are read in order, with `include`, `extends` and interpolation from the `.env` file beside the first of them.
+
+The other services, and everything else about the chosen one (`volumes`, `environment`, `command`, `ports` and so on), are ignored and named in the Trellis log. The workspace is at `workspaceFolder`, or `/workspaces/<plot id>` when that is unset. A service with neither `image` nor `build` fails the plant.
+
+### Devfile seeds
+
+A devfile grove behaves as it does on a container grove: the container component's image, the workspace at `/projects`, its `env`, the image's entrypoint, `events.preStart` before the build (in the build pod, in the workspace) and `events.postStart` in the grove after every start. The pod has the grove size's CPU and memory; `memoryLimit` and `cpuLimit` are not applied.
 
 ### Stop, start and clear
 

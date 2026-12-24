@@ -1,0 +1,238 @@
+package dev.orchard.harvest;
+
+import dev.orchard.harvest.ComposeParser.Service;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class ComposeParserTest {
+
+    private static final Path DIR = Path.of("/ws/.devcontainer");
+
+    private final Map<Path, String> files = new LinkedHashMap<>();
+
+    private Service read(String... names) {
+        return ComposeParser.service(Arrays.stream(names).map(DIR::resolve).toList(), "app",
+            path -> Optional.ofNullable(files.get(path)));
+    }
+
+    private void file(String name, String content) {
+        files.put(DIR.resolve(name).normalize(), content);
+    }
+
+    @Test
+    void readsTheServicesImageAndNamesEverythingElse() {
+        file("compose.yml", """
+            version: "3.8"
+            services:
+              app:
+                image: alpine:3
+                volumes: ["..:/workspace"]
+                command: sleep infinity
+              db:
+                image: postgres
+            volumes: {data: {}}
+            x-anything: 1
+            """);
+
+        Service service = read("compose.yml");
+
+        assertThat(service.image()).isEqualTo("alpine:3");
+        assertThat(service.build()).isNull();
+        assertThat(service.ignored()).containsExactly("compose service db", "compose key volumes of service app",
+            "compose key command of service app", "compose top-level volumes");
+    }
+
+    @Test
+    void resolvesTheBuildAgainstTheFirstFilesDirectory() {
+        file("compose.yml", """
+            services:
+              app:
+                image: tag
+                build:
+                  context: ..
+                  dockerfile: .devcontainer/Dockerfile
+                  target: dev
+                  args:
+                    A: 1
+                    B: two
+                    UNSET:
+                  secrets: [s]
+            """);
+
+        Service service = read("compose.yml");
+
+        assertThat(service.build().context()).isEqualTo(Path.of("/ws"));
+        assertThat(service.build().dockerfile()).isEqualTo(Path.of("/ws/.devcontainer/Dockerfile"));
+        assertThat(service.build().target()).isEqualTo("dev");
+        assertThat(service.build().args()).containsExactly(Map.entry("A", "1"), Map.entry("B", "two"));
+        assertThat(service.ignored()).containsExactly("compose key build.secrets of service app");
+    }
+
+    @Test
+    void theShortFormOfBuildIsItsContext() {
+        file("compose.yml", "services: {app: {build: .}}");
+
+        assertThat(read("compose.yml").build().context()).isEqualTo(DIR);
+        assertThat(read("compose.yml").build().dockerfile()).isEqualTo(DIR.resolve("Dockerfile"));
+    }
+
+    @Test
+    void laterFilesOverrideAndAddToEarlierOnes() {
+        file("compose.yml", """
+            x-build: &build
+              context: ..
+              args: [A=1, B=1]
+            services:
+              app:
+                build:
+                  <<: *build
+            """);
+        file("sub/override.yml", """
+            services:
+              app:
+                build:
+                  dockerfile: Other
+                  args: {B: "2"}
+              extra: {image: x}
+            """);
+
+        Service service = read("compose.yml", "sub/override.yml");
+
+        assertThat(service.build().context()).isEqualTo(Path.of("/ws"));
+        assertThat(service.build().dockerfile()).isEqualTo(Path.of("/ws/Other"));
+        assertThat(service.build().args()).containsExactly(Map.entry("A", "1"), Map.entry("B", "2"));
+        assertThat(service.ignored()).containsExactly("compose service extra");
+    }
+
+    @Test
+    void followsExtendsAndIncludeRelativeToTheirOwnFiles() {
+        file("compose.yml", """
+            include: [inc/more.yml]
+            services:
+              app:
+                extends: {file: ../base/base.yml, service: base}
+            """);
+        files.put(Path.of("/ws/base/base.yml"), """
+            services:
+              base:
+                extends: root
+              root:
+                build: {context: ctx}
+            """);
+        file("inc/more.yml", "services: {app: {build: {target: t}}, side: {image: x}}");
+
+        Service service = read("compose.yml");
+
+        assertThat(service.build().context()).isEqualTo(Path.of("/ws/base/ctx"));
+        assertThat(service.build().target()).isEqualTo("t");
+        assertThat(service.ignored()).containsExactly("compose service side");
+    }
+
+    /** A pod grove has no host environment, so only the .env file beside the project sets variables. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "a:${TAG}              | a:1.2",
+        "a:$TAG                | a:1.2",
+        "a:${NOPE:-d}          | a:d",
+        "a:${NOPE-d}           | a:d",
+        "a:${EMPTY:-d}         | a:d",
+        "a:${EMPTY-d}          | a:",
+        "a:${NOPE:-${TAG}}     | a:1.2",
+        "a:${TAG:+alt}         | a:alt",
+        "a:${NOPE+alt}         | a:",
+        "a:${NOPE:?required}   | a:",
+        "a:$$TAG               | a:$TAG",
+    })
+    void interpolates(String written, String read) {
+        file(".env", "# comment\nTAG=\"1.2\"\nexport EMPTY=\n");
+        file("compose.yml", "services: {app: {image: \"" + written + "\"}}");
+
+        assertThat(read("compose.yml").image()).isEqualTo(read);
+    }
+
+    @Test
+    void readsTheOverrideTagsOfCompose() {
+        file("compose.yml", """
+            services:
+              app:
+                image: a
+                ports: !reset []
+                environment: !override {A: 1}
+            """);
+
+        assertThat(read("compose.yml").image()).isEqualTo("a");
+    }
+
+    @Test
+    void keepsAnInlineDockerfile() {
+        file("compose.yml", """
+            services:
+              app:
+                build:
+                  dockerfile_inline: |
+                    FROM alpine
+            """);
+
+        assertThat(read("compose.yml").build().inline()).isEqualTo("FROM alpine\n");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "services: {app: {command: x}}                  | neither image nor build",
+        "services: {other: {image: x}}                  | no service app",
+        "services: {app: {extends: app}}                | extends itself",
+        "services: [                                    | cannot be read",
+        "services: {app: {build: 'https://e.invalid/r'}} | neither image nor build",
+    })
+    void aBrokenProjectIsNamed(String content, String message) {
+        file("compose.yml", content);
+
+        assertThatThrownBy(() -> read("compose.yml")).hasMessageContaining(message);
+    }
+
+    @Test
+    void aMissingFileIsNamed() {
+        assertThatThrownBy(() -> read("absent.yml")).hasMessageContaining("absent.yml");
+    }
+
+    @Test
+    void theSingleContainerConfigKeepsEverythingButCompose() {
+        file("compose.yml", "services: {app: {build: {context: .., dockerfile: docker/Dockerfile, args: {A: x}}}}");
+        Service service = read("compose.yml");
+
+        JsonNode config = JsonMapper.shared().readTree(ComposeParser.singleContainerConfig("""
+            // a comment
+            {"dockerComposeFile": "compose.yml", "service": "app", "runServices": ["db"],
+             "features": {"./f": {}}, "remoteUser": "dev", "image": "ignored",}
+            """, service, DIR, service.build().dockerfile()));
+
+        assertThat(config).isEqualTo(JsonMapper.shared().readTree("""
+            {"features": {"./f": {}}, "remoteUser": "dev",
+             "build": {"context": "..", "dockerfile": "../docker/Dockerfile", "args": {"A": "x"}}}
+            """));
+    }
+
+    @Test
+    void theSingleContainerConfigOfAnImageServiceNamesIt() {
+        file("compose.yml", "services: {app: {image: alpine}}");
+
+        String config = ComposeParser.singleContainerConfig(
+            "{\"dockerComposeFile\": [\"compose.yml\"], \"service\": \"app\"}", read("compose.yml"), DIR, null);
+
+        assertThat(JsonMapper.shared().readTree(config))
+            .isEqualTo(JsonMapper.shared().readTree("{\"image\":\"alpine\"}"));
+    }
+}

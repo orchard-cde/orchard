@@ -1,6 +1,8 @@
 package dev.orchard.nursery.kubernetes;
 
 import dev.orchard.core.model.DevcontainerSeed;
+import dev.orchard.core.model.DevfileSeed;
+import dev.orchard.core.model.LifecycleCommand;
 import dev.orchard.harvest.DevcontainerParser;
 import dev.orchard.vine.ShellQuote;
 import tools.jackson.core.JacksonException;
@@ -21,6 +23,7 @@ import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * What a built image and its config ask of the grove pod: the {@code devcontainer.metadata} label
@@ -34,9 +37,13 @@ import java.util.regex.Pattern;
  * {@code "${NAME-default}"} where {@code ${containerEnv:NAME}} names a variable that neither the image
  * nor {@code containerEnv} sets, for the shell to expand.
  *
+ * <p>Nothing a pod cannot give fails a plant or reaches the pod: it is left out and named in
+ * {@code ignored}, as is a name no shell can hold.
+ *
  * @param containerUser name, number or {@code user:group}
  * @param env           the image's environment, then {@code containerEnv}
  * @param imageCommand  the image's entrypoint and command, run when not overridden
+ * @param ignored       each thing left out, with the feature that asked for it
  */
 record PodDevcontainer(
     String containerUser,
@@ -52,8 +59,11 @@ record PodDevcontainer(
     List<VolumeMount> volumeMounts,
     List<String> tmpfsMounts,
     Long shmSizeBytes,
-    List<String> imageCommand
+    List<String> imageCommand,
+    List<String> ignored
 ) {
+
+    private static final String DEVFILE_WORKSPACE = "/projects";
 
     record VolumeMount(String target, boolean readOnly) {}
 
@@ -85,44 +95,51 @@ record PodDevcontainer(
 
     static PodDevcontainer resolve(String metadataLabelJson, ImageConfig image, DevcontainerSeed seed,
                                    String devcontainerId, String defaultWorkspaceFolder) {
-        if (seed.dockerComposeFile() != null) {
-            throw unsupported("dockerComposeFile", null);
-        }
+        Set<String> ignored = new LinkedHashSet<>();
         if (Boolean.TRUE.equals(seed.privileged())) {
-            throw unsupported("privileged", null);
+            ignored.add(named("privileged", null));
         }
         if (!seed.capAdd().isEmpty()) {
-            throw unsupported("capAdd", null);
+            ignored.add(named("capAdd", null));
         }
         if (!seed.securityOpt().isEmpty()) {
-            throw unsupported("securityOpt", null);
+            ignored.add(named("securityOpt", null));
         }
         List<Entry> entries = entries(metadataLabelJson);
-        entries.forEach(PodDevcontainer::check);
+        entries.forEach(entry -> check(entry, ignored));
 
         Map<String, String> imageEnv = new LinkedHashMap<>();
         image.env().forEach(variable -> putVariable(imageEnv, variable));
 
-        String folder = seed.workspaceFolder() == null || seed.workspaceFolder().isBlank()
+        String asked = seed.workspaceFolder() == null || seed.workspaceFolder().isBlank()
             ? defaultWorkspaceFolder
             : substitute(seed.workspaceFolder(), devcontainerId, defaultWorkspaceFolder, null, imageEnv);
+        // Compose's default, and nothing can be mounted over the whole filesystem.
+        if (asked.equals("/")) {
+            ignored.add("workspaceFolder /");
+        }
+        String folder = asked.equals("/") ? defaultWorkspaceFolder : asked;
+        if (seed.workspaceMount() != null) {
+            ignored.add("workspaceMount");
+        }
         Function<String, String> beforeContainer =
             value -> substitute(value, devcontainerId, defaultWorkspaceFolder, folder, imageEnv);
 
         Map<String, String> env = new LinkedHashMap<>(imageEnv);
         for (Entry entry : entries) {
             entry.config().containerEnv().forEach((name, value) -> {
-                requireName("containerEnv", name, entry.feature());
-                env.put(name, beforeContainer.apply(value));
+                if (isName("containerEnv", name, entry.feature(), ignored)) {
+                    env.put(name, beforeContainer.apply(value));
+                }
             });
         }
-        Long shmSize = runArgs(seed.runArgs(), beforeContainer, env);
+        Long shmSize = runArgs(seed.runArgs(), beforeContainer, env, ignored);
 
         Function<String, String> inContainer =
             value -> substitute(value, devcontainerId, defaultWorkspaceFolder, folder, env);
         for (String mount : seed.mounts()) {
-            String type = mount(mountFields(inContainer.apply(mount), null), null).type();
-            requireMountType(type, null);
+            unlessUnsupported(ignored, () ->
+                requireMountType(mount(mountFields(inContainer.apply(mount), null), null).type(), null));
         }
 
         String containerUser = image.user() == null || image.user().isBlank() ? "root" : image.user();
@@ -145,13 +162,17 @@ record PodDevcontainer(
             // The raw node, not the parsed config: a null value unsets the variable.
             entry.json().path("remoteEnv").properties().forEach(variable -> {
                 String name = variable.getKey();
-                requireName("remoteEnv", name, entry.feature());
+                if (!isName("remoteEnv", name, entry.feature(), ignored)) {
+                    return;
+                }
                 if (variable.getValue().isNull()) {
                     remoteEnv.remove(name);
                     unsetEnv.add(name);
                 } else {
-                    unsetEnv.remove(name);
-                    remoteEnv.put(name, shellWord(variable.getValue().asString(), env, inContainer));
+                    unlessUnsupported(ignored, () -> {
+                        remoteEnv.put(name, shellWord(variable.getValue().asString(), env, inContainer));
+                        unsetEnv.remove(name);
+                    });
                 }
             });
             String entrypoint = entry.json().path("entrypoint").asString("");
@@ -162,35 +183,90 @@ record PodDevcontainer(
             addHook(lifecycle, Hook.UPDATE_CONTENT, entry.json().path("updateContentCommand"), inContainer);
             addHook(lifecycle, Hook.POST_CREATE, entry.json().path("postCreateCommand"), inContainer);
             addHook(lifecycle, Hook.POST_START, entry.json().path("postStartCommand"), inContainer);
-            for (JsonNode node : entry.json().path("mounts")) {
-                Map<String, String> fields = node.isString()
-                    ? mountFields(inContainer.apply(node.asString()), entry.feature())
-                    : mountFields(node, inContainer, entry.feature());
-                Mount mount = mount(fields, entry.feature());
-                // Keyed by target, so a later mount replaces an earlier one and takes its position.
-                String target = fields.get("target");
-                mounts.remove(target);
-                mounts.put(target, mount);
+            JsonNode declared = entry.json().path("mounts");
+            // Not an array was reported by check; iterating it would read an object's values as mounts.
+            for (JsonNode node : declared.isArray() ? declared : List.<JsonNode>of()) {
+                unlessUnsupported(ignored, () -> {
+                    Map<String, String> fields = node.isString()
+                        ? mountFields(inContainer.apply(node.asString()), entry.feature())
+                        : mountFields(node, inContainer, entry.feature());
+                    Mount mount = mount(fields, entry.feature());
+                    // Keyed by target, so a later mount replaces an earlier one and takes its position.
+                    String target = fields.get("target");
+                    mounts.remove(target);
+                    mounts.put(target, mount);
+                });
             }
         }
 
         List<VolumeMount> volumes = new ArrayList<>();
         List<String> tmpfs = new ArrayList<>();
-        mounts.forEach((target, mount) -> {
+        mounts.forEach((target, mount) -> unlessUnsupported(ignored, () -> {
             requireMountType(mount.type(), mount.feature());
             if (mount.type().equals("tmpfs")) {
                 tmpfs.add(target);
             } else {
                 volumes.add(new VolumeMount(target, mount.readOnly()));
             }
-        });
+        }));
 
         return new PodDevcontainer(containerUser, remoteUser != null ? remoteUser : containerUser,
             Collections.unmodifiableMap(env), Collections.unmodifiableMap(remoteEnv),
             List.copyOf(unsetEnv), folder,
             List.copyOf(entrypoints), overrideCommand, init, Collections.unmodifiableMap(lifecycle),
             List.copyOf(volumes), List.copyOf(tmpfs), shmSize,
-            List.copyOf(image.entrypointAndCmd()));
+            List.copyOf(image.entrypointAndCmd()), List.copyOf(ignored));
+    }
+
+    /**
+     * A devfile's image run as container groves run it: the image's user, the devfile's environment as
+     * written, the workspace at {@code /projects}, the image's {@code entrypoint} given
+     * {@code sleep infinity}, and post-start. The image's {@code devcontainer.metadata} is not read.
+     */
+    static PodDevcontainer devfile(ImageConfig image, List<String> entrypoint, DevfileSeed seed) {
+        Set<String> ignored = new LinkedHashSet<>();
+        Map<String, String> env = new LinkedHashMap<>();
+        image.env().forEach(variable -> putVariable(env, variable));
+        seed.containerEnv().forEach((name, value) -> {
+            if (isName("containerEnv", name, null, ignored)) {
+                env.put(name, value);
+            }
+        });
+        // The pod has the plot's size, as it has for a devcontainer.
+        if (seed.memoryLimit() != null) {
+            ignored.add("memoryLimit");
+        }
+        if (seed.cpuLimit() != null) {
+            ignored.add("cpuLimit");
+        }
+        String user = image.user() == null || image.user().isBlank() ? "root" : image.user();
+        Map<Hook, List<List<String>>> lifecycle = new EnumMap<>(Hook.class);
+        List<String> postStart = commandLines(seed.postStartCommand());
+        if (!postStart.isEmpty()) {
+            lifecycle.put(Hook.POST_START, List.of(postStart));
+        }
+        return new PodDevcontainer(user, user, Collections.unmodifiableMap(env), Map.of(), List.of(),
+            DEVFILE_WORKSPACE, List.of(), entrypoint.isEmpty(), false, Collections.unmodifiableMap(lifecycle),
+            List.of(), List.of(), null,
+            Stream.concat(entrypoint.stream(), Stream.of("sleep", "infinity")).toList(), List.copyOf(ignored));
+    }
+
+    /**
+     * A parsed lifecycle command as shell lines, those of a parallel command in no order. The parsed form
+     * keeps a string as one element, which is for the shell; more elements were an array, an argv.
+     */
+    static List<String> commandLines(LifecycleCommand command) {
+        if (command == null) {
+            return List.of();
+        }
+        List<List<String>> steps = switch (command) {
+            case LifecycleCommand.Sequential sequential -> List.of(sequential.args());
+            case LifecycleCommand.Parallel parallel -> List.copyOf(parallel.steps().values());
+        };
+        return steps.stream()
+            .filter(step -> !step.isEmpty())
+            .map(step -> step.size() == 1 ? step.getFirst() : ShellQuote.join(step))
+            .toList();
     }
 
     private static List<Entry> entries(String label) {
@@ -216,23 +292,32 @@ record PodDevcontainer(
     }
 
     /**
-     * Rejects what a pod cannot give, reading the raw JSON: the parser reads a wrong shape as empty,
-     * which would let it through.
+     * Names what a pod cannot give, reading the raw JSON: the parser reads a wrong shape as empty,
+     * which would pass without a word.
      */
-    private static void check(Entry entry) {
+    private static void check(Entry entry, Set<String> ignored) {
         JsonNode privileged = entry.json().path("privileged");
         if (isSet(privileged) && !(privileged.isBoolean() && !privileged.booleanValue())) {
-            throw unsupported("privileged", entry.feature());
+            ignored.add(named("privileged", entry.feature()));
         }
         for (String property : List.of("capAdd", "securityOpt")) {
             JsonNode node = entry.json().path(property);
             if (isSet(node) && !(node.isArray() && node.isEmpty())) {
-                throw unsupported(property, entry.feature());
+                ignored.add(named(property, entry.feature()));
             }
         }
         JsonNode mounts = entry.json().path("mounts");
         if (isSet(mounts) && !mounts.isArray()) {
-            throw unsupported("mounts (not an array)", entry.feature());
+            ignored.add(named("mounts (not an array)", entry.feature()));
+        }
+    }
+
+    /** Runs {@code step}, leaving out and naming what it finds a pod cannot take. */
+    private static void unlessUnsupported(Set<String> ignored, Runnable step) {
+        try {
+            step.run();
+        } catch (UnsupportedDevcontainerException e) {
+            ignored.add(e.getMessage());
         }
     }
 
@@ -348,6 +433,11 @@ record PodDevcontainer(
         }
     }
 
+    private static boolean isName(String property, String name, String feature, Set<String> ignored) {
+        unlessUnsupported(ignored, () -> requireName(property, name, feature));
+        return NAME.matcher(name).matches();
+    }
+
     /**
      * A {@code remoteEnv} value as one shell word. {@code ${containerEnv:NAME}} for a variable known only
      * to the running container becomes a parameter expansion; everything else is single-quoted.
@@ -382,11 +472,15 @@ record PodDevcontainer(
         return word.toString();
     }
 
-    /** Adds the {@code --env} values to {@code env} and returns the last {@code --shm-size}, if any. */
-    private static Long runArgs(List<String> runArgs, Function<String, String> substitution, Map<String, String> env) {
+    /**
+     * Adds the {@code --env} values to {@code env} and returns the last {@code --shm-size}, if any. Every
+     * other flag is ignored, with the value that follows it.
+     */
+    private static Long runArgs(List<String> runArgs, Function<String, String> substitution, Map<String, String> env,
+                                Set<String> ignored) {
         Long shmSize = null;
-        for (var args = runArgs.iterator(); args.hasNext();) {
-            String arg = args.next();
+        for (int i = 0; i < runArgs.size(); i++) {
+            String arg = runArgs.get(i);
             String flag;
             String value = null;
             if (arg.startsWith("-e") && arg.length() > 2) {
@@ -400,33 +494,38 @@ record PodDevcontainer(
                 }
             }
             if (!List.of("--env", "-e", "--shm-size").contains(flag)) {
-                throw unsupported("runArgs " + flag, null);
+                ignored.add(named("runArgs " + flag, null));
+                if (value == null && i + 1 < runArgs.size() && !runArgs.get(i + 1).startsWith("-")) {
+                    i++;
+                }
+                continue;
             }
             if (value == null) {
-                if (!args.hasNext()) {
-                    throw unsupported("runArgs " + flag + " without a value", null);
+                if (i + 1 == runArgs.size()) {
+                    ignored.add(named("runArgs " + flag + " without a value", null));
+                    continue;
                 }
-                value = args.next();
+                value = runArgs.get(++i);
             }
             value = substitution.apply(value);
             if (flag.equals("--shm-size")) {
-                shmSize = bytes(value);
-            } else if (value.indexOf('=') >= 0) {
-                requireName("runArgs " + flag, value.substring(0, value.indexOf('=')), null);
-                putVariable(env, value);
-            } else {
+                Matcher size = SIZE.matcher(value);
+                if (size.matches()) {
+                    shmSize = bytes(size);
+                } else {
+                    ignored.add(named("runArgs --shm-size " + value, null));
+                }
+            } else if (value.indexOf('=') < 0) {
                 // Docker would copy the variable from the host, and a pod has none.
-                throw unsupported("runArgs " + flag + " " + value + " without a value", null);
+                ignored.add(named("runArgs " + flag + " " + value + " without a value", null));
+            } else if (isName("runArgs " + flag, value.substring(0, value.indexOf('=')), null, ignored)) {
+                putVariable(env, value);
             }
         }
         return shmSize;
     }
 
-    private static long bytes(String size) {
-        Matcher matcher = SIZE.matcher(size);
-        if (!matcher.matches()) {
-            throw unsupported("runArgs --shm-size " + size, null);
-        }
+    private static long bytes(Matcher matcher) {
         String unit = matcher.group(2);
         int power = unit == null ? 0 : "kmgtp".indexOf(Character.toLowerCase(unit.charAt(0))) + 1;
         return (long) (Double.parseDouble(matcher.group(1)) * (1L << 10 * power));
@@ -475,9 +574,12 @@ record PodDevcontainer(
         return Objects.toString(Path.of(folder).getFileName(), "");
     }
 
+    private static String named(String property, String feature) {
+        return feature == null ? property : property + " (asked for by feature " + feature + ")";
+    }
+
     private static UnsupportedDevcontainerException unsupported(String property, String feature) {
-        String asker = feature == null ? "" : " (asked for by feature " + feature + ")";
-        return new UnsupportedDevcontainerException(property + " is not supported on Kubernetes groves" + asker);
+        return new UnsupportedDevcontainerException(named(property, feature));
     }
 
     private static UnsupportedDevcontainerException unreadable() {

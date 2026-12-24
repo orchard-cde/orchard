@@ -92,6 +92,8 @@ class KubernetesGroveProviderTest {
     private volatile String label = LABEL;
     /** Commands containing this exit 1. */
     private volatile String failing;
+    /** What the pods' files hold, by path. */
+    private final Map<String, String> files = new LinkedHashMap<>();
 
     private final FakeApiServer server = new FakeApiServer();
     private ApiClient client;
@@ -143,8 +145,10 @@ class KubernetesGroveProviderTest {
         String stdout = "";
         if (exec.command().startsWith("'sh' '/tmp/orchard/build.sh'")) {
             stdout = JsonMapper.shared().writeValueAsString(Map.of("label", label, "env", List.of("PATH=/bin"),
-                "user", "root", "entrypointAndCmd", List.of("sleep", "1"), "imageSha256", "1111",
+                "user", "root", "entrypoint", List.of(), "entrypointAndCmd", List.of("sleep", "1"), "imageSha256", "1111",
                 "workspaceSha256", "2222")) + "\n";
+        } else if (exec.command().startsWith("cat '")) {
+            stdout = files.getOrDefault(exec.command().split("'")[1], "");
         } else if (exec.command().startsWith("'sh' '/tmp/orchard/unpack.sh'")) {
             stdout = "{\"rootDirs\":[\"etc\",\"proc\",\"usr\"]}\n";
         }
@@ -663,11 +667,16 @@ class KubernetesGroveProviderTest {
     }
 
     @Test
-    void aRejectedImagePropertyStopsBeforeAnythingIsUnpacked() {
-        label = "[{\"privileged\":true}]";
+    void whatAPodCannotGiveIsLeftOutOfThePod() {
+        label = "[{\"id\":\"f:1\",\"privileged\":true,\"capAdd\":[\"SYS_ADMIN\"],"
+            + "\"securityOpt\":[\"seccomp=unconfined\"],"
+            + "\"mounts\":[\"type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock\"]}]";
 
-        assertRotsAndLeavesNoPlantPod(SEED);
-        assertThat(count("POST", "/namespaces/" + NS + "/pods")).isZero();
+        PodPlot plot = grown(provider());
+
+        assertThat(server.created("pods").toString())
+            .doesNotContain("privileged", "SYS_ADMIN", "Unconfined", "hostPath", "docker.sock");
+        assertThat(pod(plot)).isNotNull();
     }
 
     @Test
@@ -687,25 +696,107 @@ class KubernetesGroveProviderTest {
         assertThat(execs).noneMatch(e -> e.command().equals(hook("post-start")));
     }
 
-    @Test
-    void aComposeSeedIsRejectedBeforeTheBuild() {
-        assertRotsAndLeavesNoPlantPod(new DevcontainerParser()
-            .parseJson("{\"dockerComposeFile\":\"compose.yml\",\"service\":\"app\"}").orElseThrow());
-        assertThat(execs).noneMatch(e -> e.command().contains("build.sh"));
+    private static final String COMPOSE_CONFIG =
+        "{\"dockerComposeFile\":\"compose.yml\",\"service\":\"app\",\"remoteUser\":\"dev\"}";
+
+    private static DevcontainerSeed composeSeed() {
+        return new DevcontainerParser().parseJson(COMPOSE_CONFIG).orElseThrow();
     }
 
     @Test
-    void aDevfileSeedIsRejectedBeforeTheBuild() {
-        DevfileSeed devfile = new DevfileParser().parseYaml("""
+    void aComposeServiceIsBuiltFromACopyOfTheWorkspace() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        String workspace = plot.workspacePath().toString();
+        files.put(workspace + "/.devcontainer/devcontainer.json", COMPOSE_CONFIG);
+        files.put(workspace + "/.devcontainer/compose.yml",
+            "services: {app: {build: {context: .., dockerfile: Dockerfile}}, db: {image: postgres}}");
+        execs.clear();
+
+        assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
+
+        String copy = "/tmp/orchard/src/" + plot.id();
+        String config = copy + "/.devcontainer/devcontainer.json";
+        assertThat(exec("cp -a").command()).contains("cp -a '" + workspace + "' /tmp/orchard/src/");
+        assertThat(JsonMapper.shared().readTree(exec("cat > '" + config + "'").stdin()))
+            .isEqualTo(JsonMapper.shared().readTree(
+                "{\"remoteUser\":\"dev\",\"build\":{\"context\":\"..\",\"dockerfile\":\"../Dockerfile\"}}"));
+        assertThat(exec("'sh' '/tmp/orchard/build.sh'").command()).isEqualTo(
+            "'sh' '/tmp/orchard/build.sh' '" + workspace + "' '/out' '" + copy + "' '" + config + "'");
+        assertThat(execs).noneMatch(e -> e.command().contains("cat > '" + workspace));
+    }
+
+    @Test
+    void anInlineDockerfileIsWrittenToTheCopy() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        String workspace = plot.workspacePath().toString();
+        files.put(workspace + "/.devcontainer.json", COMPOSE_CONFIG);
+        files.put(workspace + "/compose.yml", "services: {app: {build: {dockerfile_inline: FROM alpine}}}");
+        execs.clear();
+
+        assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
+
+        String copy = "/tmp/orchard/src/" + plot.id();
+        assertThat(exec("cat > '" + copy + "/orchard-inline.Dockerfile'").stdin()).isEqualTo("FROM alpine");
+        assertThat(JsonMapper.shared().readTree(exec("cat > '" + copy + "/.devcontainer.json'").stdin())
+            .path("build").path("dockerfile").asString()).isEqualTo("orchard-inline.Dockerfile");
+    }
+
+    @Test
+    void aComposeServiceWithNothingToRunRots() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        files.put(plot.workspacePath() + "/.devcontainer/devcontainer.json", COMPOSE_CONFIG);
+        files.put(plot.workspacePath() + "/.devcontainer/compose.yml", "services: {app: {command: x}}");
+
+        assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.ROTTED);
+        assertThat(buildPod(plot)).isNull();
+        assertThat(execs).noneMatch(e -> e.command().contains("build.sh"));
+    }
+
+    private static DevfileSeed devfileSeed() {
+        return new DevfileParser().parseYaml("""
             schemaVersion: 2.2.0
             components:
-              - name: dev
+              - name: tools
                 container:
                   image: alpine
+                  env: [{name: A, value: "1"}]
+            commands:
+              - id: before
+                exec: {component: tools, commandLine: make prepare}
+              - id: after
+                exec: {component: tools, commandLine: make serve}
+            events:
+              preStart: [before]
+              postStart: [after]
             """).orElseThrow();
+    }
 
-        assertRotsAndLeavesNoPlantPod(devfile);
-        assertThat(execs).noneMatch(e -> e.command().contains("build.sh"));
+    @Test
+    void aDevfileIsBuiltFromAConfigOutsideTheWorkspace() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        String workspace = plot.workspacePath().toString();
+        execs.clear();
+
+        Fruit fruit = grow(provider, plot, devfileSeed());
+
+        assertThat(fruit.state()).isEqualTo(FruitState.RIPE);
+        assertThat(fruit.workspaceFolder()).isEqualTo("/projects");
+        assertThat(fruit.remoteUser()).isNull();
+        assertThat(exec("cat > '/tmp/orchard/initialize'").stdin()).contains("make prepare");
+        assertThat(exec("cat > '/tmp/orchard/devcontainer.json'").stdin()).isEqualTo("{\"image\":\"alpine\"}");
+        assertThat(exec("'sh' '/tmp/orchard/build.sh'").command()).isEqualTo("'sh' '/tmp/orchard/build.sh' '"
+            + workspace + "' '/out' '" + workspace + "' '/tmp/orchard/devcontainer.json'");
+        List<String> commands = execs.stream().map(FakeApiServer.Exec::command).toList();
+        assertThat(commands.indexOf(logged("'/tmp/orchard/initialize'", "/tmp/orchard/initialize.log")))
+            .isLessThan(commands.indexOf(exec("'sh' '/tmp/orchard/build.sh'").command()));
+        assertThat(installed("post-start")).isEqualTo("#!/bin/sh\nset -e\n" + inPod("make serve") + "\n");
+        assertThat(commands).contains(hook("post-start")).noneMatch(c -> c.contains("cat > '" + workspace));
+        assertThat(pod(plot).getSpec().getContainers().getFirst().getVolumeMounts())
+            .anyMatch(m -> m.getMountPath().equals("/projects") && m.getSubPath().equals("workspace"));
     }
 
     @Test

@@ -2,7 +2,7 @@
 # Makes /srv/fixture.git from /fixture, one branch per directory, and serves it.
 set -eu
 git init -q --bare /srv/fixture.git
-for branch in main dind; do
+for branch in main dind compose devfile; do
     mkdir -p "/tmp/$branch"
     # -L: a ConfigMap's files are links.
     cp -RL "/fixture/$branch/." "/tmp/$branch"

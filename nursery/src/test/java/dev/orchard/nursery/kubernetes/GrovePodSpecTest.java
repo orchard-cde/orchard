@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
@@ -264,8 +265,12 @@ class GrovePodSpecTest {
 
         assertThat(grove.getCommand()).containsExactly("/bin/sh", "-c", """
             trap "exit 0" 15
+            (
             /init-a
+            )
+            (
             /init-b
+            )
             exec "$$@"
             while sleep 1 & wait $$!; do :; done""", "-");
         assertThat(grove.getArgs()).isEmpty();
@@ -316,5 +321,20 @@ class GrovePodSpecTest {
         V1Pod pod = GrovePodSpec.grovePod(PLOT, devcontainer("[{\"init\":true}]"), List.of());
 
         assertThat(pod.getSpec().getShareProcessNamespace()).isTrue();
+    }
+
+    /** A feature's entrypoint needs privileges a pod does not have, and the grove must still run. */
+    @ParameterizedTest
+    @ValueSource(strings = {"exit 1", "set -e; false", "exec /nonexistent", ". /nonexistent", "false"})
+    void aFailingEntrypointDoesNotStopTheGrove(String entrypoint) throws Exception {
+        List<String> command = only(GrovePodSpec.grovePod(PLOT,
+            devcontainer("[{\"entrypoint\":\"" + entrypoint + "\"},{\"entrypoint\":\"echo second\"}]"),
+            List.of("usr"))).getCommand();
+        // The script as Kubernetes hands it to the shell, with a command that ends in place of the loop.
+        Process process = new ProcessBuilder("sh", "-c", command.get(2).replace("$$", "$"), "-", "echo", "up")
+            .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+
+        assertThat(new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8)).isEqualTo("second\nup\n");
+        assertThat(process.waitFor()).isZero();
     }
 }

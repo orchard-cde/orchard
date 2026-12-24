@@ -1,6 +1,9 @@
 package dev.orchard.nursery.kubernetes;
 
 import dev.orchard.core.model.DevcontainerSeed;
+import dev.orchard.core.model.DevfileSeed;
+import dev.orchard.core.model.LifecycleCommand;
+import dev.orchard.core.model.Seed;
 import dev.orchard.nursery.kubernetes.PodDevcontainer.Hook;
 import dev.orchard.nursery.kubernetes.PodDevcontainer.ImageConfig;
 import dev.orchard.nursery.kubernetes.PodDevcontainer.VolumeMount;
@@ -110,12 +113,21 @@ class PodDevcontainerTest {
         assertNull(resolved.shmSizeBytes());
     }
 
+    /** The resolved config of a plant that had to ignore something. */
+    private static PodDevcontainer ignoring(String label, DevcontainerSeed seed) {
+        return PodDevcontainer.resolve(label, IMAGE, seed, "id1", FOLDER);
+    }
+
+    private static List<String> ignored(String label, DevcontainerSeed seed) {
+        return ignoring(label, seed).ignored();
+    }
+
     @Test
     void namesTheFeatureThatAsksForPrivileged() throws IOException {
-        String message = rejection(resource("metadata-privileged-feature.json"), seed().build());
+        List<String> ignored = ignored(resource("metadata-privileged-feature.json"), seed().build());
 
-        assertTrue(message.contains("privileged"), message);
-        assertTrue(message.contains("./dind"), message);
+        assertTrue(ignored.stream().anyMatch(i -> i.startsWith("privileged") && i.contains("./dind")),
+            ignored.toString());
     }
 
     @ParameterizedTest
@@ -127,34 +139,77 @@ class PodDevcontainerTest {
         "mounts      | {\"mounts\":[{\"type\":\"bind\",\"source\":\"/a\",\"target\":\"/b\"}]}",
         "mounts      | {\"mounts\":[\"type=volume,source=a\"]}",
     })
-    void rejectsByPropertyName(String property, String entry) {
-        String message = rejection("[" + entry + "]", seed().build());
+    void ignoresByPropertyName(String property, String entry) {
+        PodDevcontainer resolved = ignoring("[" + entry + "]", seed().build());
 
-        assertTrue(message.startsWith(property), message);
-        assertFalse(message.contains("feature"), message);
+        assertEquals(1, resolved.ignored().size(), resolved.ignored().toString());
+        assertTrue(resolved.ignored().getFirst().startsWith(property), resolved.ignored().toString());
+        assertFalse(resolved.ignored().getFirst().contains("feature"));
+        assertTrue(resolved.volumeMounts().isEmpty());
     }
 
     @Test
-    void namesTheFeatureThatAsksForABindMount() {
-        String message = rejection(
-            "[{\"id\":\"f:1\",\"mounts\":[\"type=bind,source=/a,target=/b\"]}]", seed().build());
+    void namesTheFeatureThatAsksForABindMountAndKeepsItsVolumes() {
+        PodDevcontainer resolved = ignoring(
+            "[{\"id\":\"f:1\",\"mounts\":[\"type=bind,source=/a,target=/b\",\"target=/c\"]}]", seed().build());
 
-        assertTrue(message.contains("feature f:1"), message);
+        assertEquals(List.of("mounts (type bind) (asked for by feature f:1)"), resolved.ignored());
+        assertEquals(List.of("/c"), targets(resolved));
+    }
+
+    /** The label's last entry repeats devcontainer.json, which must not be reported twice. */
+    @Test
+    void namesEachThingOnce() {
+        String bind = "type=bind,source=/,target=/h";
+        List<String> ignored = ignored(
+            "[{\"privileged\":true,\"mounts\":[\"" + bind + "\"]}]",
+            seed().privileged(true).mounts(List.of(bind)).build());
+
+        assertEquals(List.of("privileged", "mounts (type bind)"), ignored);
     }
 
     @Test
-    void rejectsCompose() {
-        String message = rejection("[]", seed().dockerComposeFiles(List.of("compose.yml")).build());
+    void ignoresAWorkspaceMountAndAWorkspaceAtTheRoot() {
+        PodDevcontainer resolved = ignoring("[]",
+            seed().workspaceMount("source=/a,target=/b,type=bind").workspaceFolder("/").build());
 
-        assertTrue(message.startsWith("dockerComposeFile"), message);
+        assertEquals(FOLDER, resolved.workspaceFolder());
+        assertEquals(List.of("workspaceFolder /", "workspaceMount"), resolved.ignored());
+    }
+
+    @Test
+    void acceptsCompose() {
+        assertTrue(ignored("[]", seed().dockerComposeFiles(List.of("compose.yml")).service("app").build()).isEmpty());
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"--network=host", "--privileged", "--env=ONLY_A_NAME", "--shm-size=lots", "-e"})
-    void rejectsRunArgs(String arg) {
-        String message = rejection("[]", seed().runArgs(List.of(arg)).build());
+    @CsvSource(delimiter = '|', value = {
+        "--network=host        | runArgs --network",
+        "--network host        | runArgs --network",
+        "--privileged          | runArgs --privileged",
+        "--env=ONLY_A_NAME     | runArgs --env ONLY_A_NAME without a value",
+        "--shm-size=lots       | runArgs --shm-size lots",
+        "-e                    | runArgs -e without a value",
+        "--env=A.B=1           | runArgs --env (name 'A.B')",
+        "-e1A=1                | runArgs -e (name '1A')",
+    })
+    void ignoresRunArgs(String args, String name) {
+        DevcontainerSeed seed = seed().runArgs(List.of(args.split(" "))).build();
 
-        assertTrue(message.startsWith("runArgs"), message);
+        PodDevcontainer resolved = ignoring("[]", seed);
+
+        assertEquals(List.of(name), resolved.ignored());
+        assertEquals(Map.of("PATH", "/usr/bin", "LANG", "C"), resolved.env());
+    }
+
+    @Test
+    void keepsTheRunArgsAroundAnIgnoredOne() {
+        PodDevcontainer resolved = ignoring("[]", seed().runArgs(List.of(
+            "--cap-add", "SYS_PTRACE", "--env", "A=1", "--init", "-v", "/a:/b", "--shm-size=1k")).build());
+
+        assertEquals("1", resolved.env().get("A"));
+        assertEquals(1024L, resolved.shmSizeBytes());
+        assertEquals(List.of("runArgs --cap-add", "runArgs --init", "runArgs -v"), resolved.ignored());
     }
 
     @Test
@@ -288,7 +343,7 @@ class PodDevcontainerTest {
             "securityOpt", seed().securityOpt(List.of("seccomp=unconfined")).build(),
             "mounts", seed().mounts(List.of("type=bind,source=/,target=/h")).build());
 
-        seeds.forEach((property, seed) -> assertTrue(rejection("[]", seed).startsWith(property), property));
+        seeds.forEach((property, seed) -> assertTrue(ignored("[]", seed).getFirst().startsWith(property), property));
     }
 
     @ParameterizedTest
@@ -303,10 +358,12 @@ class PodDevcontainerTest {
         "mounts      | {\"mounts\":{\"type\":\"bind\",\"source\":\"/\",\"target\":\"/h\"}}",
         "mounts      | {\"mounts\":[3]}",
     })
-    void rejectsWrongShapes(String property, String entry) {
-        String message = rejection("[" + entry + "]", seed().build());
+    void ignoresWrongShapes(String property, String entry) {
+        PodDevcontainer resolved = ignoring("[" + entry + "]", seed().build());
 
-        assertTrue(message.startsWith(property), message);
+        assertEquals(1, resolved.ignored().size(), resolved.ignored().toString());
+        assertTrue(resolved.ignored().getFirst().startsWith(property), resolved.ignored().toString());
+        assertTrue(resolved.volumeMounts().isEmpty());
     }
 
     @Test
@@ -330,10 +387,11 @@ class PodDevcontainerTest {
         "\"target=/h,bind-propagation=shared\"",
         "{\"target\":\"/h\",\"dst\":\"/i\"}",
     })
-    void rejectsAMountItCannotReadForCertain(String mount) {
-        String message = rejection("[{\"mounts\":[" + mount + "]}]", seed().build());
+    void ignoresAMountItCannotReadForCertain(String mount) {
+        PodDevcontainer resolved = ignoring("[{\"mounts\":[" + mount + "]}]", seed().build());
 
-        assertTrue(message.startsWith("mounts"), message);
+        assertTrue(resolved.ignored().getFirst().startsWith("mounts"), resolved.ignored().toString());
+        assertTrue(resolved.volumeMounts().isEmpty());
     }
 
     @Test
@@ -384,22 +442,58 @@ class PodDevcontainerTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-        "containerEnv | {\"containerEnv\":{\"A;id\":\"1\"}}",
+        "containerEnv | {\"containerEnv\":{\"A;id\":\"1\",\"OK\":\"1\"}}",
         "remoteEnv    | {\"remoteEnv\":{\"$(id)\":\"1\"}}",
         "remoteEnv    | {\"remoteEnv\":{\"a b\":null}}",
         "remoteEnv    | {\"remoteEnv\":{\"A\":\"${containerEnv:x;id}\"}}",
     })
-    void rejectsNamesAShellCannotHold(String property, String entry) {
-        String message = rejection("[" + entry + "]", seed().build());
+    void ignoresNamesAShellCannotHold(String property, String entry) {
+        PodDevcontainer resolved = ignoring("[" + entry + "]", seed().build());
 
-        assertTrue(message.startsWith(property), message);
+        assertTrue(resolved.ignored().getFirst().startsWith(property), resolved.ignored().toString());
+        assertTrue(resolved.remoteEnv().isEmpty() && resolved.unsetEnv().isEmpty());
+        assertFalse(resolved.env().containsKey("A;id"));
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"--env=A B=1", "-e1A=1", "--env=A.B=1"})
-    void rejectsRunArgsNamesAShellCannotHold(String arg) {
-        String message = rejection("[]", seed().runArgs(List.of(arg)).build());
+    private static PodDevcontainer devfile(String user, List<String> entrypoint, DevfileSeed seed) {
+        return PodDevcontainer.devfile(new ImageConfig(List.of("PATH=/usr/bin", "A=image"), user, List.of()),
+            entrypoint, seed);
+    }
 
-        assertTrue(message.startsWith("runArgs"), message);
+    @Test
+    void aDevfileRunsItsImageInProjectsAsContainerGrovesDo() {
+        PodDevcontainer resolved = devfile("dev", List.of(), Seed.devfile().image("i")
+            .containerEnv(Map.of("A", "${literal}", "B", "2"))
+            .preStartCommand(new LifecycleCommand.Sequential(List.of("before")))
+            .postStartCommand(new LifecycleCommand.Sequential(List.of("make serve && echo up")))
+            .build());
+
+        assertEquals("/projects", resolved.workspaceFolder());
+        assertEquals("dev", resolved.containerUser());
+        assertEquals("dev", resolved.remoteUser());
+        assertEquals(Map.of("PATH", "/usr/bin", "A", "${literal}", "B", "2"), resolved.env());
+        assertEquals(List.of(List.of("make serve && echo up")), resolved.hooks(Hook.POST_START));
+        assertTrue(resolved.hooks(Hook.ON_CREATE).isEmpty());
+        assertTrue(resolved.overrideCommand());
+        assertTrue(resolved.ignored().isEmpty());
+    }
+
+    /** As {@code docker run <image> sleep infinity}. */
+    @Test
+    void aDevfileImagesEntrypointRuns() {
+        PodDevcontainer resolved = devfile("", List.of("/entry.sh"), Seed.devfile().image("i").build());
+
+        assertEquals("root", resolved.containerUser());
+        assertFalse(resolved.overrideCommand());
+        assertEquals(List.of("/entry.sh", "sleep", "infinity"), resolved.imageCommand());
+    }
+
+    @Test
+    void aDevfilesLimitsAndUnusableNamesAreIgnored() {
+        PodDevcontainer resolved = devfile("", List.of(), Seed.devfile().image("i")
+            .memoryLimit("1Gi").cpuLimit("1").containerEnv(Map.of("a.b", "1")).build());
+
+        assertEquals(List.of("containerEnv (name 'a.b')", "memoryLimit", "cpuLimit"), resolved.ignored());
+        assertFalse(resolved.env().containsKey("a.b"));
     }
 }

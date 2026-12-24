@@ -13,6 +13,8 @@ import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.SeedlingSpec;
+import dev.orchard.harvest.ComposeParser;
+import dev.orchard.harvest.DevcontainerParser;
 import dev.orchard.nursery.AbstractGroveProvider;
 import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.DevcontainerCliConfig;
@@ -52,6 +54,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -114,8 +117,12 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     /** What {@code build.sh} prints. */
-    private record Build(String label, List<String> env, String user, List<String> entrypointAndCmd,
-                         String imageSha256, String workspaceSha256) {
+    private record Build(String label, List<String> env, String user, List<String> entrypoint,
+                         List<String> entrypointAndCmd, String imageSha256, String workspaceSha256) {
+
+        PodDevcontainer.ImageConfig image() {
+            return new PodDevcontainer.ImageConfig(env, user, entrypointAndCmd);
+        }
     }
 
     /** What {@code unpack.sh} prints. */
@@ -255,24 +262,32 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     private Fruit grow(PodPlot plot, Fruit fruit) throws Exception {
-        if (fruit.seed() instanceof DevfileSeed) {
-            throw new UnsupportedDevcontainerException("devfile seeds are not supported on Kubernetes groves");
-        }
-        DevcontainerSeed seed = (DevcontainerSeed) fruit.seed();
-        // Checked before the build, which would fail on it first: there is no engine to run compose.
-        if (seed.dockerComposeFile() != null) {
-            throw new UnsupportedDevcontainerException("dockerComposeFile is not supported on Kubernetes groves");
-        }
         String workspace = workspacePathFor(plot);
         CommandRunner builder = runner(buildRef(plot));
-        if (seed.initializeCommand() != null) {
-            initialize(builder, workspace, seed.initializeCommand());
+        Build build;
+        PodDevcontainer devcontainer;
+        // The user a grove's commands are recorded to run as; container groves record none for a devfile.
+        String remoteUser;
+        switch (fruit.seed()) {
+            case DevfileSeed seed -> {
+                build = buildDevfile(builder, workspace, seed);
+                devcontainer = PodDevcontainer.devfile(build.image(), build.entrypoint(), seed);
+                remoteUser = null;
+            }
+            case DevcontainerSeed seed -> {
+                if (seed.initializeCommand() != null) {
+                    initialize(builder, workspace, seed.initializeCommand());
+                }
+                build = seed.dockerComposeFile() == null
+                    ? build(builder, workspace)
+                    : buildComposeService(plot, builder, workspace, seed);
+                devcontainer = PodDevcontainer.resolve(build.label(), build.image(), seed, plot.id().toString(),
+                    "/workspaces/" + plot.id());
+                remoteUser = devcontainer.remoteUser();
+            }
+            default -> throw new IllegalArgumentException("unknown seed " + fruit.seed().getClass());
         }
-        Build build = JsonMapper.shared().readValue(
-            runScript(builder, "build.sh", null, LONG_TIMEOUT_SECONDS, workspace, "/out"), Build.class);
-        PodDevcontainer devcontainer = PodDevcontainer.resolve(build.label(),
-            new PodDevcontainer.ImageConfig(build.env(), build.user(), build.entrypointAndCmd()), seed,
-            plot.id().toString(), "/workspaces/" + plot.id());
+        devcontainer.ignored().forEach(what -> ignoring(plot, what));
         List<String> rootDirs = unpack(plot, builder, build, devcontainer);
         deletePod(buildRef(plot));
         deletePod(unpackRef(plot));
@@ -290,24 +305,86 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         }
         grove.execute(runHook(PodDevcontainer.Hook.POST_START), LONG_TIMEOUT_SECONDS);
         return fruit.withContainerDetails(plot.podName(), List.of())
-            .withRemoteEnv(devcontainer.workspaceFolder(), devcontainer.remoteUser())
+            .withRemoteEnv(devcontainer.workspaceFolder(), remoteUser)
             .withState(FruitState.RIPE);
     }
 
-    /** Runs {@code initializeCommand} where the workspace is cloned, as the CLI does on its host. */
+    private static void ignoring(PodPlot plot, String what) {
+        log.warn("Ignoring {} for plot {}: not supported on Kubernetes groves", what, plot.id());
+    }
+
+    /** Builds with the config the CLI finds in {@code workspace}. */
+    private Build build(CommandRunner builder, String workspace, String... sourceAndConfig)
+            throws IOException, InterruptedException {
+        List<String> arguments = new ArrayList<>(List.of(workspace, "/out"));
+        arguments.addAll(List.of(sourceAndConfig));
+        return JsonMapper.shared().readValue(runScript(builder, "build.sh", null, LONG_TIMEOUT_SECONDS,
+            arguments.toArray(String[]::new)), Build.class);
+    }
+
+    /** Runs {@code preStart} and builds the devfile's image, with a config kept outside the workspace. */
+    private Build buildDevfile(CommandRunner builder, String workspace, DevfileSeed seed)
+            throws IOException, InterruptedException {
+        if (seed.image() == null || seed.image().isBlank()) {
+            throw new IllegalArgumentException("the devfile's container component has no image");
+        }
+        if (seed.preStartCommand() != null) {
+            initialize(builder, workspace, seed.preStartCommand());
+        }
+        upload(builder, "devcontainer.json",
+            JsonMapper.shared().writeValueAsBytes(Map.of("image", seed.image())));
+        return build(builder, workspace, workspace, SCRIPTS + "/devcontainer.json");
+    }
+
+    /**
+     * Builds the image of the compose service devcontainer.json names, as a single container: from a copy of
+     * the workspace whose config has the service's image or build in place of compose.
+     */
+    private Build buildComposeService(PodPlot plot, CommandRunner builder, String workspace, DevcontainerSeed seed)
+            throws IOException, InterruptedException {
+        Path root = Path.of(workspace);
+        DevcontainerParser parser = new DevcontainerParser();
+        // Trellis writes a config beside a repository's .devcontainer.json, so the first one may not be it.
+        for (String name : List.of(".devcontainer/devcontainer.json", ".devcontainer.json")) {
+            Path config = root.resolve(name);
+            String content = builder.readFile(config.toString()).orElse(null);
+            if (content == null || parser.parseJson(content).map(DevcontainerSeed::dockerComposeFile).isEmpty()) {
+                continue;
+            }
+            Path directory = config.getParent();
+            ComposeParser.Service service = ComposeParser.service(seed.dockerComposeFiles().stream()
+                    .map(file -> directory.resolve(file.replace("${localWorkspaceFolder}", workspace)).normalize())
+                    .toList(),
+                seed.service(), file -> builder.readFile(file.toString()));
+            service.ignored().forEach(what -> ignoring(plot, what));
+
+            Path source = Path.of(SCRIPTS, "src", root.getFileName().toString());
+            builder.execute("rm -rf " + SCRIPTS + "/src && mkdir -p " + SCRIPTS + "/src && cp -a "
+                + ShellQuote.quote(workspace) + " " + SCRIPTS + "/src/", LONG_TIMEOUT_SECONDS);
+            Path copy = source.resolve(name);
+            Path dockerfile = null;
+            if (service.build() != null) {
+                dockerfile = service.build().dockerfile();
+                if (service.build().inline() != null) {
+                    dockerfile = directory.resolve("orchard-inline.Dockerfile");
+                    write(builder, source.resolve(root.relativize(dockerfile)).toString(), "644",
+                        service.build().inline().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            write(builder, copy.toString(), "644", ComposeParser.singleContainerConfig(content, service, directory,
+                dockerfile).getBytes(StandardCharsets.UTF_8));
+            return build(builder, workspace, source.toString(), copy.toString());
+        }
+        throw new IllegalStateException("no devcontainer.json in the workspace names a compose file");
+    }
+
+    /** Runs {@code initializeCommand} or a devfile's {@code preStart} where the workspace is cloned, as the CLI does on its host. */
     private void initialize(CommandRunner builder, String workspace, LifecycleCommand command)
             throws IOException, InterruptedException {
-        List<List<String>> steps = switch (command) {
-            case LifecycleCommand.Sequential sequential -> List.of(sequential.args());
-            case LifecycleCommand.Parallel parallel -> List.copyOf(parallel.steps().values());
-        };
         StringBuilder script = new StringBuilder("cd ").append(ShellQuote.quote(workspace))
             .append(" || exit\n");
-        // A subshell each, so that one step's cd or exit leaves the others alone. The parsed command
-        // keeps a string as one element, which is for the shell; more elements were an array, an argv.
-        steps.stream()
-            .filter(step -> !step.isEmpty())
-            .map(step -> step.size() == 1 ? step.getFirst() : ShellQuote.join(step))
+        // A subshell each, so that one step's cd or exit leaves the others alone.
+        PodDevcontainer.commandLines(command)
             .forEach(line -> script.append("(\n").append(line).append("\n) || exit\n"));
         String path = upload(builder, "initialize", script.toString().getBytes(StandardCharsets.UTF_8));
         builder.execute(logged(path, ShellQuote.quote(SCRIPTS + "/initialize.log")), LONG_TIMEOUT_SECONDS);

@@ -64,7 +64,7 @@ path looks like two modules but is one. `integration-tests/` also exists, holdin
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
-- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one unprivileged pod per grove that is the dev container, on a volume holding its filesystem; images are built in a build pod with no registry; no `privileged`, compose or `docker-in-docker`; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
+- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one unprivileged pod per grove that is the dev container, on a volume holding its filesystem; images are built in a build pod with no registry; nothing is `privileged`, and what a devcontainer asks that a pod cannot give is ignored with a warning; a compose devcontainer is built from its one service; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
 
 ## Key Patterns
 

@@ -206,30 +206,101 @@ class KubernetesGroveE2ETest {
 
     @Test
     @Timeout(value = 30, unit = TimeUnit.MINUTES)
-    void dockerInDockerIsBlightedByNameWithoutAPrivilegedPod(CapturedOutput output) throws Exception {
+    void dockerInDockerFlourishesUnprivilegedAndSurvivesARestart(CapturedOutput output) throws Exception {
+        inGrove("dind", (groves, cluster, groveId, provider) -> {
+            assertThat(output.getAll()).as("trellis log: each thing ignored, and who asked for it").contains(
+                "Ignoring privileged (asked for by feature ghcr.io/devcontainers/features/docker-in-docker",
+                "Ignoring capAdd for plot", "Ignoring securityOpt for plot",
+                "Ignoring mounts (type bind) for plot", "Ignoring runArgs --network for plot");
+            assertUnprivileged(cluster, groveId);
+            PodPlot plot = podPlot(groveId, PlotState.ROOTED);
+            assertThat(provider.vine(plot).commands().execute("cat \"$HOME/lifecycle\"")).isEqualTo("post-start\n");
+
+            groves.stopAndAwaitDormant(groveId);
+            groves.start(groveId);
+            groves.awaitRooted(groveId, "start");
+
+            assertUnprivileged(cluster, groveId);
+            assertThat(provider.vine(plot).commands().execute("cat \"$HOME/lifecycle\""))
+                .as("start: post-start again").isEqualTo("post-start\npost-start\n");
+        });
+    }
+
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.MINUTES)
+    void aComposeServiceIsBuiltAsASingleContainer(CapturedOutput output) throws Exception {
+        inGrove("compose", (groves, cluster, groveId, provider) -> {
+            assertThat(output.getAll()).as("trellis log: the rest of the project is named").contains(
+                "Ignoring compose service db", "Ignoring compose key volumes of service app",
+                "Ignoring compose key command of service app", "Ignoring compose key depends_on of service app");
+            assertThat(pods(cluster, groveId)).as("one pod: no sidecar").hasSize(1);
+            PodPlot plot = podPlot(groveId, PlotState.ROOTED);
+            CommandRunner enter = provider.vine(plot).commands();
+            assertThat(enter.execute("id -un; pwd; echo \"$E2E_CONTAINER_ENV\"").lines())
+                .as("remoteUser, workspaceFolder and containerEnv")
+                .containsExactly("vscode", "/workspaces/project", "from-container-env");
+            assertThat(enter.execute("cat /etc/orchard-e2e-compose /etc/orchard-e2e-feature").lines())
+                .as("the service's build with its args and target, and the feature")
+                .containsExactly("from-dot-env", "installed");
+            assertThat(enter.execute("git status --porcelain").trim()).as("the workspace is as cloned").isEmpty();
+        });
+    }
+
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.MINUTES)
+    void aDevfileGroveRunsItsImageInProjects() throws Exception {
+        inGrove("devfile", (groves, cluster, groveId, provider) -> {
+            PodPlot plot = podPlot(groveId, PlotState.ROOTED);
+            CommandRunner enter = provider.vine(plot).commands();
+            assertThat(fruit(groveId).workspaceFolder()).isEqualTo("/projects");
+            assertThat(enter.execute("pwd; echo \"$E2E_DEVFILE_ENV\"; cat prepared \"$HOME/lifecycle\"").lines())
+                .as("folder, env, preStart and postStart")
+                .containsExactly("/projects", "from-devfile", "prepared", "post-start");
+            assertThat(enter.execute("git status --porcelain").lines())
+                .as("only preStart's file is new in the workspace").containsExactly("?? prepared");
+
+            groves.stopAndAwaitDormant(groveId);
+            groves.start(groveId);
+            groves.awaitRooted(groveId, "start");
+
+            assertThat(enter.execute("cat \"$HOME/lifecycle\"")).as("start: postStart again")
+                .isEqualTo("post-start\npost-start\n");
+        });
+    }
+
+    private interface GroveCheck {
+        void check(GroveClient groves, CoreV1Api cluster, UUID groveId, GroveProvider provider) throws Exception;
+    }
+
+    /** Plants the fixture's {@code branch}, checks the flourishing grove and clears it. */
+    private void inGrove(String branch, GroveCheck check) throws Exception {
         GroveClient groves = new GroveClient("http://localhost:" + port);
         try (var cluster = new Cluster(); var watch = cluster.watchPods()) {
-            createProvider(groves);
-            UUID groveId = groves.plant(FIXTURE_URL, "dind", providerName);
+            UUID providerId = createProvider(groves);
+            UUID groveId = groves.plant(FIXTURE_URL, branch, providerName);
             try {
-                await().atMost(GROVE_FLOURISHING_TIMEOUT).pollInterval(POLL_INTERVAL)
-                    .failFast("the grove flourished", () -> groves.get(groveId).state() == GroveState.FLOURISHING)
-                    .untilAsserted(() -> assertThat(groves.get(groveId).state()).as("grove state")
-                        .isEqualTo(GroveState.BLIGHTED));
-                assertThat(output.getAll()).as("trellis log: the property and who asked for it")
-                    .contains("privileged is not supported on Kubernetes groves (asked for by feature "
-                        + "ghcr.io/devcontainers/features/docker-in-docker");
-                assertThat(pods(cluster.api, groveId)).as("blighted: no grove or unpack pod left").isEmpty();
-                assertThat(buildPods(cluster.api, groveId)).as("blighted: no build pod left").isEmpty();
-
+                groves.awaitRooted(groveId, branch);
+                check.check(groves, cluster.api, groveId, providers.provider(providerId));
                 groves.clearAndAwaitCleared(groveId);
                 assertThat(buildPods(cluster.api, groveId)).as("clear: no build pod").isEmpty();
                 assertThat(claims(cluster.api, groveId)).as("clear: no claim").isEmpty();
             } finally {
                 groves.clearQuietly(groveId);
             }
-            watch.assertNonePrivileged("build");
+            watch.assertNonePrivileged("build", "unpack", "grove");
         }
+    }
+
+    /** The grove pod has nothing the devcontainer asked for. */
+    private static void assertUnprivileged(CoreV1Api cluster, UUID groveId) throws ApiException {
+        List<V1Pod> found = pods(cluster, groveId);
+        assertThat(found).as("grove pod").hasSize(1);
+        var spec = found.getFirst().getSpec();
+        var security = spec.getContainers().getFirst().getSecurityContext();
+        assertThat(security.getPrivileged()).as("privileged").isNull();
+        assertThat(security.getCapabilities()).as("capabilities").isNull();
+        assertThat(security.getSeccompProfile().getType()).as("seccomp").isEqualTo("RuntimeDefault");
+        assertThat(spec.getVolumes()).as("volumes").allMatch(volume -> volume.getHostPath() == null);
     }
 
     private UUID createProvider(GroveClient groves) {

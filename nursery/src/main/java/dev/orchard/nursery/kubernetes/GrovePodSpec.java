@@ -179,7 +179,8 @@ final class GrovePodSpec {
     /** As the devcontainer CLI starts a container ({@code singleContainer.ts}). */
     private static List<String> groveCommand(PodDevcontainer devcontainer) {
         StringBuilder script = new StringBuilder("trap \"exit 0\" 15\n");
-        devcontainer.entrypoints().forEach(entrypoint -> script.append(entrypoint).append('\n'));
+        // A subshell each: a feature's entrypoint may need privileges, and its failing must not end this shell.
+        devcontainer.entrypoints().forEach(entrypoint -> script.append("(\n").append(entrypoint).append("\n)\n"));
         script.append("exec \"$@\"\nwhile sleep 1 & wait $!; do :; done");
 
         List<String> command = new ArrayList<>();

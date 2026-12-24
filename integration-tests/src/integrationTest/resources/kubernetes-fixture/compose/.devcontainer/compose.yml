@@ -1,0 +1,14 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: .devcontainer/Dockerfile
+      target: dev
+      args:
+        GREETING: ${GREETING:-unset}
+    volumes:
+      - ..:/workspaces/project:cached
+    command: sleep infinity
+    depends_on: [db]
+  db:
+    image: postgres:16
