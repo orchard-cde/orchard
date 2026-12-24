@@ -1,6 +1,6 @@
 #!/bin/sh
-# Prepares the cluster KubernetesGroveE2ETest runs against: a kind cluster with the grove host image loaded.
-# Safe to run again; the cluster is reused and the image rebuilt and reloaded.
+# Prepares the cluster KubernetesGroveE2ETest runs against: a kind cluster.
+# Safe to run again; the cluster is reused.
 #
 #   ORCHARD_KIND_CLUSTER     cluster name (default orchard-e2e)
 #   ORCHARD_E2E_KUBECONFIG   kubeconfig written for the test (default ~/.kube/orchard-e2e.config)
@@ -12,8 +12,6 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cluster=${ORCHARD_KIND_CLUSTER:-orchard-e2e}
 kubeconfig=${ORCHARD_E2E_KUBECONFIG:-$HOME/.kube/orchard-e2e.config}
-namespace=orchard-groves
-image=localhost/orchard-grove-host:e2e
 
 engine=${CONTAINER_ENGINE:-}
 if [ -z "$engine" ]; then
@@ -64,11 +62,25 @@ if ! kubectl --kubeconfig "$kubeconfig" -n kube-system rollout status deployment
     exit 1
 fi
 
-"$engine" build -t "$image" "$root/grove-host"
-"$engine" save -o "$work/grove-host.tar" "$image"
-kind_cmd load image-archive "$work/grove-host.tar" --name "$cluster"
+# A rootless engine gives the node too few user ids for the ranges in BuildKit's /etc/subuid, so such a
+# node gets the same image with ranges that fit in 65536 ids, under the name the build pods ask for.
+# The engine's own copy of that name is left alone.
+# shellcheck disable=SC2016 # awk's fields, not the shell's
+if ! "$engine" exec "$cluster-control-plane" \
+        awk '$1 <= 100000 && $1 + $3 >= 165536 { ok = 1 } END { exit !ok }' /proc/self/uid_map; then
+    buildkit=docker.io/$(sed -n 's/.*BUILDKIT_IMAGE = "\(.*\)";.*/\1/p' \
+        "$root/nursery/src/main/java/dev/orchard/nursery/kubernetes/GrovePodSpec.java")
+    cat >"$work/Containerfile" <<EOF
+FROM $buildkit
+USER 0
+RUN printf 'user:1:999\\nuser:1001:64536\\n' | tee /etc/subuid >/etc/subgid
+USER 1000
+EOF
+    narrowed=localhost/orchard-buildkit-e2e:latest
+    "$engine" build -t "$narrowed" -f "$work/Containerfile" "$work"
+    "$engine" save -o "$work/buildkit.tar" "$narrowed"
+    kind_cmd load image-archive "$work/buildkit.tar" --name "$cluster"
+    "$engine" exec "$cluster-control-plane" ctr --namespace k8s.io images tag --force "$narrowed" "$buildkit"
+fi
 
-kubectl --kubeconfig "$kubeconfig" get namespace "$namespace" >/dev/null 2>&1 \
-    || kubectl --kubeconfig "$kubeconfig" create namespace "$namespace"
-
-echo "cluster $cluster is ready; kubeconfig $kubeconfig, image $image"
+echo "cluster $cluster is ready; kubeconfig $kubeconfig"

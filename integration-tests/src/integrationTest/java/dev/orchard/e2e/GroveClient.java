@@ -65,7 +65,11 @@ final class GroveClient {
     }
 
     UUID plant(String provider) {
-        var request = new CreateGroveRequest(TEST_REPO_URL, TEST_REPO_BRANCH, null, "small", null, null, provider);
+        return plant(TEST_REPO_URL, TEST_REPO_BRANCH, provider);
+    }
+
+    UUID plant(String repositoryUrl, String branch, String provider) {
+        var request = new CreateGroveRequest(repositoryUrl, branch, null, "small", null, null, provider);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
 

@@ -73,18 +73,6 @@ class KubernetesConfigTest {
     }
 
     @Test
-    void storedHostImageIsIgnored() {
-        Map<String, Object> stored = new LinkedHashMap<>();
-        stored.put("namespace", "groves");
-        stored.put("hostImage", "ghcr.io/orchard-cde/grove-host:1");
-        stored.put("storageClass", null);
-        stored.put("kubeconfig", null);
-
-        assertThat(bind(stored))
-            .isEqualTo(new KubernetesConfig("groves", "groves-build", "ubuntu:26.04", null, null));
-    }
-
-    @Test
     void blankOrAbsentNamespaceRejected() {
         for (String value : new String[] {"", "  ", null}) {
             Map<String, Object> map = map();

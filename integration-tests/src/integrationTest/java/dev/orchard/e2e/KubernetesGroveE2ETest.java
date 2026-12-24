@@ -1,11 +1,37 @@
 package dev.orchard.e2e;
 
 import dev.orchard.api.dto.GroveResponse;
+import dev.orchard.api.service.GroveFileInstaller;
+import dev.orchard.core.model.GroveState;
+import dev.orchard.vine.CommandRunner;
+import io.kubernetes.client.custom.IntOrString;
+import io.kubernetes.client.openapi.models.V1ConfigMap;
+import io.kubernetes.client.openapi.models.V1ConfigMapVolumeSource;
+import io.kubernetes.client.openapi.models.V1Container;
+import io.kubernetes.client.openapi.models.V1HTTPGetAction;
+import io.kubernetes.client.openapi.models.V1KeyToPath;
+import io.kubernetes.client.openapi.models.V1Namespace;
+import io.kubernetes.client.openapi.models.V1ObjectMeta;
+import io.kubernetes.client.openapi.models.V1PodSpec;
+import io.kubernetes.client.openapi.models.V1Probe;
+import io.kubernetes.client.openapi.models.V1Service;
+import io.kubernetes.client.openapi.models.V1ServicePort;
+import io.kubernetes.client.openapi.models.V1ServiceSpec;
+import io.kubernetes.client.openapi.models.V1Volume;
+import io.kubernetes.client.openapi.models.V1VolumeMount;
+import java.util.LinkedHashMap;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.stream.Stream;
+import static dev.orchard.e2e.E2ETestConstants.GROVE_FLOURISHING_TIMEOUT;
+import static dev.orchard.e2e.E2ETestConstants.POLL_INTERVAL;
 import dev.orchard.api.service.GroveService;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.PodPlot;
-import dev.orchard.nursery.DevcontainerCli;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.OrchardApplication;
@@ -61,6 +87,10 @@ import static org.awaitility.Awaitility.await;
  * A pod grove's whole life on a real cluster ({@code scripts/setup-kind-e2e.sh}), with SSH through a
  * real gateway process that authenticates to a real fence. Trellis runs with OAuth2 off, so the
  * gateway's service token is fetched and sent but not validated.
+ *
+ * <p>The test makes the namespaces with the Pod Security levels the provider needs, and serves the
+ * fixture repository ({@code resources/kubernetes-fixture}) from a pod in the cluster. No pod the
+ * provider creates may be privileged.
  */
 @SpringBootTest(
     classes = OrchardApplication.class,
@@ -79,6 +109,12 @@ class KubernetesGroveE2ETest {
     @TempDir
     static Path scratch;
 
+    private static final String FIXTURE_NAMESPACE = "orchard-e2e-git";
+    private static final String FIXTURE_URL = "http://git." + FIXTURE_NAMESPACE + ".svc.cluster.local:8080/fixture.git";
+
+    /** Each test makes its own instance. */
+    private final String providerName = "kind-" + UUID.randomUUID();
+
     private static ConfigurableApplicationContext fence;
     private static String fenceUrl;
     private static Process gateway;
@@ -88,9 +124,6 @@ class KubernetesGroveE2ETest {
 
     @Autowired
     private ProviderInstanceRegistry providers;
-
-    @Autowired
-    private DevcontainerCli devcontainerCli;
 
     @Autowired
     private GroveService groveService;
@@ -107,6 +140,16 @@ class KubernetesGroveE2ETest {
     @DynamicPropertySource
     static void gatewayAddress(DynamicPropertyRegistry registry) {
         registry.add("orchard.gateway.ssh-port", () -> GATEWAY_SSH_PORT);
+    }
+
+    @BeforeAll
+    static void prepareCluster() throws Exception {
+        try (var cluster = new Cluster()) {
+            cluster.namespace(KubernetesPrerequisiteExtension.NAMESPACE, "baseline");
+            // Rootless BuildKit needs seccomp and AppArmor unconfined, which only this level admits.
+            cluster.namespace(KubernetesPrerequisiteExtension.BUILD_NAMESPACE, "privileged");
+            cluster.serveFixture();
+        }
     }
 
     @BeforeAll
@@ -132,33 +175,24 @@ class KubernetesGroveE2ETest {
 
     @Test
     @Timeout(value = 45, unit = TimeUnit.MINUTES)
-    void podGroveFlourishesServesSshKeepsItsVolumeAndClears(CapturedOutput output) throws Exception {
+    void podGroveFlourishesServesSshKeepsItsFilesystemAndClears(CapturedOutput output) throws Exception {
         GroveClient groves = new GroveClient("http://localhost:" + port);
         startGateway("http://localhost:" + port);
-        // The API wants every key present; a null storageClass is the cluster's default.
-        Map<String, Object> config = new HashMap<>();
-        config.put("namespace", KubernetesPrerequisiteExtension.NAMESPACE);
-        config.put("builderImage", KubernetesPrerequisiteExtension.HOST_IMAGE);
-        config.put("storageClass", null);
-        config.put("kubeconfig", KubernetesPrerequisiteExtension.kubeconfig().toString());
-        var provider = groves.createProvider("kind", "kubernetes", config);
         String secret = "e2e-" + UUID.randomUUID();
-        ApiClient client = KubernetesClients.create(KubernetesPrerequisiteExtension.kubeconfig());
-        CoreV1Api cluster = new CoreV1Api(client);
-        try {
+        try (var cluster = new Cluster(); var watch = cluster.watchPods()) {
+            UUID providerId = createProvider(groves);
             try {
                 groves.putSecret(E2E_SECRET_NAME, secret);
-                UUID groveId = groves.plant("kind");
+                UUID groveId = groves.plant(FIXTURE_URL, "main", providerName);
                 try {
-                    exercise(groves, cluster, groveId, provider.id(), secret);
+                    exercise(groves, cluster.api, groveId, providerId, secret);
                 } finally {
                     groves.clearQuietly(groveId);
                 }
             } finally {
                 groves.deleteSecretQuietly(E2E_SECRET_NAME);
             }
-        } finally {
-            KubernetesClients.close(client);
+            watch.assertNonePrivileged("build", "unpack", "grove");
         }
         assertThat(output.getAll()).as("trellis log: injection logged, value absent")
             .contains("Injected secrets [" + E2E_SECRET_NAME + "]")
@@ -168,12 +202,47 @@ class KubernetesGroveE2ETest {
             .doesNotContain(secret);
     }
 
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.MINUTES)
+    void dockerInDockerIsBlightedByNameWithoutAPrivilegedPod(CapturedOutput output) throws Exception {
+        GroveClient groves = new GroveClient("http://localhost:" + port);
+        try (var cluster = new Cluster(); var watch = cluster.watchPods()) {
+            createProvider(groves);
+            UUID groveId = groves.plant(FIXTURE_URL, "dind", providerName);
+            try {
+                await().atMost(GROVE_FLOURISHING_TIMEOUT).pollInterval(POLL_INTERVAL)
+                    .failFast("the grove flourished", () -> groves.get(groveId).state() == GroveState.FLOURISHING)
+                    .untilAsserted(() -> assertThat(groves.get(groveId).state()).as("grove state")
+                        .isEqualTo(GroveState.BLIGHTED));
+                assertThat(output.getAll()).as("trellis log: the property and who asked for it")
+                    .contains("privileged is not supported on Kubernetes groves (asked for by feature "
+                        + "ghcr.io/devcontainers/features/docker-in-docker");
+                assertThat(pods(cluster.api, groveId)).as("blighted: no pod left").isEmpty();
+            } finally {
+                groves.clearQuietly(groveId);
+            }
+            assertThat(claims(cluster.api, groveId)).as("clear: no claim").isEmpty();
+            watch.assertNonePrivileged("build");
+        }
+    }
+
+    private UUID createProvider(GroveClient groves) {
+        // The API wants every key present: a null storageClass is the cluster's default, and null
+        // builderImage and buildNamespace are the provider's own defaults.
+        Map<String, Object> config = new HashMap<>();
+        config.put("namespace", KubernetesPrerequisiteExtension.NAMESPACE);
+        config.put("buildNamespace", null);
+        config.put("builderImage", null);
+        config.put("storageClass", null);
+        config.put("kubeconfig", KubernetesPrerequisiteExtension.kubeconfig().toString());
+        return groves.createProvider(providerName, "kubernetes", config).id();
+    }
+
     private void exercise(GroveClient groves, CoreV1Api cluster, UUID groveId, UUID providerId,
                           String secret) throws Exception {
         GroveResponse flourishing = groves.awaitRooted(groveId, "flourishing");
         assertThat(flourishing.plot().providerId()).as("flourishing: provider").isEqualTo(providerId);
         assertThat(flourishing.fruits()).as("flourishing: fruits").isNotEmpty();
-        assertSecretDelivered(groveId, secret, "flourishing");
         SecretLeakProbe.assertRowsFree(jdbc, secret, "flourishing");
         SecretLeakProbe.assertApiFree(restTemplate, groveId, secret, "flourishing");
         assertThat(pods(cluster, groveId)).as("flourishing: pods").hasSize(1);
@@ -181,10 +250,10 @@ class KubernetesGroveE2ETest {
 
         PodPlot plot = podPlot(groveId, PlotState.ROOTED);
         GroveProvider provider = providers.provider(providerId);
-        String hostIdentity = provider.host(plot).execute("id -un; id -nG");
-        assertThat(hostIdentity.lines().findFirst()).as("grove host: user").contains("orchard");
-        assertThat(hostIdentity.lines().skip(1).findFirst().orElse("").split("\\s+"))
-            .as("grove host: groups of orchard").contains("docker");
+        Fruit fruit = fruit(groveId);
+        assertThat(fruit.remoteUser()).as("remote user").isEqualTo("vscode");
+        assertSecretDelivered(provider, plot, fruit, secret, "flourishing");
+        assertBuiltAsConfigured(provider, plot, fruit);
 
         // smokeBee skips the test without curl, and takes a broken vine for that; here both must fail.
         assertThat(provider.vine(plot).commands().execute("command -v curl")).as("fruit curl").isNotBlank();
@@ -192,14 +261,14 @@ class KubernetesGroveE2ETest {
 
         GroveClient.assertGatewaySshConfig(restTemplate, gatewayAddress, groveId);
         Ssh ssh = registerSshKey(groves, groveId);
-        Fruit fruit = fruit(groveId);
         assertSshWorks(ssh, fruit);
 
         String marker = "marker-" + UUID.randomUUID();
         String markerFile = fruit.workspaceFolder() + "/orchard-e2e-marker";
-        Result written = ssh.run("id -un && echo " + marker + " > " + markerFile + " && cat " + markerFile, null);
-        assertThat(written.exit()).as("workspace write: %s", written).isZero();
-        assertThat(written.out().lines()).as("workspace write by the devcontainer user")
+        Result written = ssh.run("id -un && echo " + marker + " > " + markerFile
+            + " && echo " + marker + " | sudo tee /etc/orchard-e2e-marker", null);
+        assertThat(written.exit()).as("writes: %s", written).isZero();
+        assertThat(written.out().lines()).as("writes by the devcontainer user, and as root through sudo")
             .containsExactly(fruit.remoteUser(), marker);
 
         groves.stopAndAwaitDormant(groveId);
@@ -208,8 +277,13 @@ class KubernetesGroveE2ETest {
 
         groves.start(groveId);
         groves.awaitRooted(groveId, "start");
-        assertSecretDelivered(groveId, secret, "start");
+        assertSecretDelivered(provider, plot, fruit, secret, "start");
         assertResumed(ssh, groveId, markerFile, marker, fruit.containerId(), "start");
+        assertThat(provider.vine(plot).commands().execute("cat \"$HOME/lifecycle\""))
+            .as("start: the plant's hooks ran once, post-start again")
+            .isEqualTo("on-create\npost-create\npost-start\npost-start\n");
+        assertThat(provider.vine(plot).commands().execute("cat /var/lib/hello/starts"))
+            .as("start: the feature's entrypoint ran again, on the volume it had").isEqualTo("started\nstarted\n");
 
         cluster.deleteCollectionNamespacedPod(KubernetesPrerequisiteExtension.NAMESPACE)
             .labelSelector(GROVE_LABEL + "=" + groveId).execute();
@@ -228,6 +302,37 @@ class KubernetesGroveE2ETest {
             assertThat(pods(cluster, groveId)).as("clear: no pod").isEmpty();
             assertThat(claims(cluster, groveId)).as("clear: no claim").isEmpty();
         });
+    }
+
+    /** What the fixture's Dockerfile, feature, environment and lifecycle commands leave behind. */
+    private void assertBuiltAsConfigured(GroveProvider provider, PodPlot plot, Fruit fruit) throws Exception {
+        CommandRunner enter = provider.vine(plot).commands();
+        assertThat(enter.execute("id -un; pwd; echo \"$HOME\"").lines()).as("enter: user, folder and home")
+            .containsExactly("vscode", fruit.workspaceFolder(), "/home/vscode");
+        assertThat(provider.host(plot).execute("id -un").trim()).as("the pod's own user").isEqualTo("root");
+        assertThat(enter.execute("echo \"$E2E_CONTAINER_ENV $E2E_REMOTE_ENV\"").trim()).as("environment")
+            .isEqualTo("from-container-env from-container-env-remote");
+        assertThat(enter.execute("cat /etc/orchard-e2e-image initialized").lines())
+            .as("the Dockerfile's step and initializeCommand").containsExactly("built", "initialized");
+        assertThat(enter.execute("cat \"$HOME/lifecycle\"")).as("hooks, in order")
+            .isEqualTo("on-create\npost-create\npost-start\n");
+        assertThat(enter.execute("cat \"$HOME/head\"").trim()).as("git in the workspace").matches("[0-9a-f]{40}");
+        assertThat(enter.execute("cat /var/lib/hello/starts; grep -c ' /var/lib/hello ' /proc/mounts").lines())
+            .as("the feature's entrypoint and volume").containsExactly("started", "1");
+        // The image's /bin is a link; in the pod it is a mounted directory, and packages must still install.
+        assertThat(enter.execute("sudo sh -c 'apt-get update -qq && apt-get install -qq -y sl >/dev/null'"
+            + " && test -x /usr/games/sl && echo installed", 600).trim()).as("apt").endsWith("installed");
+    }
+
+    private void assertSecretDelivered(GroveProvider provider, PodPlot plot, Fruit fruit, String secret,
+                                       String step) throws Exception {
+        CommandRunner enter = provider.vine(plot).commands();
+        assertThat(enter.execute("sh -lc 'printf %s \"$" + E2E_SECRET_NAME + "\"'").trim())
+            .as("%s: a login shell sees the secret", step).isEqualTo(secret);
+        assertThat(enter.execute("printf %s \"${" + E2E_SECRET_NAME + "-}\"").trim())
+            .as("%s: a plain exec gets no value", step).isEmpty();
+        assertThat(enter.execute("stat -c '%U %G %a' " + GroveFileInstaller.FRUIT_SECRETS_PATH).trim())
+            .as("%s: secrets file ownership", step).isEqualTo("root " + fruit.remoteUser() + " 440");
     }
 
     private void assertSshWorks(Ssh ssh, Fruit fruit) throws Exception {
@@ -252,11 +357,6 @@ class KubernetesGroveE2ETest {
         Result read = ssh.run("cat " + markerFile, null);
         assertThat(read.out()).as("%s: the workspace file survived (%s)", step, read).isEqualTo(marker + "\n");
         assertThat(fruit(groveId).containerId()).as("%s: same container", step).isEqualTo(containerId);
-    }
-
-    private void assertSecretDelivered(UUID groveId, String secret, String step) throws Exception {
-        var fruit = GroveClient.PrimaryFruit.of(groveService, providers, groveId);
-        GroveClient.assertSecretDelivered(devcontainerCli, fruit, E2E_SECRET_NAME, secret, step);
     }
 
     private Fruit fruit(UUID groveId) {
@@ -323,6 +423,130 @@ class KubernetesGroveE2ETest {
             "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none", "-o", "BatchMode=yes",
             "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR"),
             alias);
+    }
+
+    /** The cluster as its administrator sees it. */
+    private static final class Cluster implements AutoCloseable {
+
+        private final ApiClient client = KubernetesClients.create(KubernetesPrerequisiteExtension.kubeconfig());
+        private final CoreV1Api api = new CoreV1Api(client);
+
+        void namespace(String name, String podSecurity) throws ApiException {
+            var metadata = new V1ObjectMeta().name(name)
+                .labels(Map.of("pod-security.kubernetes.io/enforce", podSecurity));
+            try {
+                api.createNamespace(new V1Namespace().metadata(metadata)).execute();
+            } catch (ApiException e) {
+                if (e.getCode() != 409) {
+                    throw e;
+                }
+                assertThat(api.readNamespace(name).execute().getMetadata().getLabels())
+                    .as("namespace %s", name).containsAllEntriesOf(metadata.getLabels());
+            }
+        }
+
+        /** A git server holding the fixture, made anew so that it has this build's files. */
+        void serveFixture() throws Exception {
+            try {
+                api.deleteNamespace(FIXTURE_NAMESPACE).execute();
+            } catch (ApiException e) {
+                if (e.getCode() != 404) {
+                    throw e;
+                }
+            }
+            // A namespace still terminating refuses new objects.
+            await().atMost(Duration.ofMinutes(3)).until(() -> {
+                try {
+                    api.readNamespace(FIXTURE_NAMESPACE).execute();
+                    return false;
+                } catch (ApiException e) {
+                    return e.getCode() == 404;
+                }
+            });
+            namespace(FIXTURE_NAMESPACE, "baseline");
+
+            Path fixture = Path.of(KubernetesGroveE2ETest.class.getResource("/kubernetes-fixture").toURI());
+            Map<String, String> files = new LinkedHashMap<>();
+            List<V1KeyToPath> paths = new ArrayList<>();
+            try (var walk = Files.walk(fixture)) {
+                for (Path file : walk.filter(Files::isRegularFile).toList()) {
+                    String key = "file-" + files.size();
+                    files.put(key, Files.readString(file));
+                    paths.add(new V1KeyToPath().key(key).path(fixture.relativize(file).toString()));
+                }
+            }
+            api.createNamespacedConfigMap(FIXTURE_NAMESPACE, new V1ConfigMap()
+                .metadata(new V1ObjectMeta().name("fixture")).data(files)).execute();
+            api.createNamespacedPod(FIXTURE_NAMESPACE, new V1Pod()
+                .metadata(new V1ObjectMeta().name("git").labels(Map.of("app", "git")))
+                .spec(new V1PodSpec()
+                    .addContainersItem(new V1Container()
+                        .name("git")
+                        .image("docker.io/library/node:22-bookworm")
+                        .command(List.of("sh", "/fixture/server.sh"))
+                        .readinessProbe(new V1Probe().periodSeconds(2).httpGet(new V1HTTPGetAction()
+                            .path("/fixture.git/info/refs?service=git-upload-pack").port(new IntOrString(8080))))
+                        .addVolumeMountsItem(new V1VolumeMount().name("fixture").mountPath("/fixture")))
+                    .addVolumesItem(new V1Volume().name("fixture")
+                        .configMap(new V1ConfigMapVolumeSource().name("fixture").items(paths))))).execute();
+            api.createNamespacedService(FIXTURE_NAMESPACE, new V1Service()
+                .metadata(new V1ObjectMeta().name("git"))
+                .spec(new V1ServiceSpec().selector(Map.of("app", "git"))
+                    .addPortsItem(new V1ServicePort().port(8080)))).execute();
+            await().atMost(Duration.ofMinutes(10)).pollInterval(POLL_INTERVAL).untilAsserted(() ->
+                assertThat(api.readNamespacedPod("git", FIXTURE_NAMESPACE).execute().getStatus().getConditions())
+                    .as("git server ready")
+                    .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus())));
+        }
+
+        PodWatch watchPods() {
+            return new PodWatch(api);
+        }
+
+        @Override
+        public void close() {
+            KubernetesClients.close(client);
+        }
+    }
+
+    /** Samples the pods of both namespaces, since the build and unpack pods are gone once a plant ends. */
+    private static final class PodWatch implements AutoCloseable {
+
+        private final Set<String> roles = ConcurrentHashMap.newKeySet();
+        private final Set<String> privileged = ConcurrentHashMap.newKeySet();
+        private final ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor();
+
+        PodWatch(CoreV1Api api) {
+            sampler.scheduleWithFixedDelay(() -> {
+                for (String namespace : List.of(KubernetesPrerequisiteExtension.NAMESPACE,
+                        KubernetesPrerequisiteExtension.BUILD_NAMESPACE)) {
+                    try {
+                        api.listNamespacedPod(namespace).execute().getItems().forEach(this::see);
+                    } catch (ApiException e) {
+                        // A missed sample; the roles asserted below show that some were taken.
+                    }
+                }
+            }, 0, 200, TimeUnit.MILLISECONDS);
+        }
+
+        private void see(V1Pod pod) {
+            roles.add(pod.getMetadata().getLabels().get("orchard.dev/role"));
+            Stream.concat(pod.getSpec().getContainers().stream(),
+                    Optional.ofNullable(pod.getSpec().getInitContainers()).stream().flatMap(List::stream))
+                .filter(c -> c.getSecurityContext() != null
+                    && Boolean.TRUE.equals(c.getSecurityContext().getPrivileged()))
+                .forEach(c -> privileged.add(pod.getMetadata().getName() + "/" + c.getName()));
+        }
+
+        void assertNonePrivileged(String... expectedRoles) {
+            assertThat(roles).as("kinds of pod sampled").contains(expectedRoles);
+            assertThat(privileged).as("privileged containers").isEmpty();
+        }
+
+        @Override
+        public void close() {
+            sampler.shutdownNow();
+        }
     }
 
     private record Result(int exit, String out, String err) {}

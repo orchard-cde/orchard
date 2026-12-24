@@ -27,8 +27,8 @@ Everything in this project uses orchard/gardening terminology:
 | **Roots** | Persistence layer | Database/storage |
 | **Trellis** | The Spring Boot application server | Support structure wiring all modules together |
 | **Greenhouse** | Prebuild service | Pre-built images and caching |
-| **Vine** | Substrate-agnostic exec seam | `GroveProvider.vine(Plot)`: carries commands into the grove; `docker exec`/`podman exec` for container groves (inside the pod for Kubernetes), SSH for VMs |
-| **Host** | Where git and the docker/devcontainer CLIs run | `GroveProvider.host(Plot)`: the VM over SSH, the local machine for a container grove, or the pod over the Kubernetes exec API. `vine` reaches into the grove, `host` runs beside it |
+| **Vine** | Substrate-agnostic exec seam | `GroveProvider.vine(Plot)`: carries commands into the grove; `docker exec`/`podman exec` for container groves, `/.orchard/enter` over the Kubernetes exec API for pod groves, SSH for VMs |
+| **Host** | Where git and the docker/devcontainer CLIs run | `GroveProvider.host(Plot)`: the VM over SSH, the local machine for a container grove, or a pod over the Kubernetes exec API (the build pod until the grove pod exists). `vine` reaches into the grove, `host` runs beside it |
 | **Apiary** | AI assistant integration | BeeKeeper extension point — OpenCode, Claude, Gemini, Codex |
 | **Knothole** | Secret store | `SecretVault` seam; `FileSecretVault` encrypts values with AES-GCM under a local master key; `SecretInjector` delivers a devcontainer's declared secrets into the grove |
 | **Fence** | Authentication subsystem | The boundary; OAuth2/OIDC device flow + token issuance |
@@ -55,8 +55,7 @@ orchard/
 There is no `api/` module. Its controllers, services, and DTOs live under
 `trellis/src/main/java/dev/orchard/api/` — the package name survived the module merge, so the
 path looks like two modules but is one. `integration-tests/` also exists, holding the e2e
-`src/integrationTest` source set; note that `./gradlew build` does NOT compile it. `grove-host/`
-is not a Gradle module: it is the image Kubernetes grove pods run, tested by `grove-host/test.sh`.
+`src/integrationTest` source set; note that `./gradlew build` does NOT compile it.
 
 ## Tech Stack
 
@@ -65,7 +64,7 @@ is not a Gradle module: it is the image Kubernetes grove pods run, tested by `gr
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
-- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one privileged pod running dockerd per grove, so a grove can take over its node; image in `grove-host/`; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
+- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one unprivileged pod per grove that is the dev container, on a volume holding its filesystem; images are built in a build pod with no registry; no `privileged`, compose or `docker-in-docker`; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
 
 ## Key Patterns
 
@@ -121,12 +120,14 @@ downloads the base image on first run. Prerequisites: `qemu-system-*` and `qemu-
 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock` — LocalStack bind-mounts the socket,
 and the path must be the one inside the podman machine, not the host-side `DOCKER_HOST` path).
 `ContainerGroveE2ETest` plants the same fixture on the container provider; `-Porchard.e2e.require-container=true` makes a missing prerequisite fail instead of skipping. Prerequisites: a reachable docker or podman engine and `npm install -g @devcontainers/cli@0.93.0`.
-`KubernetesGroveE2ETest` plants the same fixture as a pod grove on kind and reaches it over SSH through a
-real gateway. It reads only the kubeconfig the setup script writes (`ORCHARD_E2E_KUBECONFIG`, default
+`KubernetesGroveE2ETest` plants its own fixture (`integration-tests/src/integrationTest/resources/kubernetes-fixture`,
+served by a git pod in the cluster; this repository's devcontainer uses docker-in-docker, which pod
+groves reject) on kind and reaches it over SSH through a real gateway. It reads only the kubeconfig the setup script writes (`ORCHARD_E2E_KUBECONFIG`, default
 `~/.kube/orchard-e2e.config`), so run the script first; without the cluster the test is skipped unless
 `-Porchard.e2e.require-kubernetes=true`. Prerequisites: `kind`, `kubectl`, docker or podman, and the
 OpenSSH client. Cluster DNS fails on a host that has run out of inotify instances
-(`fs.inotify.max_user_instances`).
+(`fs.inotify.max_user_instances`). On a rootless engine the script gives the node a BuildKit image with
+user ID ranges that fit it.
 
 ```bash
 sh scripts/setup-kind-e2e.sh

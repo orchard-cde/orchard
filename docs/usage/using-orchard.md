@@ -128,8 +128,7 @@ trowel provider add aws-ec2 --name ec2-east --region us-east-1 --ami-id ami-0123
     --key-pair-name orchard --security-group-id sg-0123456789abcdef0 --subnet-id subnet-0123456789abcdef0 \
     --ip-mode AUTO --ssh-key-path ~/.orchard/keys/orchard \
     --machine-type cpu-count=2,type=t3.small --machine-type cpu-count=4,type=t3.medium
-trowel provider add kubernetes --name cluster --namespace orchard-groves \
-    --builder-image registry.example.com/orchard/grove-host:latest
+trowel provider add kubernetes --name cluster --namespace orchard-groves
 trowel provider add qemu-local --name lab --qemu-binary /usr/bin/qemu-system-x86_64 ... \
     --machine-type cpu-count=2,memory-mb=4096,disk-gb=50
 trowel provider show local
@@ -147,7 +146,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 - `--machine-type` is repeatable, one CPU count per occurrence, as comma-separated `key=value` parts: `cpu-count=<int>,type=<name>` for `aws-ec2`, `azure-vm`, and `gcp-compute`; `cpu-count=<int>,memory-mb=<int>,disk-gb=<int>` for `qemu-local`; `cpu-count=<int>,memory-mb=<int>` for `container`. Integers must be positive; spaces around parts are ignored. A missing, unknown, duplicate, or non-positive part, an empty entry, or a CPU count given twice exits 2 and changes nothing.
 - `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path`, `--clear-engine-url`, `--clear-build-namespace`, `--clear-builder-image`, `--clear-storage-class` and `--clear-kubeconfig` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
 - `default <name|id>` makes an instance the default. `rm` is refused (409) for the default instance and for an instance that owns a grove that is not `CLEARED`.
-- Editing an instance is allowed while it owns groves. The provider is rebuilt and the instance's `FLOURISHING` and `DORMANT` groves are re-inspected; edits apply to the next operation on each grove. Fields that relocate existing state cannot change while the instance owns groves that are not `CLEARED` (409 otherwise): a QEMU instance's `vmStoragePath`, a container instance's `engineUrl`, an EC2 instance's `region`, a Kubernetes instance's `namespace` and `kubeconfig`. Two concurrent edits of one instance are serialized by the row lock: the second waits, then applies on top of the first. A write that loses a version race anyway gets 409 "modified concurrently".
+- Editing an instance is allowed while it owns groves. The provider is rebuilt and the instance's `FLOURISHING` and `DORMANT` groves are re-inspected; edits apply to the next operation on each grove. Fields that relocate existing state cannot change while the instance owns groves that are not `CLEARED` (409 otherwise): a QEMU instance's `vmStoragePath`, a container instance's `engineUrl`, an EC2 instance's `region`, a Kubernetes instance's `namespace`, `buildNamespace` and `kubeconfig`. Two concurrent edits of one instance are serialized by the row lock: the second waits, then applies on top of the first. A write that loses a version race anyway gets 409 "modified concurrently".
 - The type cannot be changed after creation: `edit` with a different type subcommand is refused. Names are unique (a clash is a 409).
 - There is no admin gating yet: any authenticated cultivator can edit instances (issue #276).
 
@@ -214,13 +213,11 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 
 #### kubernetes
 
-A grove is a privileged pod running its own dockerd. A privileged pod can take over its node.
-
 | Field | Type | Notes |
 |-------|------|-------|
-| `namespace` | string | Namespace for grove pods and volumes. It must admit privileged pods. |
+| `namespace` | string | Namespace for grove pods and volumes. |
 | `buildNamespace` | string | Namespace for build pods. Nullable: null (or blank) uses `<namespace>-build`. |
-| `builderImage` | string | Image build pods start from. Nullable: null (or blank) uses `ubuntu:26.04`. Grove pods run it too, so set it to the [grove host image](#grove-host-image). |
+| `builderImage` | string | Image the build and unpack pods start from. Nullable: null (or blank) uses `ubuntu:26.04`. It must be an Ubuntu image with Node 22.12 or later in its apt mirror. |
 | `storageClass` | string | StorageClass of each grove's volume. Nullable: null (or blank) uses the cluster default. |
 | `kubeconfig` | path | A file on the server. Nullable: null uses the in-cluster ServiceAccount, then the environment's kubeconfig. |
 
@@ -228,33 +225,41 @@ The environment's kubeconfig is the first file listed in `KUBECONFIG` that exist
 
 ## Kubernetes groves
 
-A `kubernetes` instance plants each grove as one privileged pod running its own dockerd, with one `ReadWriteOnce` PersistentVolumeClaim that holds the workspace and `/var/lib/docker`. The fruit runs inside the pod's dockerd.
+A `kubernetes` instance plants each grove as one pod that is the dev container itself, with one `ReadWriteOnce` PersistentVolumeClaim holding its whole filesystem. There is no Docker in the pod and no registry to set up.
 
-**Security.** Grove pods are privileged, so a grove can take over its node, and with it whatever else runs there. Anyone who can plant a grove, or change its devcontainer, has that reach. Use a cluster where that is acceptable; the provider has no node selector or toleration setting to confine grove pods to a node pool. The pod does not mount a ServiceAccount token.
+A plant runs a build pod in the build namespace, where the devcontainer CLI builds the image with a rootless BuildKit; an unpack pod in the grove namespace then unpacks the image and the workspace onto the volume. Both are deleted before the grove pod starts.
+
+**Security.** No pod is privileged and none mounts a ServiceAccount token. The grove pod's only security setting is that it starts as root; commands switch to the devcontainer's user. The build pod runs BuildKit as UID 1000 with seccomp and AppArmor unconfined, and a repository's `Dockerfile` can inspect and kill processes in that container.
 
 The cluster needs:
 
-- a namespace that admits privileged pods;
-- permission for the server's identity in that namespace to create, get, list and delete `pods`; create, get and delete `persistentvolumeclaims`; `get` and `create` on `pods/exec`; and list `events` (used to explain why a pod did not start);
+- a grove namespace; it can enforce Pod Security `baseline`;
+- a build namespace that admits unconfined seccomp and AppArmor (Pod Security `privileged`);
+- permission for the server's identity, in both namespaces, to create, get, list and delete `pods` and to `get` and `create` `pods/exec`; in the grove namespace also to create, get, update and delete `persistentvolumeclaims` and to list `events` (used to explain why a pod did not start);
 - an API server that serves the `v5.channel.k8s.io` exec protocol;
-- a StorageClass, named by `storageClass` or marked as the cluster default.
+- a StorageClass, named by `storageClass` or marked as the cluster default, whose volumes allow `chown` as root and program execution;
+- nodes that allow unprivileged user namespaces. Ubuntu 23.10 and later restricts them through AppArmor: if `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`, set it to `0`. BuildKit also needs user IDs up to 165535 on the node, which a node that itself runs in a small user namespace does not have;
+- network access from build and unpack pods to an apt mirror, an npm registry and the image registries the devcontainer uses.
 
-### Grove host image
-
-Grove pods run the image built from `grove-host/`: Docker, the devcontainer CLI version Orchard expects, and an `orchard` user. A stock `docker:dind` image lacks the last two. Build it for your nodes' architecture and push it to a registry the cluster can pull from, using your own registry in place of `registry.example.com`:
-
-```bash
-docker build -t registry.example.com/orchard/grove-host:latest grove-host
-docker push registry.example.com/orchard/grove-host:latest
-```
-
-Rebuild it after upgrading Orchard.
+Orchard does not create NetworkPolicies. The build pod serves the built image to the unpack pod on port 8080, behind a one-time token; a policy that admits only the unpack pod and keeps build pods from the rest of the cluster is the operator's to add.
 
 ### Planting
 
-- The grove size sets the pod's CPU and memory (request and limit) and the volume's disk size.
-- Plant and start wait up to 5 minutes for the pod to become Ready.
+- The grove size sets the volume's disk size and the CPU and memory of the grove pod (request and limit). The build pod requests less and is limited to the same size per container.
+- The volume holds a full copy of the image; layers are not shared between groves.
+- Each pod has 5 minutes to become Ready. A build has an hour.
+- `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand` all run before the grove is ready, and a failing one fails the plant. `postAttachCommand` is not run.
+- `userEnvProbe` is not performed: variables set only in shell profiles are absent from lifecycle commands and Bees.
 - If a plant fails, look in the Trellis log for the cause. A failed clone also sets the grove's `failureReason` code.
+
+### Unsupported devcontainer properties
+
+The plant fails, naming the property and the feature that asked for it, for:
+
+- `privileged` (so the `docker-in-docker` feature), `capAdd` and `securityOpt`;
+- `dockerComposeFile`, and devfile seeds;
+- bind mounts; volume and tmpfs mounts work;
+- `runArgs` other than `--env` and `--shm-size`.
 
 ### Stop, start and clear
 
@@ -264,11 +269,11 @@ Rebuild it after upgrading Orchard.
 | `grove start` | new pod on the same volume | reused |
 | `grove clear` | deleted | claim deleted |
 
-Stopping keeps only what is on the volume: the workspace and Docker's data, including the grove's containers and images. Start fails if the claim no longer exists.
+The volume holds the whole filesystem, so installed packages and system changes survive a stop. `/proc`, `/sys`, `/dev` and tmpfs mounts do not. Start runs `postStartCommand` again, does not rebuild, and fails if the claim no longer exists. To rebuild, clear the grove and plant again.
 
 ### SSH into a Kubernetes grove
 
-The gateway runs `docker exec` in the grove's pod over the Kubernetes exec API, with a PTY that follows the window size when the client asks for one. It does not use the provider instance's `kubeconfig`: it has its own configuration, the in-cluster ServiceAccount or else its environment's kubeconfig. It therefore serves one cluster, and SSH reaches only groves in that cluster. Its identity needs `get` and `create` on `pods/exec` in the grove namespace.
+The gateway runs commands in the grove's pod over the Kubernetes exec API, as the devcontainer's user in the workspace folder, with a PTY that follows the window size when the client asks for one. It does not use the provider instance's `kubeconfig`: it has its own configuration, the in-cluster ServiceAccount or else its environment's kubeconfig. It therefore serves one cluster, and SSH reaches only groves in that cluster. Its identity needs `get` and `create` on `pods/exec` in the grove namespace.
 
 Limits:
 

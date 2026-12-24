@@ -43,9 +43,3 @@ jmh {
     resultsFile.set(layout.buildDirectory.file("results/jmh/results.json").get().asFile)
 }
 
-// GroveHostImagePinTest reads these, so a change to either must re-run the tests.
-tasks.test {
-    inputs.files("../grove-host/Dockerfile", "../trellis/src/main/resources/application.yml")
-        .withPropertyName("devcontainerCliPins")
-        .withPathSensitivity(PathSensitivity.RELATIVE)
-}

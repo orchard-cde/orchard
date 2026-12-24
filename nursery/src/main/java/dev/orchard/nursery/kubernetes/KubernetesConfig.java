@@ -1,6 +1,5 @@
 package dev.orchard.nursery.kubernetes;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderConfiguration;
 import dev.orchard.nursery.ProviderConfigurationException;
@@ -18,8 +17,6 @@ import java.util.Map;
  * @param storageClass   the volumes' StorageClass; null for the cluster default
  * @param kubeconfig     a kubeconfig file; null for the in-cluster ServiceAccount, then the environment's
  */
-// Instances stored by earlier releases still carry hostImage.
-@JsonIgnoreProperties("hostImage")
 public record KubernetesConfig(String namespace, String buildNamespace, String builderImage, String storageClass,
                                Path kubeconfig)
     implements ProviderConfiguration<KubernetesGroveProvider> {

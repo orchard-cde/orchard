@@ -26,7 +26,7 @@ public class KubernetesPrerequisiteExtension implements ExecutionCondition {
     static final String REQUIRE_KUBERNETES_PROPERTY = "orchard.e2e.require-kubernetes";
     static final String OUTPUT_PREFIX = "[kubernetes-prerequisites] ";
     static final String NAMESPACE = "orchard-groves";
-    static final String HOST_IMAGE = "localhost/orchard-grove-host:e2e";
+    static final String BUILD_NAMESPACE = NAMESPACE + "-build";
 
     static Path kubeconfig() {
         return Path.of(System.getProperty("orchard.e2e.kubeconfig",
@@ -72,21 +72,7 @@ public class KubernetesPrerequisiteExtension implements ExecutionCondition {
     private static void checkCluster(List<String> missing) {
         ApiClient client = KubernetesClients.create(kubeconfig());
         try {
-            CoreV1Api api = new CoreV1Api(client);
-            try {
-                api.readNamespace(NAMESPACE).execute();
-            } catch (ApiException e) {
-                if (e.getCode() != 404) {
-                    throw e;
-                }
-                missing.add("Namespace " + NAMESPACE + " not found (run scripts/setup-kind-e2e.sh)");
-            }
-            boolean loaded = api.listNode().execute().getItems().stream()
-                .flatMap(node -> node.getStatus().getImages().stream())
-                .anyMatch(image -> image.getNames().contains(HOST_IMAGE));
-            if (!loaded) {
-                missing.add("Image " + HOST_IMAGE + " is on no node (run scripts/setup-kind-e2e.sh)");
-            }
+            new CoreV1Api(client).listNode().execute();
         } catch (ApiException | RuntimeException e) {
             missing.add("Cluster not reachable: " + e.getMessage());
         } finally {
