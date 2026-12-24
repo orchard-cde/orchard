@@ -1,5 +1,6 @@
 package dev.orchard.nursery.kubernetes;
 
+import com.google.gson.JsonParseException;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Plot;
@@ -18,18 +19,18 @@ import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import dev.orchard.vine.ShellQuote;
 import dev.orchard.vine.Vine;
-import io.fabric8.kubernetes.api.model.ContainerStateTerminated;
-import io.fabric8.kubernetes.api.model.ContainerStateWaiting;
-import io.fabric8.kubernetes.api.model.ContainerStatus;
-import io.fabric8.kubernetes.api.model.Event;
-import io.fabric8.kubernetes.api.model.HasMetadata;
-import io.fabric8.kubernetes.api.model.ListOptionsBuilder;
-import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
-import io.fabric8.kubernetes.api.model.Pod;
-import io.fabric8.kubernetes.api.model.PodCondition;
-import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientException;
-import io.fabric8.kubernetes.client.dsl.Resource;
+import dev.orchard.vine.KubernetesClients;
+import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.JSON;
+import io.kubernetes.client.openapi.apis.CoreV1Api;
+import io.kubernetes.client.openapi.models.V1ContainerStateTerminated;
+import io.kubernetes.client.openapi.models.V1ContainerStateWaiting;
+import io.kubernetes.client.openapi.models.V1ContainerStatus;
+import io.kubernetes.client.openapi.models.V1PersistentVolumeClaim;
+import io.kubernetes.client.openapi.models.V1Pod;
+import io.kubernetes.client.openapi.models.V1PodCondition;
+import io.kubernetes.client.openapi.models.V1Status;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,22 +66,24 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     private final KubernetesConfig config;
-    private final KubernetesClient client;
+    private final ApiClient client;
+    private final CoreV1Api api;
     private final Function<PodRef, CommandRunner> runners;
     private final Timings timings;
 
     /** The provider owns {@code client} and closes it. */
     public KubernetesGroveProvider(UUID id, String name, KubernetesConfig config, FruitGrower fruitGrower,
-                                   KubernetesClient client) {
+                                   ApiClient client) {
         this(id, name, config, fruitGrower, client,
             pod -> new PodCommandRunner(new PodExec(client, pod)), Timings.DEFAULT);
     }
 
     KubernetesGroveProvider(UUID id, String name, KubernetesConfig config, FruitGrower fruitGrower,
-                            KubernetesClient client, Function<PodRef, CommandRunner> runners, Timings timings) {
+                            ApiClient client, Function<PodRef, CommandRunner> runners, Timings timings) {
         super(id, name, PodPlot.class, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.client = client;
+        this.api = new CoreV1Api(client);
         this.runners = runners;
         this.timings = timings;
     }
@@ -93,9 +96,9 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     @Override
     public boolean isAvailable() {
         try {
-            client.pods().inNamespace(config.namespace()).list(new ListOptionsBuilder().withLimit(1L).build());
+            api.listNamespacedPod(config.namespace()).limit(1).execute();
             return true;
-        } catch (RuntimeException e) {
+        } catch (ApiException | RuntimeException e) {
             log.debug("Cannot list pods in namespace {}", config.namespace(), e);
             return false;
         }
@@ -113,8 +116,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     @Override
     protected PodRef launch(PodPlot plot) throws Exception {
         return explainingRefusals(plot.namespace(), () -> {
-            client.persistentVolumeClaims().inNamespace(plot.namespace())
-                .resource(GrovePodSpec.claim(plot, config.storageClass())).create();
+            api.createNamespacedPersistentVolumeClaim(plot.namespace(),
+                GrovePodSpec.claim(plot, config.storageClass())).execute();
             startPod(plot);
             hostFor(plot).execute("mkdir -p " + ShellQuote.quote(workspacePathFor(plot)));
             return refOf(plot);
@@ -154,7 +157,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         PodPlot pod = narrow(plot);
         return async(pod, () -> {
             deletePod(pod);
-            if (claim(pod).get() == null) {
+            if (claim(pod) == null) {
                 throw new IllegalStateException("the volume of plot " + pod.id() + " is gone: no "
                     + "PersistentVolumeClaim " + pod.namespace() + "/" + pod.podName());
             }
@@ -188,10 +191,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     public CompletableFuture<Plot> inspect(Plot plot) {
         PodPlot pod = narrow(plot);
         return async(pod, () -> {
-            if (claim(pod).get() == null) {
+            if (claim(pod) == null) {
                 return pod.withState(PlotState.WITHERED);
             }
-            Pod found = pod(pod).get();
+            V1Pod found = pod(pod);
             boolean rooted = found != null && isReady(found)
                 && !ContainerLabels.containerIds(hostFor(pod), pod.runtime().cli(), pod.id(), false,
                     PROBE_TIMEOUT_SECONDS).isEmpty();
@@ -205,14 +208,15 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return async(pod, () -> {
             log.info("Uprooting plot {}", pod.id());
             deletePod(pod);
-            delete(claim(pod), "PersistentVolumeClaim " + pod.namespace() + "/" + pod.podName());
+            delete(() -> api.deleteNamespacedPersistentVolumeClaim(pod.podName(), pod.namespace()).execute(),
+                () -> claim(pod), "PersistentVolumeClaim " + pod.namespace() + "/" + pod.podName());
             return null;
         });
     }
 
     @Override
     public void close() {
-        closeAfterDrain(client, CLOSE_DRAIN_LIMIT);
+        closeAfterDrain(() -> KubernetesClients.close(client), CLOSE_DRAIN_LIMIT);
     }
 
     private <T> CompletableFuture<T> async(PodPlot plot, Callable<T> task) {
@@ -236,10 +240,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             return task.call();
         } catch (Exception e) {
             for (Throwable cause = e; cause != null; cause = cause.getCause()) {
-                if (cause instanceof KubernetesClientException refusal && refusal.getCode() == 403) {
+                if (cause instanceof ApiException refusal && refusal.getCode() == 403) {
                     throw new IllegalStateException("Kubernetes refused access to namespace '" + namespace
                         + "': install the chart with groves.enabled=true and groves.namespace=" + namespace
-                        + " (" + refusal.getMessage() + ")", e);
+                        + " (" + describe(refusal) + ")", e);
                 }
             }
             throw e;
@@ -250,28 +254,63 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return new PodRef(plot.namespace(), plot.podName());
     }
 
-    private Resource<Pod> pod(PodPlot plot) {
-        return client.pods().inNamespace(plot.namespace()).withName(plot.podName());
+    /** The server's own message when it sent one; the exception's runs to every response header. */
+    private static String describe(ApiException refusal) {
+        try {
+            V1Status status = JSON.getGson().fromJson(refusal.getResponseBody(), V1Status.class);
+            if (status != null && status.getMessage() != null) {
+                return "HTTP " + refusal.getCode() + ": " + status.getMessage();
+            }
+        } catch (JsonParseException e) {
+            // not a Status: the whole of the exception's message is all there is
+        }
+        return refusal.getMessage();
     }
 
-    private Resource<PersistentVolumeClaim> claim(PodPlot plot) {
-        return client.persistentVolumeClaims().inNamespace(plot.namespace()).withName(plot.podName());
+    /** A call to the API server. */
+    private interface Call<T> {
+        T execute() throws ApiException;
     }
 
-    private static boolean isReady(Pod pod) {
+    /** What {@code read} finds, or null when the server has no such object. */
+    private static <T> T orNull(Call<T> read) throws ApiException {
+        try {
+            return read.execute();
+        } catch (ApiException e) {
+            if (e.getCode() == 404) {
+                return null;
+            }
+            throw e;
+        }
+    }
+
+    private V1Pod pod(PodPlot plot) throws ApiException {
+        return orNull(() -> api.readNamespacedPod(plot.podName(), plot.namespace()).execute());
+    }
+
+    private V1PersistentVolumeClaim claim(PodPlot plot) throws ApiException {
+        return orNull(() -> api.readNamespacedPersistentVolumeClaim(plot.podName(), plot.namespace()).execute());
+    }
+
+    private static boolean isReady(V1Pod pod) {
         return pod.getMetadata().getDeletionTimestamp() == null
             && pod.getStatus() != null
             && "Running".equals(pod.getStatus().getPhase())
-            && pod.getStatus().getConditions().stream()
+            && orEmpty(pod.getStatus().getConditions()).stream()
                 .anyMatch(c -> "Ready".equals(c.getType()) && "True".equals(c.getStatus()));
     }
 
+    /** The client leaves an absent list null. */
+    private static <T> List<T> orEmpty(List<T> list) {
+        return list == null ? List.of() : list;
+    }
+
     /** Creates the pod and waits until it is Ready, which its readiness probe ties to dockerd answering. */
-    private void startPod(PodPlot plot) throws InterruptedException {
-        client.pods().inNamespace(plot.namespace()).resource(GrovePodSpec.pod(plot, config.hostImage())).create();
+    private void startPod(PodPlot plot) throws ApiException, InterruptedException {
+        api.createNamespacedPod(plot.namespace(), GrovePodSpec.pod(plot, config.hostImage())).execute();
         long deadline = System.nanoTime() + timings.ready().toNanos();
         while (true) {
-            Pod pod = pod(plot).get();
+            V1Pod pod = pod(plot);
             if (pod != null && isReady(pod)) {
                 return;
             }
@@ -284,25 +323,25 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         }
     }
 
-    private String notReady(PodPlot plot, Pod pod, boolean finished) {
+    private String notReady(PodPlot plot, V1Pod pod, boolean finished) {
         StringBuilder message = new StringBuilder("Pod ").append(plot.namespace()).append('/').append(plot.podName())
             .append(finished ? " ended before becoming ready" : " was not ready after " + timings.ready());
         podReasons(pod).forEach(reason -> message.append("; ").append(reason));
         try {
             claimEvents(plot).forEach(reason -> message.append("; ").append(reason));
-            PersistentVolumeClaim claim = claim(plot).get();
+            V1PersistentVolumeClaim claim = claim(plot);
             // The API server fills in the class when the cluster has a default one.
             if (config.storageClass() == null && claim != null && claim.getSpec().getStorageClassName() == null) {
                 message.append("; the volume has no StorageClass and the cluster has no default StorageClass: ")
                     .append("set the provider's 'storageClass'");
             }
-        } catch (KubernetesClientException e) {
-            message.append("; the volume's events could not be read: ").append(e.getMessage());
+        } catch (ApiException e) {
+            message.append("; the volume's events could not be read: ").append(describe(e));
         }
         return message.toString();
     }
 
-    private static List<String> podReasons(Pod pod) {
+    private static List<String> podReasons(V1Pod pod) {
         List<String> reasons = new ArrayList<>();
         if (pod == null) {
             reasons.add("the pod no longer exists");
@@ -313,20 +352,20 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         }
         addReason(reasons, "pod " + pod.getStatus().getPhase(), pod.getStatus().getReason(),
             pod.getStatus().getMessage());
-        for (PodCondition condition : pod.getStatus().getConditions()) {
+        for (V1PodCondition condition : orEmpty(pod.getStatus().getConditions())) {
             if (!"True".equals(condition.getStatus())) {
                 addReason(reasons, condition.getType(), condition.getReason(), condition.getMessage());
             }
         }
-        for (ContainerStatus container : pod.getStatus().getContainerStatuses()) {
+        for (V1ContainerStatus container : orEmpty(pod.getStatus().getContainerStatuses())) {
             if (container.getState() == null) {
                 continue;
             }
-            ContainerStateWaiting waiting = container.getState().getWaiting();
+            V1ContainerStateWaiting waiting = container.getState().getWaiting();
             if (waiting != null) {
                 addReason(reasons, "container waiting", waiting.getReason(), waiting.getMessage());
             }
-            ContainerStateTerminated terminated = container.getState().getTerminated();
+            V1ContainerStateTerminated terminated = container.getState().getTerminated();
             if (terminated != null) {
                 addReason(reasons, "container exited " + terminated.getExitCode(), terminated.getReason(),
                     terminated.getMessage());
@@ -343,26 +382,25 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             Stream.of(reason, message).filter(Objects::nonNull).toList()));
     }
 
-    private List<String> claimEvents(PodPlot plot) {
-        List<Event> events = client.v1().events().inNamespace(plot.namespace())
-            .withField("involvedObject.kind", "PersistentVolumeClaim")
-            .withField("involvedObject.name", plot.podName())
-            .list().getItems();
-        return events.stream()
+    private List<String> claimEvents(PodPlot plot) throws ApiException {
+        return api.listNamespacedEvent(plot.namespace())
+            .fieldSelector("involvedObject.kind=PersistentVolumeClaim,involvedObject.name=" + plot.podName())
+            .execute().getItems().stream()
             .map(e -> "volume " + e.getReason() + ": " + e.getMessage())
             .toList();
     }
 
-    private void deletePod(PodPlot plot) throws InterruptedException {
-        delete(pod(plot), "Pod " + plot.namespace() + "/" + plot.podName());
+    private void deletePod(PodPlot plot) throws ApiException, InterruptedException {
+        delete(() -> api.deleteNamespacedPod(plot.podName(), plot.namespace()).execute(),
+            () -> pod(plot), "Pod " + plot.namespace() + "/" + plot.podName());
     }
 
     /** Deletes and waits until the object is observed gone; deleting what does not exist succeeds. */
-    private <T extends HasMetadata> void delete(Resource<T> resource, String description)
-            throws InterruptedException {
-        resource.delete();
+    private void delete(Call<?> delete, Call<?> read, String description)
+            throws ApiException, InterruptedException {
+        orNull(delete);
         long deadline = System.nanoTime() + timings.delete().toNanos();
-        while (resource.get() != null) {
+        while (read.execute() != null) {
             if (System.nanoTime() >= deadline) {
                 throw new IllegalStateException(
                     description + " still exists " + timings.delete() + " after it was deleted");

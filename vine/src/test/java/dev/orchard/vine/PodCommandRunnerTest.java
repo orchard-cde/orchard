@@ -1,10 +1,8 @@
 package dev.orchard.vine;
 
-import io.fabric8.kubernetes.client.Config;
-import io.fabric8.kubernetes.client.ConfigBuilder;
-import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientBuilder;
-import io.fabric8.kubernetes.client.KubernetesClientException;
+import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.util.ClientBuilder;
 import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
 import mockwebserver3.MockWebServer;
@@ -20,12 +18,15 @@ import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -52,13 +53,12 @@ class PodCommandRunnerTest {
     private Consumer<WebSocket> onStdinClosed = socket -> { };
 
     private MockWebServer server;
-    private KubernetesClient client;
+    private ApiClient client;
     private PodExec exec;
     private PodCommandRunner runner;
 
     @BeforeEach
     void start() throws IOException {
-        // fabric8's mock server cannot negotiate v5.channel.k8s.io
         server = new MockWebServer();
         server.setDispatcher(new Dispatcher() {
             @Override
@@ -67,18 +67,14 @@ class PodCommandRunnerTest {
             }
         });
         server.start();
-        Config config = new ConfigBuilder(Config.empty())
-            .withMasterUrl("http://" + server.getHostName() + ":" + server.getPort())
-            .withRequestRetryBackoffLimit(0)
-            .build();
-        client = new KubernetesClientBuilder().withConfig(config).build();
+        client = new ClientBuilder().setBasePath("http://" + server.getHostName() + ":" + server.getPort()).build();
         exec = new PodExec(client, new PodRef("ns", "grove"));
         runner = new PodCommandRunner(exec);
     }
 
     @AfterEach
     void stop() {
-        client.close();
+        KubernetesClients.close(client);
         server.close();
     }
 
@@ -147,12 +143,6 @@ class PodCommandRunnerTest {
         return List.of("setpriv", "--reuid=orchard", "--regid=orchard", "--init-groups",
             "env", "HOME=/home/orchard", "/bin/sh", "-c", PodCommandRunner.WATCHDOG, "orchard-exec",
             Long.toString(timeoutSeconds), command);
-    }
-
-    /** The drop this guards against is intermittent and needs a real cluster, so pin the transport. */
-    @Test
-    void clientUsesOkHttpNotVertx() {
-        assertThat(client.getHttpClient().getClass().getName()).contains("okhttp");
     }
 
     @Test
@@ -493,7 +483,7 @@ class PodCommandRunnerTest {
             .isInstanceOf(IOException.class)
             .hasMessageContaining("ns/grove")
             .cause()
-            .isInstanceOfSatisfying(KubernetesClientException.class, e -> assertThat(e.getCode()).isEqualTo(403));
+            .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.getCode()).isEqualTo(403));
     }
 
     /** What an API server answers when it does not serve the requested subprotocol. */
@@ -506,4 +496,132 @@ class PodCommandRunnerTest {
             .hasMessageContaining("v5.channel.k8s.io")
             .hasNoCause();
     }
+    @Test
+    void aPausedReaderGetsEveryByte() throws Exception {
+        int frames = 64;
+        onOpen = socket -> {
+            for (int i = 0; i < frames; i++) {
+                frame(socket, STDOUT, Integer.toString(i % 10).repeat(128 * 1024));
+            }
+            exit(socket, 0);
+        };
+
+        try (PodExec.Session session = exec.open(List.of("yes"), false, false)) {
+            byte[] start = session.stdout().readNBytes(1000);
+            Thread.sleep(1500);
+            byte[] rest = session.stdout().readAllBytes();
+
+            assertThat(start.length + rest.length).isEqualTo(frames * 128 * 1024);
+            assertThat(rest[rest.length - 1]).isEqualTo((byte) ('0' + (frames - 1) % 10));
+            assertThat(session.exitCode().get(10, TimeUnit.SECONDS)).isZero();
+        }
+    }
+
+    /** A reading thread that ends must not take the output that follows with it. */
+    @Test
+    void outputSurvivesAChangeOfReadingThread() throws Exception {
+        CompletableFuture<Void> firstReaderGone = new CompletableFuture<>();
+        onOpen = socket -> {
+            frame(socket, STDOUT, "first");
+            firstReaderGone.thenRun(() -> {
+                frame(socket, STDOUT, "second");
+                exit(socket, 0);
+            });
+        };
+
+        try (PodExec.Session session = exec.open(List.of("yes"), false, false)) {
+            Thread first = Thread.ofPlatform().start(() -> {
+                try {
+                    session.stdout().readNBytes(5);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+            first.join();
+            firstReaderGone.complete(null);
+
+            assertThat(session.exitCode().get(10, TimeUnit.SECONDS)).isZero();
+            assertThat(session.stdout().readAllBytes()).asString(StandardCharsets.UTF_8).isEqualTo("second");
+        }
+    }
+
+    /**
+     * The server stops reading for longer than the ten seconds the client's own stream waits for
+     * room, with more input than the transport will queue.
+     */
+    @Test
+    void aWriterIsHeldBackWhileTheServerIsNotReading() throws Exception {
+        byte[] input = new byte[48 * 1024 * 1024];
+        CountDownLatch reading = new CountDownLatch(1);
+        onOpen = socket -> { };
+        onStdin = socket -> {
+            try {
+                reading.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        onStdinClosed = socket -> exit(socket, 0);
+
+        try (PodExec.Session session = exec.open(List.of("cat"), true, false)) {
+            CompletableFuture<Void> written = CompletableFuture.runAsync(() -> {
+                try {
+                    session.stdin().write(input);
+                    session.stdin().close();
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }, task -> Thread.ofVirtual().start(task));
+
+            assertThatThrownBy(() -> written.get(12, TimeUnit.SECONDS)).isInstanceOf(TimeoutException.class);
+            reading.countDown();
+
+            written.get(30, TimeUnit.SECONDS);
+            assertThat(session.exitCode().get(30, TimeUnit.SECONDS)).isZero();
+        }
+        assertThat(received.size()).isEqualTo(input.length);
+    }
+
+    /** The read timeout bounds REST calls, not a session that is merely quiet. */
+    @Test
+    void aSessionQuietForLongerThanTheReadTimeoutSurvives() throws Exception {
+        client.setHttpClient(client.getHttpClient().newBuilder().readTimeout(Duration.ofMillis(300)).build());
+        onOpen = socket -> CompletableFuture.delayedExecutor(1200, TimeUnit.MILLISECONDS)
+            .execute(() -> exit(socket, 0));
+
+        try (PodExec.Session session = exec.open(List.of("sleep", "1"), false, false)) {
+            assertThat(session.exitCode().get(10, TimeUnit.SECONDS)).isZero();
+        }
+    }
+
+    @Test
+    void closingASessionWithUnsentInputDoesNotWait() throws Exception {
+        CountDownLatch done = new CountDownLatch(1);
+        onOpen = socket -> { };
+        onStdin = socket -> {
+            try {
+                done.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        PodExec.Session session = exec.open(List.of("cat"), true, false);
+        Thread writer = Thread.ofVirtual().start(() -> {
+            try {
+                session.stdin().write(new byte[48 * 1024 * 1024]);
+            } catch (IOException e) {
+                // expected once the session is closed
+            }
+        });
+        Thread.sleep(1000);
+
+        long started = System.nanoTime();
+        session.close();
+
+        assertThat(System.nanoTime() - started).isLessThan(TimeUnit.SECONDS.toNanos(2));
+        done.countDown();
+        writer.join(10_000);
+        assertThat(writer.isAlive()).isFalse();
+    }
+
 }

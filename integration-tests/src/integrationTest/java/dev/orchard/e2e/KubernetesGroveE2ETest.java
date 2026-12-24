@@ -11,9 +11,11 @@ import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.trellis.OrchardApplication;
 import dev.orchard.trellis.config.GatewayAddress;
 import dev.orchard.vine.KubernetesClients;
-import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
-import io.fabric8.kubernetes.api.model.Pod;
-import io.fabric8.kubernetes.client.KubernetesClient;
+import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.apis.CoreV1Api;
+import io.kubernetes.client.openapi.models.V1PersistentVolumeClaim;
+import io.kubernetes.client.openapi.models.V1Pod;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -141,8 +143,9 @@ class KubernetesGroveE2ETest {
         config.put("kubeconfig", KubernetesPrerequisiteExtension.kubeconfig().toString());
         var provider = groves.createProvider("kind", "kubernetes", config);
         String secret = "e2e-" + UUID.randomUUID();
-        try (KubernetesClient cluster =
-                 KubernetesClients.create(KubernetesPrerequisiteExtension.kubeconfig())) {
+        ApiClient client = KubernetesClients.create(KubernetesPrerequisiteExtension.kubeconfig());
+        CoreV1Api cluster = new CoreV1Api(client);
+        try {
             try {
                 groves.putSecret(E2E_SECRET_NAME, secret);
                 UUID groveId = groves.plant("kind");
@@ -154,6 +157,8 @@ class KubernetesGroveE2ETest {
             } finally {
                 groves.deleteSecretQuietly(E2E_SECRET_NAME);
             }
+        } finally {
+            KubernetesClients.close(client);
         }
         assertThat(output.getAll()).as("trellis log: injection logged, value absent")
             .contains("Injected secrets [" + E2E_SECRET_NAME + "]")
@@ -163,7 +168,7 @@ class KubernetesGroveE2ETest {
             .doesNotContain(secret);
     }
 
-    private void exercise(GroveClient groves, KubernetesClient cluster, UUID groveId, UUID providerId,
+    private void exercise(GroveClient groves, CoreV1Api cluster, UUID groveId, UUID providerId,
                           String secret) throws Exception {
         GroveResponse flourishing = groves.awaitRooted(groveId, "flourishing");
         assertThat(flourishing.plot().providerId()).as("flourishing: provider").isEqualTo(providerId);
@@ -206,8 +211,8 @@ class KubernetesGroveE2ETest {
         assertSecretDelivered(groveId, secret, "start");
         assertResumed(ssh, groveId, markerFile, marker, fruit.containerId(), "start");
 
-        cluster.pods().inNamespace(KubernetesPrerequisiteExtension.NAMESPACE)
-            .withLabel(GROVE_LABEL, groveId.toString()).delete();
+        cluster.deleteCollectionNamespacedPod(KubernetesPrerequisiteExtension.NAMESPACE)
+            .labelSelector(GROVE_LABEL + "=" + groveId).execute();
         await().atMost(GROVE_CLEARED_TIMEOUT)
             .untilAsserted(() -> assertThat(pods(cluster, groveId)).as("pod deleted by hand").isEmpty());
         groves.stopAndAwaitDormant(groveId);
@@ -264,14 +269,14 @@ class KubernetesGroveE2ETest {
         return plot;
     }
 
-    private static List<Pod> pods(KubernetesClient cluster, UUID groveId) {
-        return cluster.pods().inNamespace(KubernetesPrerequisiteExtension.NAMESPACE)
-            .withLabel(GROVE_LABEL, groveId.toString()).list().getItems();
+    private static List<V1Pod> pods(CoreV1Api cluster, UUID groveId) throws ApiException {
+        return cluster.listNamespacedPod(KubernetesPrerequisiteExtension.NAMESPACE)
+            .labelSelector(GROVE_LABEL + "=" + groveId).execute().getItems();
     }
 
-    private static List<PersistentVolumeClaim> claims(KubernetesClient cluster, UUID groveId) {
-        return cluster.persistentVolumeClaims().inNamespace(KubernetesPrerequisiteExtension.NAMESPACE)
-            .withLabel(GROVE_LABEL, groveId.toString()).list().getItems();
+    private static List<V1PersistentVolumeClaim> claims(CoreV1Api cluster, UUID groveId) throws ApiException {
+        return cluster.listNamespacedPersistentVolumeClaim(KubernetesPrerequisiteExtension.NAMESPACE)
+            .labelSelector(GROVE_LABEL + "=" + groveId).execute().getItems();
     }
 
     private static Path gatewayLog() {

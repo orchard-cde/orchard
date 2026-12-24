@@ -1,7 +1,9 @@
 package dev.orchard.e2e;
 
 import dev.orchard.vine.KubernetesClients;
-import io.fabric8.kubernetes.client.KubernetesClient;
+import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.apis.CoreV1Api;
 import org.junit.jupiter.api.extension.ConditionEvaluationResult;
 import org.junit.jupiter.api.extension.ExecutionCondition;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -68,18 +70,27 @@ public class KubernetesPrerequisiteExtension implements ExecutionCondition {
     }
 
     private static void checkCluster(List<String> missing) {
-        try (KubernetesClient client = KubernetesClients.create(kubeconfig(), config -> { })) {
-            if (client.namespaces().withName(NAMESPACE).get() == null) {
+        ApiClient client = KubernetesClients.create(kubeconfig());
+        try {
+            CoreV1Api api = new CoreV1Api(client);
+            try {
+                api.readNamespace(NAMESPACE).execute();
+            } catch (ApiException e) {
+                if (e.getCode() != 404) {
+                    throw e;
+                }
                 missing.add("Namespace " + NAMESPACE + " not found (run scripts/setup-kind-e2e.sh)");
             }
-            boolean loaded = client.nodes().list().getItems().stream()
+            boolean loaded = api.listNode().execute().getItems().stream()
                 .flatMap(node -> node.getStatus().getImages().stream())
                 .anyMatch(image -> image.getNames().contains(HOST_IMAGE));
             if (!loaded) {
                 missing.add("Image " + HOST_IMAGE + " is on no node (run scripts/setup-kind-e2e.sh)");
             }
-        } catch (RuntimeException e) {
+        } catch (ApiException | RuntimeException e) {
             missing.add("Cluster not reachable: " + e.getMessage());
+        } finally {
+            KubernetesClients.close(client);
         }
     }
 }

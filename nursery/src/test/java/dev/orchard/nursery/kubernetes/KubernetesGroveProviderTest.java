@@ -12,34 +12,29 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.PodCommandRunner;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
-import io.fabric8.kubernetes.api.model.EventBuilder;
-import io.fabric8.kubernetes.api.model.EventList;
-import io.fabric8.kubernetes.api.model.PersistentVolumeClaim;
-import io.fabric8.kubernetes.api.model.Pod;
-import io.fabric8.kubernetes.api.model.PodBuilder;
-import io.fabric8.kubernetes.api.model.PodStatus;
-import io.fabric8.kubernetes.api.model.PodStatusBuilder;
-import io.fabric8.kubernetes.api.model.Quantity;
-import io.fabric8.kubernetes.client.Config;
-import io.fabric8.kubernetes.client.ConfigBuilder;
-import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientBuilder;
-import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
-import io.fabric8.kubernetes.client.server.mock.KubernetesCrudDispatcher;
-import io.fabric8.mockwebserver.MockWebServer;
-import io.fabric8.mockwebserver.http.Dispatcher;
-import io.fabric8.mockwebserver.http.MockResponse;
-import io.fabric8.mockwebserver.http.RecordedRequest;
-import io.fabric8.mockwebserver.http.WebSocket;
-import io.fabric8.mockwebserver.http.WebSocketListener;
+import com.google.gson.JsonParser;
+import dev.orchard.vine.KubernetesClients;
+import io.kubernetes.client.custom.Quantity;
+import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.models.V1ContainerState;
+import io.kubernetes.client.openapi.models.V1ContainerStateWaiting;
+import io.kubernetes.client.openapi.models.V1ContainerStatus;
+import io.kubernetes.client.openapi.models.V1ObjectMeta;
+import io.kubernetes.client.openapi.models.V1PersistentVolumeClaim;
+import io.kubernetes.client.openapi.models.V1PodCondition;
+import io.kubernetes.client.openapi.models.V1Pod;
+import io.kubernetes.client.openapi.models.V1PodStatus;
+import mockwebserver3.RecordedRequest;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -49,8 +44,6 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -68,45 +61,25 @@ class KubernetesGroveProviderTest {
     private final List<String> requests = new CopyOnWriteArrayList<>();
 
     /** The status the fake kubelet gives a new pod; null leaves it without one. */
-    private volatile PodStatus kubeletStatus = ready();
+    private volatile V1PodStatus kubeletStatus = ready();
     private volatile String runningContainers = "abc123\n";
     private volatile Predicate<RecordedRequest> refused = request -> false;
     private volatile int refusalCode = 403;
 
-    private MockWebServer server;
-    private KubernetesClient client;
+    private final FakeApiServer server = new FakeApiServer();
+    private ApiClient client;
     private Thread kubelet;
 
-    @BeforeEach
-    void start() {
-        server = new MockWebServer();
-        KubernetesCrudDispatcher crud = new KubernetesCrudDispatcher();
-        server.setDispatcher(new Dispatcher() {
-            @Override
-            public MockResponse dispatch(RecordedRequest request) {
-                requests.add(request.method() + " " + request.getPath());
-                if (refused.test(request)) {
-                    return new MockResponse().setResponseCode(refusalCode)
-                        .setHeader("Content-Type", "application/json")
-                        .setBody("{\"kind\":\"Status\",\"code\":" + refusalCode + ",\"message\":\"refused\"}");
-                }
-                if (request.getPath().contains("/events?fieldSelector=")) {
-                    return selectedEvents(crud, request.getPath());
-                }
-                return crud.dispatch(request);
-            }
+    @TempDir
+    Path home;
 
-            @Override
-            public void shutdown() {
-                crud.shutdown();
-            }
+    @BeforeEach
+    void start() throws IOException {
+        server.start(request -> {
+            requests.add(request.getMethod() + " " + request.getTarget());
+            return refused.test(request) ? FakeApiServer.status(refusalCode, "refused") : null;
         });
-        server.start();
-        Config config = new ConfigBuilder(Config.empty())
-            .withMasterUrl("http://" + server.getHostName() + ":" + server.getPort())
-            .withRequestRetryBackoffLimit(0)
-            .build();
-        client = new KubernetesClientBuilder().withConfig(config).build();
+        client = KubernetesClients.create(server.kubeconfig(home));
         kubelet = Thread.ofVirtual().start(this::runKubelet);
     }
 
@@ -114,61 +87,35 @@ class KubernetesGroveProviderTest {
     void stop() throws InterruptedException {
         kubelet.interrupt();
         kubelet.join();
-        client.close();
-        server.shutdown();
-    }
-
-    /** The CRUD mock cannot select events by their involved object, so the selector is applied here. */
-    private static MockResponse selectedEvents(KubernetesCrudDispatcher crud, String path) {
-        URI uri = URI.create(path);
-        Map<String, String> selector = Stream.of(uri.getQuery().substring("fieldSelector=".length()).split(","))
-            .map(term -> term.split("=", 2))
-            .collect(Collectors.toMap(term -> term[0], term -> term[1]));
-        KubernetesSerialization json = new KubernetesSerialization();
-        EventList events = json.unmarshal(crud.handleGet(uri.getPath()).getBody().readUtf8(), EventList.class);
-        events.getItems().removeIf(event ->
-            !event.getInvolvedObject().getKind().equals(selector.get("involvedObject.kind"))
-                || !event.getInvolvedObject().getName().equals(selector.get("involvedObject.name")));
-        return new MockResponse().setResponseCode(200)
-            .setHeader("Content-Type", "application/json")
-            .setBody(json.asJson(events));
+        KubernetesClients.close(client);
+        server.close();
     }
 
     private void runKubelet() {
         while (!Thread.currentThread().isInterrupted()) {
             try {
-                PodStatus status = kubeletStatus;
+                V1PodStatus status = kubeletStatus;
                 if (status != null) {
-                    for (Pod pod : client.pods().inNamespace(NS).list().getItems()) {
-                        if (pod.getStatus() == null || pod.getStatus().getPhase() == null) {
-                            pod.setStatus(status);
-                            client.pods().inNamespace(NS).resource(pod).updateStatus();
-                        }
-                    }
+                    server.giveNewPodsStatus(status);
                 }
                 Thread.sleep(5);
             } catch (InterruptedException e) {
                 return;
-            } catch (RuntimeException e) {
-                // the pod went away between list and update, or the API is refusing
             }
         }
     }
 
-    private static PodStatus ready() {
-        return new PodStatusBuilder().withPhase("Running")
-            .addNewCondition().withType("Ready").withStatus("True").endCondition()
-            .build();
+    private static V1PodStatus ready() {
+        return new V1PodStatus().phase("Running")
+            .conditions(List.of(new V1PodCondition().type("Ready").status("True")));
     }
 
-    private static PodStatus unschedulable() {
-        return new PodStatusBuilder().withPhase("Pending")
-            .addNewCondition().withType("PodScheduled").withStatus("False").withReason("Unschedulable")
-            .withMessage("0/3 nodes are available: insufficient memory").endCondition()
-            .addNewContainerStatus().withName("grove").withNewState().withNewWaiting()
-            .withReason("ImagePullBackOff").withMessage("no such image").endWaiting().endState()
-            .endContainerStatus()
-            .build();
+    private static V1PodStatus unschedulable() {
+        return new V1PodStatus().phase("Pending")
+            .conditions(List.of(new V1PodCondition().type("PodScheduled").status("False").reason("Unschedulable")
+                .message("0/3 nodes are available: insufficient memory")))
+            .containerStatuses(List.of(new V1ContainerStatus().name("grove").state(new V1ContainerState()
+                .waiting(new V1ContainerStateWaiting().reason("ImagePullBackOff").message("no such image")))));
     }
 
     private final CommandRunner runner = new CommandRunner() {
@@ -214,16 +161,16 @@ class KubernetesGroveProviderTest {
         return plot;
     }
 
-    private Pod pod(PodPlot plot) {
-        return client.pods().inNamespace(NS).withName(plot.podName()).get();
+    private V1Pod pod(PodPlot plot) {
+        return server.read("pods", plot.podName(), V1Pod.class);
     }
 
-    private PersistentVolumeClaim pvc(PodPlot plot) {
-        return client.persistentVolumeClaims().inNamespace(NS).withName(plot.podName()).get();
+    private V1PersistentVolumeClaim pvc(PodPlot plot) {
+        return server.read("persistentvolumeclaims", plot.podName(), V1PersistentVolumeClaim.class);
     }
 
     private void deletePod(PodPlot plot) {
-        client.pods().inNamespace(NS).withName(plot.podName()).delete();
+        server.remove("pods", plot.podName());
     }
 
     @Test
@@ -248,14 +195,14 @@ class KubernetesGroveProviderTest {
 
         Map<String, String> labels = Map.of("orchard.dev/grove-id", groveId.toString(),
             "orchard.dev/plot-id", plot.id().toString(), "orchard.dev/provider-id", providerId.toString());
-        PersistentVolumeClaim claim = pvc(plot);
+        V1PersistentVolumeClaim claim = pvc(plot);
         assertThat(claim.getMetadata().getLabels()).containsAllEntriesOf(labels);
         assertThat(claim.getSpec().getAccessModes()).containsExactly("ReadWriteOnce");
         assertThat(claim.getSpec().getResources().getRequests()).containsExactly(
             Map.entry("storage", new Quantity("50Gi")));
         assertThat(claim.getSpec().getStorageClassName()).isNull();
 
-        Pod pod = pod(plot);
+        V1Pod pod = pod(plot);
         assertThat(pod.getMetadata().getName()).isEqualTo("grove-" + plot.id());
         assertThat(pod.getMetadata().getLabels()).containsAllEntriesOf(labels);
         assertThat(pod.getSpec().getRestartPolicy()).isEqualTo("Never");
@@ -263,8 +210,8 @@ class KubernetesGroveProviderTest {
         assertThat(pod.getSpec().getContainers()).hasSize(1);
         var container = pod.getSpec().getContainers().getFirst();
         assertThat(container.getImage()).isEqualTo(IMAGE);
-        assertThat(container.getCommand()).isEmpty();
-        assertThat(container.getArgs()).isEmpty();
+        assertThat(container.getCommand()).isNullOrEmpty();
+        assertThat(container.getArgs()).isNullOrEmpty();
         assertThat(container.getSecurityContext().getPrivileged()).isTrue();
         Map<String, Quantity> resources = Map.of("cpu", new Quantity("2"), "memory", new Quantity("4096Mi"));
         assertThat(container.getResources().getRequests()).isEqualTo(resources);
@@ -295,24 +242,9 @@ class KubernetesGroveProviderTest {
         assertThat(provider.plantSubstrate(draft(provider, groveId)).join().state()).isEqualTo(PlotState.BLIGHTED);
 
         PodPlot plot = draft(provider, groveId);
-        client.v1().events().inNamespace(NS).resource(new EventBuilder()
-            .withNewMetadata().withName("e1").withNamespace(NS).endMetadata()
-            .withNewInvolvedObject().withKind("PersistentVolumeClaim").withName(plot.podName()).withNamespace(NS)
-            .endInvolvedObject()
-            .withReason("ProvisioningFailed").withMessage("volume plugin exploded")
-            .build()).create();
-        client.v1().events().inNamespace(NS).resource(new EventBuilder()
-            .withNewMetadata().withName("e2").withNamespace(NS).endMetadata()
-            .withNewInvolvedObject().withKind("PersistentVolumeClaim").withName("another-claim").withNamespace(NS)
-            .endInvolvedObject()
-            .withReason("ProvisioningFailed").withMessage("another grove's trouble")
-            .build()).create();
-        client.v1().events().inNamespace(NS).resource(new EventBuilder()
-            .withNewMetadata().withName("e3").withNamespace(NS).endMetadata()
-            .withNewInvolvedObject().withKind("Pod").withName(plot.podName()).withNamespace(NS)
-            .endInvolvedObject()
-            .withReason("Scheduled").withMessage("not a volume event")
-            .build()).create();
+        server.event("PersistentVolumeClaim", plot.podName(), "ProvisioningFailed", "volume plugin exploded");
+        server.event("PersistentVolumeClaim", "another-claim", "ProvisioningFailed", "another grove's trouble");
+        server.event("Pod", plot.podName(), "Scheduled", "not a volume event");
         assertThatThrownBy(() -> provider.launch(plot))
             .hasMessageContaining("Unschedulable")
             .hasMessageContaining("insufficient memory")
@@ -325,7 +257,7 @@ class KubernetesGroveProviderTest {
 
     @Test
     void plantFailsAtOnceWhenThePodFails() {
-        kubeletStatus = new PodStatusBuilder().withPhase("Failed").withReason("Evicted").build();
+        kubeletStatus = new V1PodStatus().phase("Failed").reason("Evicted");
         KubernetesGroveProvider provider = new KubernetesGroveProvider(providerId, "k8s",
             new KubernetesConfig(NS, IMAGE, null, null), new FruitGrower(), client, pod -> runner,
             new KubernetesGroveProvider.Timings(Duration.ofMinutes(5), Duration.ofSeconds(1), Duration.ofMillis(10)));
@@ -367,8 +299,7 @@ class KubernetesGroveProviderTest {
         PodPlot plot = planted(provider);
         deletePod(plot);
         kubeletStatus = unschedulable();
-        client.pods().inNamespace(NS).resource(new PodBuilder()
-            .withNewMetadata().withName(plot.podName()).endMetadata().build()).create();
+        server.put("pods", plot.podName(), new V1Pod().metadata(new V1ObjectMeta().name(plot.podName())));
 
         assertThat(provider.inspect(plot).join().state()).isEqualTo(PlotState.DORMANT);
     }
@@ -377,9 +308,9 @@ class KubernetesGroveProviderTest {
     void inspectFailedPodWithPvcIsDormant() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
-        Pod failed = pod(plot);
-        failed.setStatus(new PodStatusBuilder(ready()).withPhase("Failed").build());
-        client.pods().inNamespace(NS).resource(failed).updateStatus();
+        V1Pod failed = pod(plot);
+        failed.setStatus(ready().phase("Failed"));
+        server.put("pods", plot.podName(), failed);
 
         assertThat(provider.inspect(plot).join().state()).isEqualTo(PlotState.DORMANT);
     }
@@ -406,7 +337,7 @@ class KubernetesGroveProviderTest {
         PodPlot plot = planted(provider);
         refusalCode = 500;
         for (String resource : List.of("/persistentvolumeclaims", "/pods")) {
-            refused = request -> request.getPath().contains(resource);
+            refused = request -> request.getTarget().contains(resource);
 
             assertThatThrownBy(() -> provider.inspect(plot).join()).as(resource).hasMessageContaining("refused");
         }
@@ -462,8 +393,7 @@ class KubernetesGroveProviderTest {
     }
 
     private void holdPod(PodPlot plot) {
-        client.pods().inNamespace(NS).withName(plot.podName()).edit(p -> new PodBuilder(p)
-            .editMetadata().addToFinalizers("test/hold").endMetadata().build());
+        server.hold("pods", plot.podName());
     }
 
     @Test
@@ -510,10 +440,7 @@ class KubernetesGroveProviderTest {
     void uprootFailsIfPvcRemains() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
-        client.persistentVolumeClaims().inNamespace(NS).withName(plot.podName()).edit(c -> {
-            c.getMetadata().setFinalizers(List.of("kubernetes.io/pvc-protection"));
-            return c;
-        });
+        server.hold("persistentvolumeclaims", plot.podName());
 
         assertThatThrownBy(() -> provider.uproot(plot).join())
             .hasMessageContaining("PersistentVolumeClaim")
@@ -526,7 +453,7 @@ class KubernetesGroveProviderTest {
             new KubernetesConfig(NS, IMAGE, null, null), new FruitGrower(), client,
             pod -> new PodCommandRunner(new PodExec(client, pod)),
             new KubernetesGroveProvider.Timings(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofMillis(10)));
-        refused = request -> request.getPath().contains("/exec?");
+        refused = request -> request.getTarget().contains("/exec?");
 
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
             .hasMessageContaining("groves.enabled=true and groves.namespace=" + NS)
@@ -582,4 +509,41 @@ class KubernetesGroveProviderTest {
     void aDormantPlotMayStillHoldAPod() {
         assertThat(provider().dormantMayHoldCompute()).isTrue();
     }
+    /** What was sent before the change of client, but for quantities, which the server canonicalises. */
+    @Test
+    void thePodAndVolumeSentAreUnchanged() {
+        PodPlot plot = planted(provider("fast"));
+        String labels = """
+            {"orchard.dev/provider-id":"%s","orchard.dev/plot-id":"%s","orchard.dev/grove-id":"%s"}"""
+            .formatted(providerId, plot.id(), groveId);
+
+        assertThat(server.created("pods")).isEqualTo(JsonParser.parseString("""
+            {"apiVersion":"v1","kind":"Pod","metadata":{"labels":%1$s,"name":"%2$s"},
+             "spec":{"automountServiceAccountToken":false,"containers":[{"image":"%3$s","name":"grove",
+             "readinessProbe":{"exec":{"command":["docker","info"]},"periodSeconds":5,"timeoutSeconds":10},
+             "resources":{"limits":{"cpu":"2","memory":"4Gi"},"requests":{"cpu":"2","memory":"4Gi"}},
+             "securityContext":{"privileged":true},
+             "volumeMounts":[{"mountPath":"/var/lib/orchard/workspaces","name":"grove","subPath":"workspaces"},
+             {"mountPath":"/var/lib/docker","name":"grove","subPath":"docker"}]}],"restartPolicy":"Never",
+             "volumes":[{"name":"grove","persistentVolumeClaim":{"claimName":"%2$s"}}]}}"""
+            .formatted(labels, plot.podName(), IMAGE)));
+        assertThat(server.created("persistentvolumeclaims")).isEqualTo(JsonParser.parseString("""
+            {"apiVersion":"v1","kind":"PersistentVolumeClaim","metadata":{"labels":%s,"name":"%s"},
+             "spec":{"accessModes":["ReadWriteOnce"],"resources":{"requests":{"storage":"50Gi"}},
+             "storageClassName":"fast"}}""".formatted(labels, plot.podName())));
+    }
+
+    @Test
+    void eventsAreSelectedByTheServer() {
+        kubeletStatus = unschedulable();
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = draft(provider, groveId);
+
+        assertThatThrownBy(() -> provider.launch(plot)).hasMessageContaining("not ready");
+
+        assertThat(requests).anySatisfy(request -> assertThat(URLDecoder.decode(request, StandardCharsets.UTF_8))
+            .contains("/events?fieldSelector=involvedObject.kind=PersistentVolumeClaim,involvedObject.name="
+                + plot.podName()));
+    }
+
 }

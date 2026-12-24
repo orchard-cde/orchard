@@ -1,28 +1,29 @@
 package dev.orchard.vine;
 
-import io.fabric8.kubernetes.api.model.Status;
-import io.fabric8.kubernetes.api.model.StatusCause;
-import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientException;
-import io.fabric8.kubernetes.client.http.AsyncBody;
-import io.fabric8.kubernetes.client.http.HttpClient;
-import io.fabric8.kubernetes.client.http.HttpRequest;
-import io.fabric8.kubernetes.client.http.HttpResponse;
-import io.fabric8.kubernetes.client.http.Interceptor;
-import io.fabric8.kubernetes.client.http.WebSocket;
-import io.fabric8.kubernetes.client.http.WebSocketHandshakeException;
-import io.fabric8.kubernetes.client.utils.KubernetesSerialization;
-import io.fabric8.kubernetes.client.utils.URLUtils;
+import io.kubernetes.client.openapi.ApiClient;
+import io.kubernetes.client.openapi.ApiException;
+import io.kubernetes.client.openapi.JSON;
+import io.kubernetes.client.openapi.Pair;
+import io.kubernetes.client.openapi.models.V1Status;
+import io.kubernetes.client.openapi.models.V1StatusCause;
+import io.kubernetes.client.util.WebSocketStreamHandler;
+import io.kubernetes.client.util.WebSockets;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
-import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -32,18 +33,19 @@ import java.util.concurrent.TimeoutException;
 /**
  * Starts processes in one pod over the Kubernetes exec API.
  *
- * <p>This speaks the {@code v5.channel.k8s.io} WebSocket protocol itself, over the client's transport
- * and credentials: it is the first version that can close a process's standard input, and fabric8's
- * own exec stops at {@code v4}.
+ * <p>The protocol, {@code v5.channel.k8s.io} (the first that can close a process's standard input),
+ * is the official client's {@link WebSocketStreamHandler}. Its {@code Exec} is not used: it returns
+ * before the server has answered, so it reports neither a refusal nor an older protocol, and it
+ * buffers output in pipes that drop it once the reading thread has ended.
  */
 public final class PodExec {
 
     private static final String PROTOCOL = "v5.channel.k8s.io";
 
-    private final KubernetesClient client;
+    private final ApiClient client;
     private final PodRef pod;
 
-    public PodExec(KubernetesClient client, PodRef pod) {
+    public PodExec(ApiClient client, PodRef pod) {
         this.client = client;
         this.pod = pod;
     }
@@ -88,96 +90,80 @@ public final class PodExec {
      * so secrets belong on stdin.
      *
      * @throws IOException if the exec cannot start. A refusal by the API server has a
-     *     {@link KubernetesClientException} with its status code as the cause.
+     *     {@link ApiException} with its status code as the cause.
      */
     public Session open(List<String> argv, boolean stdin, boolean tty) throws IOException {
-        CompletableFuture<String> negotiated = new CompletableFuture<>();
-        ExecSession session = new ExecSession(stdin, tty, client.getKubernetesSerialization());
+        ExecSession session = new ExecSession(stdin, tty);
         WebSocket socket;
+        try {
+            // No write timeout: a process that reads its input slowly holds a write for as long as it likes.
+            socket = client.getHttpClient().newBuilder().writeTimeout(Duration.ZERO).build()
+                .newWebSocket(request(argv, stdin, tty), session.listener());
+        } catch (ApiException | RuntimeException e) {
+            throw couldNotStart(e.getMessage(), e);
+        }
         String protocol;
         try {
-            long timeoutMs = client.getConfiguration().getRequestTimeout();
-            CompletableFuture<WebSocket> connecting = recordingProtocol(negotiated).newWebSocketBuilder()
-                .subprotocol(PROTOCOL)
-                .uri(uri(argv, stdin, tty))
-                .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-                .buildAsync(session);
-            socket = await(connecting, timeoutMs);
-            protocol = await(negotiated, timeoutMs);
+            long timeoutMs = client.getConnectTimeout();
+            protocol = timeoutMs > 0 ? session.negotiated.get(timeoutMs, TimeUnit.MILLISECONDS)
+                : session.negotiated.get();
+        } catch (InterruptedException e) {
+            socket.cancel();
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Interrupted while starting a pod exec");
         } catch (ExecutionException e) {
             throw refused(e.getCause());
         } catch (TimeoutException e) {
-            session.close();
+            socket.cancel();
             throw couldNotStart("the server did not answer in time", e);
-        } catch (RuntimeException e) {
-            throw couldNotStart(e.getMessage(), e);
         }
         if (!PROTOCOL.equals(protocol)) {
             session.close();
-            socket.sendClose(1000, "unsupported protocol");
             throw couldNotStart("the server did not negotiate " + PROTOCOL + " (it answered "
-                + (protocol.isEmpty() ? "with no protocol" : protocol) + ")", null);
+                + ("missing".equals(protocol) ? "with no protocol" : protocol) + ")", null);
         }
         return session;
     }
 
-    private static <T> T await(CompletableFuture<T> future, long timeoutMs)
-        throws ExecutionException, TimeoutException, InterruptedIOException {
-        try {
-            return timeoutMs > 0 ? future.get(timeoutMs, TimeUnit.MILLISECONDS) : future.get();
-        } catch (InterruptedException e) {
-            future.cancel(true);
-            Thread.currentThread().interrupt();
-            throw new InterruptedIOException("Interrupted while starting a pod exec");
-        } catch (TimeoutException e) {
-            future.cancel(true);
-            throw e;
-        }
-    }
-
-    /** The transport reports the upgrade response's headers only to interceptors. */
-    private HttpClient recordingProtocol(CompletableFuture<String> negotiated) {
-        Interceptor recorder = new Interceptor() {
-            @Override
-            public void after(HttpRequest request, HttpResponse<?> response,
-                              AsyncBody.Consumer<List<ByteBuffer>> consumer) {
-                if (response.code() == 101) {
-                    negotiated.complete(Objects.requireNonNullElse(response.header("Sec-WebSocket-Protocol"), ""));
-                }
-            }
-        };
-        // A derived client shares the transport of the one it comes from, so it is never closed.
-        return client.getHttpClient().newBuilder()
-            .addOrReplaceInterceptor("orchard-exec-protocol", recorder)
-            .build();
-    }
-
-    private URI uri(List<String> argv, boolean stdin, boolean tty) {
-        URLUtils.URLBuilder url = new URLUtils.URLBuilder(URLUtils.join(client.getMasterUrl().toString(),
-            "api", "v1", "namespaces", pod.namespace(), "pods", pod.name(), "exec"));
-        argv.forEach(argument -> url.addQueryParameter("command", argument));
+    private Request request(List<String> argv, boolean stdin, boolean tty) throws ApiException {
+        List<Pair> query = new ArrayList<>();
+        argv.forEach(argument -> query.add(new Pair("command", argument)));
         if (stdin) {
-            url.addQueryParameter("stdin", "true");
+            query.add(new Pair("stdin", "true"));
         }
-        url.addQueryParameter("stdout", "true");
-        url.addQueryParameter(tty ? "tty" : "stderr", "true");
-        return URI.create(url.toString());
+        query.add(new Pair("stdout", "true"));
+        query.add(new Pair(tty ? "tty" : "stderr", "true"));
+        return client.buildRequest(client.getBasePath(),
+            "/api/v1/namespaces/" + pod.namespace() + "/pods/" + pod.name() + "/exec", "GET", query,
+            new ArrayList<>(), null, new HashMap<>(Map.of(WebSockets.STREAM_PROTOCOL_HEADER, PROTOCOL)),
+            new HashMap<>(), new HashMap<>(), new String[] {"BearerToken"}, null);
+    }
+
+    /** An HTTP answer to the upgrade request other than the upgrade itself. */
+    private static final class Refusal extends Exception {
+
+        private final int code;
+        private final String contentType;
+
+        Refusal(int code, String contentType) {
+            this.code = code;
+            this.contentType = contentType;
+        }
     }
 
     private IOException refused(Throwable failure) {
-        if (!(failure instanceof WebSocketHandshakeException handshake)) {
+        if (!(failure instanceof Refusal refusal)) {
             return couldNotStart(failure.getMessage(), failure);
         }
-        int code = handshake.getResponse().code();
-        String type = handshake.getResponse().header("Content-Type");
         // An API server refuses a subprotocol it does not serve with a bare 403; its own refusals,
         // RBAC's among them, carry a JSON Status.
-        if (code == 403 && (type == null || !type.contains("json"))) {
+        if (refusal.code == 403 && (refusal.contentType == null || !refusal.contentType.contains("json"))) {
             return couldNotStart("HTTP 403 with no API status: the server does not serve " + PROTOCOL
                 + ", or something in front of it refused the upgrade", null);
         }
-        String refusal = "pods/exec in " + pod.namespace() + "/" + pod.name() + " was refused with HTTP " + code;
-        return couldNotStart("HTTP " + code, new KubernetesClientException(refusal, code, null));
+        String message = "pods/exec in " + pod.namespace() + "/" + pod.name() + " was refused with HTTP "
+            + refusal.code;
+        return couldNotStart("HTTP " + refusal.code, new ApiException(refusal.code, message));
     }
 
     private IOException couldNotStart(String reason, Throwable cause) {
@@ -185,75 +171,97 @@ public final class PodExec {
             + ": " + reason, cause);
     }
 
-    /** The connection of one exec: every frame is a channel number followed by that channel's bytes. */
-    private static final class ExecSession implements Session, WebSocket.Listener {
+    /**
+     * One exec. The client's handler frames what is sent; received output goes to
+     * {@link ChannelStream}s here rather than to the handler's pipes.
+     */
+    private static final class ExecSession implements Session {
 
-        private static final byte STDIN = 0;
-        private static final byte STDOUT = 1;
-        private static final byte STDERR = 2;
-        private static final byte STATUS = 3;
-        private static final byte RESIZE = 4;
-        private static final byte CLOSE = (byte) 255;
+        private static final int STDIN = 0;
+        private static final int STDOUT = 1;
+        private static final int STDERR = 2;
+        private static final int STATUS = 3;
+        private static final int RESIZE = 4;
 
         private static final String CLOSED_EARLY = "Pod exec closed before reporting an exit status";
         private static final int FRAME_BYTES = 32 * 1024;
-        /** The transport drops the connection when much more than this is queued unsent. */
+        /**
+         * The client's stream waits only ten seconds for room, and the transport drops the connection
+         * when 16 MiB is queued unsent, so writers are held here, well short of that.
+         */
         private static final long SEND_QUEUE_BYTES = 1024 * 1024;
 
-        private final KubernetesSerialization serialization;
+        private final CompletableFuture<String> negotiated = new CompletableFuture<>();
         private final CompletableFuture<Integer> exitCode = new CompletableFuture<>();
         private final OutputStream stdin;
         private final ChannelStream stdout = new ChannelStream();
         private final ChannelStream stderr;
+        private final Handler handler = new Handler();
         private volatile WebSocket socket;
 
-        ExecSession(boolean withStdin, boolean tty, KubernetesSerialization serialization) {
-            this.serialization = serialization;
+        ExecSession(boolean withStdin, boolean tty) {
             this.stdin = withStdin ? new Stdin() : OutputStream.nullOutputStream();
             this.stderr = tty ? null : new ChannelStream();
         }
 
-        @Override
-        public void onOpen(WebSocket webSocket) {
-            socket = webSocket;
+        /** The client's adapter to OkHttp, which also keeps the response of a refused upgrade. */
+        WebSockets.Listener listener() {
+            return new WebSockets.Listener(handler) {
+                @Override
+                public void onFailure(WebSocket webSocket, Throwable failure, Response response) {
+                    if (response != null && response.code() != 101) {
+                        negotiated.completeExceptionally(
+                            new Refusal(response.code(), response.header("Content-Type")));
+                    }
+                    super.onFailure(webSocket, failure, response);
+                }
+            };
         }
 
-        /**
-         * The next message is requested only once this one is dealt with, and a full output stream
-         * blocks here until it is read. Holding back the request instead would fail the connection:
-         * the OkHttp transport gives an unrequested message 30 seconds.
-         */
-        @Override
-        public void onMessage(WebSocket webSocket, ByteBuffer message) {
-            byte channel = message.hasRemaining() ? message.get() : -1;
-            if (channel == STDOUT) {
-                stdout.deliver(message);
-            } else if (channel == STDERR && stderr != null) {
-                stderr.deliver(message);
-            } else if (channel == STATUS) {
-                report(StandardCharsets.UTF_8.decode(message).toString());
-                webSocket.sendClose(1000, "done");
+        private final class Handler extends WebSocketStreamHandler {
+
+            @Override
+            public synchronized void open(String protocol, WebSocket webSocket) {
+                super.open(protocol, webSocket);
+                socket = webSocket;
+                negotiated.complete(protocol);
             }
-            webSocket.request();
-        }
 
-        @Override
-        public void onClose(WebSocket webSocket, int code, String reason) {
-            fail(new IOException(CLOSED_EARLY));
-            end(null);
-        }
+            /** A full output stream blocks here, on the connection's reading thread, until it is read. */
+            @Override
+            protected void handleMessage(int channel, InputStream message) throws IOException {
+                if (channel == STDOUT) {
+                    stdout.deliver(ByteBuffer.wrap(message.readAllBytes()));
+                } else if (channel == STDERR && stderr != null) {
+                    stderr.deliver(ByteBuffer.wrap(message.readAllBytes()));
+                } else if (channel == STATUS) {
+                    report(new String(message.readAllBytes(), StandardCharsets.UTF_8));
+                    socket.close(1000, "done");
+                }
+            }
 
-        @Override
-        public void onError(WebSocket webSocket, Throwable failure) {
-            IOException broken = new IOException("Pod exec stream failed: " + failure.getMessage(), failure);
-            fail(broken);
-            end(broken);
+            @Override
+            public void failure(Throwable failure) {
+                super.failure(failure);
+                negotiated.completeExceptionally(failure);
+                IOException broken = new IOException("Pod exec stream failed: " + failure.getMessage(), failure);
+                fail(broken);
+                end(broken);
+            }
+
+            /** The connection has ended, closed by either side or failed. */
+            @Override
+            public void close() {
+                fail(new IOException(CLOSED_EARLY));
+                end(null);
+                super.close();
+            }
         }
 
         private void report(String json) {
-            Status status;
+            V1Status status;
             try {
-                status = Objects.requireNonNull(serialization.unmarshal(json, Status.class), "status");
+                status = Objects.requireNonNull(JSON.getGson().fromJson(json, V1Status.class), "status");
             } catch (RuntimeException e) {
                 fail(new IOException("Pod exec reported no exit status: " + json, e));
                 end(null);
@@ -269,16 +277,17 @@ public final class PodExec {
             }
         }
 
-        private static Integer exitCodeOf(Status status) {
+        private static Integer exitCodeOf(V1Status status) {
             if ("Success".equals(status.getStatus())) {
                 return 0;
             }
-            if (!"NonZeroExitCode".equals(status.getReason()) || status.getDetails() == null) {
+            if (!"NonZeroExitCode".equals(status.getReason()) || status.getDetails() == null
+                || status.getDetails().getCauses() == null) {
                 return null;
             }
             return status.getDetails().getCauses().stream()
                 .filter(cause -> "ExitCode".equals(cause.getReason()))
-                .map(StatusCause::getMessage)
+                .map(V1StatusCause::getMessage)
                 .map(Integer::valueOf)
                 .findFirst()
                 .orElse(null);
@@ -321,9 +330,17 @@ public final class PodExec {
                 return;
             }
             byte[] size = ("{\"Width\":" + columns + ",\"Height\":" + rows + "}").getBytes(StandardCharsets.UTF_8);
-            socket.send(frame(RESIZE, size, 0, size.length));
+            try {
+                handler.getOutputStream(RESIZE).write(size);
+            } catch (IOException e) {
+                // the connection has closed, so there is no terminal left to size
+            }
         }
 
+        /**
+         * Closes the socket itself: {@link Handler#close()} would first wait, up to ten seconds, for
+         * unsent input to drain, which a server that has stopped reading never lets happen.
+         */
         @Override
         public void close() {
             fail(new IOException(CLOSED_EARLY));
@@ -333,12 +350,8 @@ public final class PodExec {
                 stderr.close();
             }
             if (socket != null) {
-                socket.sendClose(1000, "Closing");
+                socket.close(1000, "Closing");
             }
-        }
-
-        private static ByteBuffer frame(byte channel, byte[] bytes, int offset, int length) {
-            return ByteBuffer.allocate(length + 1).put(channel).put(bytes, offset, length).flip();
         }
 
         private final class Stdin extends OutputStream {
@@ -358,10 +371,7 @@ public final class PodExec {
                 }
                 for (int sent = 0; sent < length; sent += FRAME_BYTES) {
                     awaitRoom();
-                    ByteBuffer frame = frame(STDIN, bytes, offset + sent, Math.min(FRAME_BYTES, length - sent));
-                    if (!socket.send(frame)) {
-                        throw new IOException("Pod exec connection is closed");
-                    }
+                    handler.getOutputStream(STDIN).write(bytes, offset + sent, Math.min(FRAME_BYTES, length - sent));
                 }
             }
 
@@ -383,10 +393,10 @@ public final class PodExec {
             }
 
             @Override
-            public synchronized void close() {
+            public synchronized void close() throws IOException {
                 if (!closed) {
                     closed = true;
-                    socket.send(ByteBuffer.wrap(new byte[] {CLOSE, STDIN}));
+                    handler.getOutputStream(STDIN).close();
                 }
             }
         }

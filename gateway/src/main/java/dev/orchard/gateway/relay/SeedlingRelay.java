@@ -6,7 +6,7 @@ import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
 import dev.orchard.vine.KubernetesClients;
 import dev.orchard.vine.PodExec;
-import io.fabric8.kubernetes.client.KubernetesClient;
+import io.kubernetes.client.openapi.ApiClient;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.apache.sshd.client.SshClient;
@@ -28,6 +28,7 @@ import org.springframework.stereotype.Component;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
+import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -51,7 +52,7 @@ public class SeedlingRelay {
     private final ProcessLauncher launcher;
 
     private volatile KeyPair internalKey;
-    private KubernetesClient kubernetes;
+    private ApiClient kubernetes;
 
     @Autowired
     public SeedlingRelay(SshClient sshClient, GatewayProperties properties) {
@@ -75,9 +76,9 @@ public class SeedlingRelay {
      * The in-cluster or environment client. Its WebSocket pings are off: an SSH client that stops
      * reading holds back the pod's output, and the pongs behind it, for as long as it likes.
      */
-    private synchronized KubernetesClient kubernetes() {
+    private synchronized ApiClient kubernetes() {
         if (kubernetes == null) {
-            kubernetes = KubernetesClients.create(null, config -> config.setWebsocketPingInterval(0L));
+            kubernetes = KubernetesClients.create(null, Duration.ZERO);
         }
         return kubernetes;
     }
@@ -85,7 +86,7 @@ public class SeedlingRelay {
     @PreDestroy
     synchronized void stop() {
         if (kubernetes != null) {
-            kubernetes.close();
+            KubernetesClients.close(kubernetes);
         }
     }
 
