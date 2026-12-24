@@ -77,10 +77,14 @@ public class DevcontainerParser {
         return Optional.empty();
     }
 
-    /** {@code jsonContent}, a config that has a {@code build} object, with these as its {@code build.options}. */
+    /**
+     * {@code jsonContent} with these as its build options: those of its {@code build} object, or, in the
+     * legacy form that has none, the config's own.
+     */
     public String withBuildOptions(String jsonContent, List<String> options) {
         ObjectNode config = (ObjectNode) objectMapper.readTree(jsonContent);
-        ((ObjectNode) config.get("build")).set("options", objectMapper.valueToTree(options));
+        ObjectNode build = config.get("build") instanceof ObjectNode object ? object : config;
+        build.set("options", objectMapper.valueToTree(options));
         return objectMapper.writeValueAsString(config);
     }
 

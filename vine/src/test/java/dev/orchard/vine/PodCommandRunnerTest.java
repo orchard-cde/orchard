@@ -215,6 +215,53 @@ class PodCommandRunnerTest {
             .satisfies(e -> assertThat(e.getMessage()).hasSizeLessThan(66 * 1024));
     }
 
+    private static final int MEBIBYTE = 1 << 20;
+
+    /** Sends {@code bytes} of output with no newline, no faster than it is taken, then {@code then}. */
+    private static void pour(WebSocket socket, int bytes, Runnable then) {
+        Thread.ofVirtual().start(() -> {
+            for (int sent = 0; sent < bytes; sent += MEBIBYTE) {
+                while (socket.queueSize() > 4 * MEBIBYTE) {
+                    try {
+                        Thread.sleep(5);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+                frame(socket, STDOUT, "o".repeat(Math.min(MEBIBYTE, bytes - sent)));
+            }
+            then.run();
+        });
+    }
+
+    @Test
+    void stdoutOfSixteenMebibytesIsReturned() throws Exception {
+        onOpen = socket -> pour(socket, 16 * MEBIBYTE, () -> exit(socket, 0));
+
+        assertThat(runner.execute("cat big")).hasSize(16 * MEBIBYTE + 1);
+    }
+
+    @Test
+    void stdoutBeyondSixteenMebibytesFailsACommandThatSucceeds() {
+        onOpen = socket -> pour(socket, 16 * MEBIBYTE + 1, () -> exit(socket, 0));
+
+        assertThatThrownBy(() -> runner.execute("cat big"))
+            .isInstanceOf(IOException.class)
+            .hasMessage("Pod command wrote more than 16 MiB to standard output: cat big");
+    }
+
+    /** As {@code cat} of a link to {@code /dev/zero}: the command is given up on, not waited for. */
+    @Test
+    @Timeout(20)
+    void stdoutThatDoesNotEndFailsTheCommandAtTheLimit() {
+        onOpen = socket -> pour(socket, 24 * MEBIBYTE, () -> { });
+
+        assertThatThrownBy(() -> runner.execute("cat zero", 600))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("more than 16 MiB");
+        assertThat(runner.readFile("zero")).isEmpty();
+    }
+
     /** A build says why it failed last. */
     @Test
     void theEndOfALongStderrIsKept() {

@@ -779,6 +779,25 @@ class KubernetesGroveProviderTest {
             "'" + copy + "' '" + copy + "/.devcontainer/devcontainer.json'");
     }
 
+    /** The legacy form, whose build settings are the config's own. */
+    @Test
+    void buildOptionsOfAConfigWithNoBuildObjectAreDroppedToo() {
+        String json = "{\"dockerFile\":\"Dockerfile\",\"options\":[\"--network=host\",\"--label=a\"]}";
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        files.put(plot.workspacePath() + "/.devcontainer/devcontainer.json", json);
+        execs.clear();
+
+        assertThat(grow(provider, plot, new DevcontainerParser().parseJson(json).orElseThrow()).state())
+            .isEqualTo(FruitState.RIPE);
+
+        var config = JsonMapper.shared().readTree(
+            placed("/tmp/orchard/src/" + plot.id(), ".devcontainer/devcontainer.json"));
+        assertThat(config.path("options").toString()).isEqualTo("[\"--label=a\"]");
+        assertThat(config.path("dockerFile").asString()).isEqualTo("Dockerfile");
+        assertThat(config.has("build")).isFalse();
+    }
+
     /** An Error is no Exception, and must not leave the plant's pods behind either. */
     @Test
     void anErrorWhileGrowingRotsTheFruitAndDeletesThePlantPods() {

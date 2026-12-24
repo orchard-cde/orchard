@@ -52,8 +52,8 @@ class ComposeParserTest {
 
         assertThat(service.image()).isEqualTo("alpine:3");
         assertThat(service.build()).isNull();
-        assertThat(service.ignored()).containsExactly("compose service db", "compose key volumes of service app",
-            "compose key command of service app", "compose top-level volumes");
+        assertThat(service.ignored()).containsExactly("compose service db",
+            "compose keys of service app: volumes, command", "compose top-level keys: volumes");
     }
 
     @Test
@@ -79,7 +79,7 @@ class ComposeParserTest {
         assertThat(service.build().dockerfile()).isEqualTo(Path.of("/ws/.devcontainer/Dockerfile"));
         assertThat(service.build().target()).isEqualTo("dev");
         assertThat(service.build().args()).containsExactly(Map.entry("A", "1"), Map.entry("B", "two"));
-        assertThat(service.ignored()).containsExactly("compose key build.secrets of service app");
+        assertThat(service.ignored()).containsExactly("compose keys of service app: build.secrets");
     }
 
     @Test
@@ -345,6 +345,46 @@ class ComposeParserTest {
             "compose file /outside.yml (outside the workspace)",
             "compose build context / (outside the workspace)",
             "compose dockerfile /Dockerfile (outside the workspace)");
+    }
+
+    /** What is named goes to the log, and a name can be as long as its file and repeat for every key. */
+    @Test
+    @Timeout(10)
+    void whatIsIgnoredIsNamedBriefly() {
+        String name = "s".repeat(100_000);
+        StringBuilder content = new StringBuilder("services:\n  ? " + name + "\n  :\n    image: a\n");
+        for (int i = 0; i < 1_000; i++) {
+            content.append("    k").append(i).append(": x\n");
+        }
+        content.append("    ? ").append("k".repeat(100_000)).append("\n    : x\n");
+        for (int i = 0; i < 1_000; i++) {
+            content.append("  other").append(i).append(": {}\n");
+        }
+        for (int i = 0; i < 1_000; i++) {
+            content.append("top").append(i).append(": x\n");
+        }
+        content.append("include: [").append("/out/a, ".repeat(1));
+        for (int i = 0; i < 1_000; i++) {
+            content.append("/out/").append(i).append(", ");
+        }
+        content.append("]\n");
+        file("compose.yml", content.toString());
+
+        Service service = ComposeParser.service(List.of(DIR.resolve("compose.yml")), name, Path.of("/ws"),
+            path -> Optional.ofNullable(files.get(path)));
+
+        assertThat(String.join("\n", service.ignored())).hasSizeLessThan(5_000)
+            .contains("k0, k1, ", "(and 981 more)", "980 more compose services", "compose top-level keys: top0, ",
+                "compose file /out/a (outside the workspace)", "981 more compose paths outside the workspace");
+    }
+
+    @Test
+    void anErrorNamesALongServiceBriefly() {
+        file("compose.yml", "services: {}");
+
+        assertThatThrownBy(() -> ComposeParser.service(List.of(DIR.resolve("compose.yml")), "s".repeat(100_000),
+            Path.of("/ws"), path -> Optional.ofNullable(files.get(path))))
+            .satisfies(e -> assertThat(e.getMessage()).hasSizeLessThan(200));
     }
 
     /** As compose reads them. */

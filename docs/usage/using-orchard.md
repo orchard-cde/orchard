@@ -271,9 +271,9 @@ A feature's `entrypoint` runs when the grove pod starts, in its own subshell; on
 
 There is no compose engine. The grove is the one `service` devcontainer.json names, built from its `image` or `build` (`context`, `dockerfile`, `dockerfile_inline`, `target`, `args`) with the devcontainer's features and settings. The compose files are read in order, with `include`, `extends` and interpolation from the `.env` file beside the first of them.
 
-The other services, and everything else about the chosen one (`volumes`, `environment`, `command`, `ports` and so on), are ignored and named in the Trellis log. The workspace is at `workspaceFolder`, or `/workspaces/<plot id>` when that is unset. A service with neither `image` nor `build` fails the plant.
+The other services, and everything else about the chosen one (`volumes`, `environment`, `command`, `ports` and so on), are ignored and named in the Trellis log, the first twenty of each kind. The workspace is at `workspaceFolder`, or `/workspaces/<plot id>` when that is unset. A service with neither `image` nor `build` fails the plant.
 
-Nothing outside the workspace is read or built: a compose file, `extends` file, build context or Dockerfile that leads out of it, by its path or through a link, is ignored or cannot be read. A project that reads more than 50 files, chains more than 20 of them or of services, gives a file larger than 1 MiB or interpolates to more than 1 MiB of text fails the plant.
+Compose and `extends` files are read only from inside the workspace, whether a path or a link leads out of it. A build context or Dockerfile whose path is outside the workspace is ignored; links in those two paths are not checked, and the build, in the build pod, gets what they lead to. A project that reads more than 50 files, chains more than 20 of them or of services, gives a file larger than 1 MiB or interpolates to more than 1 MiB of text fails the plant.
 
 ### Devfile seeds
 

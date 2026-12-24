@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -15,6 +16,7 @@ import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -36,6 +38,8 @@ public final class PodCommandRunner implements CommandRunner {
     private static final long SERVER_GRACE_SECONDS = 5;
     private static final long DRAIN_GRACE_MS = 2_000L;
     private static final int STDERR_CAPTURE_CAP_CHARS = 64 * 1024;
+    /** A command and what it prints may both be a repository's, so what is kept of it is bounded. */
+    private static final int STDOUT_CAPTURE_CAP_BYTES = 16 * 1024 * 1024;
 
     private final PodExec exec;
 
@@ -66,9 +70,24 @@ public final class PodCommandRunner implements CommandRunner {
 
     private String buffered(String command, byte[] stdin, long timeoutSeconds)
         throws IOException, InterruptedException {
-        StringBuffer stdout = new StringBuffer();
-        run(command, stdin, timeoutSeconds, in -> drain(in, stdout));
-        return stdout.toString();
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        AtomicBoolean overflowed = new AtomicBoolean();
+        try {
+            run(command, stdin, timeoutSeconds, in -> drain(in, stdout, overflowed));
+        } catch (IOException e) {
+            // Abandoning the command fails the run, for no other reason than that.
+            if (!overflowed.get()) {
+                throw e;
+            }
+        }
+        if (overflowed.get()) {
+            throw new IOException("Pod command wrote more than " + STDOUT_CAPTURE_CAP_BYTES / (1024 * 1024)
+                + " MiB to standard output: " + command);
+        }
+        // Every line ends in a newline, the last one too.
+        StringBuilder text = new StringBuilder();
+        stdout.toString(StandardCharsets.UTF_8).lines().forEach(line -> text.append(line).append('\n'));
+        return text.toString();
     }
 
     /**
@@ -233,11 +252,13 @@ public final class PodCommandRunner implements CommandRunner {
 
     /** Reads to the end, keeping at least the last {@code capChars} and at most twice that. */
     private static void drainTail(InputStream in, StringBuffer sink, int capChars) {
+        // Not by lines: output need not have any.
         try (BufferedReader reader = reader(in)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sink.append(line).append('\n');
-                // Trimmed in bulk, so that a long output is not shifted once for every line.
+            char[] chunk = new char[8192];
+            int read;
+            while ((read = reader.read(chunk)) != -1) {
+                sink.append(chunk, 0, read);
+                // Trimmed in bulk, so that a long output is not shifted once for every chunk.
                 if (sink.length() > 2 * capChars) {
                     sink.delete(0, sink.length() - capChars);
                 }
@@ -251,11 +272,17 @@ public final class PodCommandRunner implements CommandRunner {
         return new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
     }
 
-    private static boolean drain(InputStream in, StringBuffer sink) {
-        try (BufferedReader reader = reader(in)) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sink.append(line).append('\n');
+    /** Reads to the end, or gives up once there is more than the cap. */
+    private static boolean drain(InputStream in, ByteArrayOutputStream sink, AtomicBoolean overflowed) {
+        try (in) {
+            byte[] chunk = new byte[8192];
+            int read;
+            while ((read = in.read(chunk)) != -1) {
+                if (sink.size() + read > STDOUT_CAPTURE_CAP_BYTES) {
+                    overflowed.set(true);
+                    return false;
+                }
+                sink.write(chunk, 0, read);
             }
         } catch (IOException e) {
             log.debug("Pod command output reader hit IO error: {}", e.getMessage());

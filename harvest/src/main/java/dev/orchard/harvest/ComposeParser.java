@@ -27,6 +27,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Reads what one service of a compose project is built from, without a compose engine: its
@@ -56,6 +57,9 @@ public final class ComposeParser {
     private static final int MAX_FILES = 50;
     private static final int MAX_DEPTH = 20;
     private static final int MAX_LENGTH = 1 << 20;
+    /** How many ignored things of a kind are named, and how much of each name. */
+    private static final int MAX_NAMED = 20;
+    private static final int MAX_SHOWN = 100;
 
     private final Function<Path, Optional<String>> reader;
     private final String name;
@@ -89,7 +93,8 @@ public final class ComposeParser {
 
     /**
      * @param files  the project's compose files in override order, absolute
-     * @param root   the workspace, outside which nothing is read or built
+     * @param root   the workspace; a path outside it, as written, is neither read nor built. Links are for
+     *               {@code reader} to refuse, and nothing here follows those of a build's paths
      * @param reader a file's content, or empty when it cannot be read
      * @throws IllegalArgumentException when the project cannot give the service anything to run
      */
@@ -144,7 +149,7 @@ public final class ComposeParser {
 
     private Service result(Path project) {
         if (!found) {
-            throw new IllegalArgumentException("the compose project has no service " + name);
+            throw new IllegalArgumentException("the compose project has no service " + shown(name));
         }
         Build build = null;
         if (builds && !remoteContext) {
@@ -154,18 +159,40 @@ public final class ComposeParser {
                 inline, target, args);
         }
         if (build == null && image == null) {
-            throw new IllegalArgumentException("compose service " + name + " has neither image nor build"
+            throw new IllegalArgumentException("compose service " + shown(name) + " has neither image nor build"
                 + (remoteContext ? " with a context in the repository" : ""));
         }
         List<String> ignored = new ArrayList<>();
-        otherServices.forEach(other -> ignored.add("compose service " + other));
-        ignoredKeys.forEach(key -> ignored.add("compose key " + key + " of service " + name));
-        ignoredTopLevel.forEach(key -> ignored.add("compose top-level " + key));
-        ignored.addAll(ignoredPaths);
+        otherServices.stream().limit(MAX_NAMED).forEach(other -> ignored.add("compose service " + shown(other)));
+        more(ignored, otherServices, "compose services");
+        if (!ignoredKeys.isEmpty()) {
+            ignored.add("compose keys of service " + shown(name) + ": " + listed(ignoredKeys));
+        }
+        if (!ignoredTopLevel.isEmpty()) {
+            ignored.add("compose top-level keys: " + listed(ignoredTopLevel));
+        }
+        ignoredPaths.stream().limit(MAX_NAMED).forEach(ignored::add);
+        more(ignored, ignoredPaths, "compose paths outside the workspace");
         if (remoteContext) {
-            ignored.add("compose key build of service " + name + " (its context is not a directory)");
+            ignored.add("compose key build of service " + shown(name) + " (its context is not a directory)");
         }
         return new Service(image, build, List.copyOf(ignored));
+    }
+
+    /** A name or path for a message, cut short: it can be as long as its file. */
+    private static String shown(String text) {
+        return text.length() <= MAX_SHOWN ? text : text.substring(0, MAX_SHOWN) + "...";
+    }
+
+    private static String listed(Set<String> names) {
+        String first = names.stream().limit(MAX_NAMED).map(ComposeParser::shown).collect(Collectors.joining(", "));
+        return names.size() <= MAX_NAMED ? first : first + " (and " + (names.size() - MAX_NAMED) + " more)";
+    }
+
+    private static void more(List<String> ignored, Set<String> names, String what) {
+        if (names.size() > MAX_NAMED) {
+            ignored.add((names.size() - MAX_NAMED) + " more " + what);
+        }
     }
 
     /** Merges one file, after what it includes, over what has been read. */
@@ -203,11 +230,11 @@ public final class ComposeParser {
     /** Merges the service's definition, after the one it extends. */
     private void service(Path file, Path base, Map<?, ?> services, String service, Set<String> seen) {
         if (!seen.add(file + "#" + service)) {
-            throw new IllegalArgumentException("compose service " + service + " extends itself");
+            throw new IllegalArgumentException("compose service " + shown(service) + " extends itself");
         }
         requireShallow(seen.size() - 1);
         if (!(services.get(service) instanceof Map<?, ?> definition)) {
-            throw new IllegalArgumentException("compose file " + file + " has no service " + service);
+            throw new IllegalArgumentException("compose file " + file + " has no service " + shown(service));
         }
         Object extended = definition.get("extends");
         if (extended instanceof Map<?, ?> other && other.get("file") != null) {
@@ -284,7 +311,7 @@ public final class ComposeParser {
         if (path.startsWith(root)) {
             return true;
         }
-        ignoredPaths.add("compose " + kind + " " + path + " (outside the workspace)");
+        ignoredPaths.add("compose " + kind + " " + shown(path.toString()) + " (outside the workspace)");
         return false;
     }
 
