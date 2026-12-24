@@ -177,7 +177,9 @@ class KubernetesGroveE2ETest {
         assertThat(output.getAll()).as("trellis log: injection logged, value absent")
             .contains("Injected secrets [" + E2E_SECRET_NAME + "]")
             .doesNotContain(secret);
-        assertThat(Files.readString(gatewayLog())).as("gateway log: secret absent").doesNotContain(secret);
+        assertThat(Files.readString(gatewayLog())).as("gateway log: written, secret absent")
+            .contains("SeedlingRelay up")
+            .doesNotContain(secret);
     }
 
     private void exercise(GroveClient groves, KubernetesClient cluster, UUID groveId, UUID providerId,
@@ -198,6 +200,8 @@ class KubernetesGroveE2ETest {
         assertThat(hostIdentity.lines().skip(1).findFirst().orElse("").split("\\s+"))
             .as("grove host: groups of orchard").contains("docker");
 
+        // smokeBee skips the test without curl, and takes a broken vine for that; here both must fail.
+        assertThat(provider.vine(plot).commands().execute("command -v curl")).as("fruit curl").isNotBlank();
         GroveClient.smokeBee(restTemplate, provider, plot, groveId, secret);
 
         GroveClient.assertGatewaySshConfig(restTemplate, gatewayAddress, groveId);
@@ -243,7 +247,7 @@ class KubernetesGroveE2ETest {
     private void assertSshWorks(Ssh ssh, Fruit fruit) throws Exception {
         Result command = ssh.run("echo out; echo err >&2; exit 7", null);
         assertThat(command.out()).as("ssh command: stdout (%s)", command).isEqualTo("out\n");
-        assertThat(command.err()).as("ssh command: stderr (%s)", command).contains("err");
+        assertThat(command.err()).as("ssh command: stderr (%s)", command).isEqualTo("err\n");
         assertThat(command.exit()).as("ssh command: exit code (%s)", command).isEqualTo(7);
 
         Result piped = ssh.run("cat", "x");
@@ -251,9 +255,9 @@ class KubernetesGroveE2ETest {
         assertThat(piped.exit()).as("printf x | ssh cat: exit code (%s)", piped).isZero();
 
         // The arithmetic keeps the expected text out of what the terminal echoes back.
-        Result shell = ssh.shell("tty; echo answer-$((6*7)); id -un; exit 5\n");
+        Result shell = ssh.shell("tty; echo answer-$((6*7)); echo user-$(id -un); exit 5\n");
         assertThat(shell.out()).as("interactive shell (%s)", shell)
-            .contains("/dev/pts/", "answer-42", fruit.remoteUser());
+            .contains("/dev/pts/", "answer-42", "user-" + fruit.remoteUser());
         assertThat(shell.exit()).as("interactive shell: exit code (%s)", shell).isEqualTo(5);
     }
 
