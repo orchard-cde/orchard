@@ -43,6 +43,8 @@ final class GrovePodSpec {
     private static final String ENTER = "/.orchard/enter";
     /** Covers a plant that fails before the provider can delete its pods. */
     private static final long PLANT_DEADLINE_SECONDS = 3600;
+    /** A sleeper ignores SIGTERM. Not zero, which would let the volume's next pod start beside it. */
+    private static final long SLEEPER_GRACE_SECONDS = 1;
     /** Top-level directories the runtime provides. */
     private static final Set<String> RUNTIME_DIRS = Set.of("proc", "sys", "dev");
 
@@ -98,6 +100,7 @@ final class GrovePodSpec {
                 new V1VolumeMount().name("out").mountPath("/out")));
         return pod(plot, "-build", config.buildNamespace(), "build", new V1PodSpec()
             .activeDeadlineSeconds(PLANT_DEADLINE_SECONDS)
+            .terminationGracePeriodSeconds(SLEEPER_GRACE_SECONDS)
             .initContainers(List.of(buildkit))
             .containers(List.of(builder))
             .volumes(Stream.of("shared", "buildkit-state", "out")
@@ -113,6 +116,7 @@ final class GrovePodSpec {
             .volumeMounts(List.of(new V1VolumeMount().name(VOLUME).mountPath("/v")));
         return pod(plot, "-unpack", plot.namespace(), "unpack", new V1PodSpec()
             .activeDeadlineSeconds(PLANT_DEADLINE_SECONDS)
+            .terminationGracePeriodSeconds(SLEEPER_GRACE_SECONDS)
             .containers(List.of(unpacker))
             .volumes(List.of(groveVolume(plot))));
     }
