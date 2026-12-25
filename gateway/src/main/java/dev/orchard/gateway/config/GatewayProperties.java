@@ -3,6 +3,7 @@ package dev.orchard.gateway.config;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.nio.file.Path;
+import java.time.Duration;
 
 @ConfigurationProperties("orchard.gateway")
 public class GatewayProperties {
@@ -10,6 +11,8 @@ public class GatewayProperties {
     private int sshPort = 2222;
     private String hostKeyPath = Path.of(System.getProperty("user.home"), ".orchard", "gateway-host-key").toString();
     private String internalSshKeyPath = Path.of(System.getProperty("user.home"), ".ssh", "orchard_ed25519").toString();
+    /** How long a relay waits for a client that is not taking output, while its channel stays open. */
+    private Duration waitForSpaceTimeout = Duration.ofDays(365);
     private final Fence fence = new Fence();
     private final OAuth2 oauth2 = new OAuth2();
     private final Trellis trellis = new Trellis();
@@ -41,6 +44,8 @@ public class GatewayProperties {
     public void setHostKeyPath(String hostKeyPath) { this.hostKeyPath = hostKeyPath; }
     public String getInternalSshKeyPath() { return internalSshKeyPath; }
     public void setInternalSshKeyPath(String internalSshKeyPath) { this.internalSshKeyPath = internalSshKeyPath; }
+    public Duration getWaitForSpaceTimeout() { return waitForSpaceTimeout; }
+    public void setWaitForSpaceTimeout(Duration waitForSpaceTimeout) { this.waitForSpaceTimeout = waitForSpaceTimeout; }
     public Fence getFence() { return fence; }
     public OAuth2 getOauth2() { return oauth2; }
     public Trellis getTrellis() { return trellis; }

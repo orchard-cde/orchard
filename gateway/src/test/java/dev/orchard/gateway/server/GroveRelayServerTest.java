@@ -39,6 +39,7 @@ class GroveRelayServerTest {
         registry.add("orchard.gateway.host-key-path", () -> TEST_DIR.resolve("gateway-host-key").toString());
         registry.add("orchard.gateway.ssh-port", () -> 0);
         registry.add("orchard.gateway.oauth2.client-secret", () -> "dev-secret");
+        registry.add("orchard.gateway.wait-for-space-timeout", () -> "2d");
     }
 
     @Autowired
@@ -55,6 +56,6 @@ class GroveRelayServerTest {
     void listenerWaitsForASlowClientInsteadOfDroppingOutput() {
         assertThat(CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT
                 .getRequired((SshServer) ReflectionTestUtils.getField(relayServer, "server")))
-                .isGreaterThanOrEqualTo(Duration.ofDays(1));
+                .isEqualTo(Duration.ofDays(2));
     }
 }

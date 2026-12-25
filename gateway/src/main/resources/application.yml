@@ -10,6 +10,7 @@ orchard:
     ssh-port: ${GATEWAY_SSH_PORT:2222}
     host-key-path: ${GATEWAY_HOST_KEY_PATH:${user.home}/.orchard/gateway-host-key}
     internal-ssh-key-path: ${GATEWAY_INTERNAL_SSH_KEY_PATH:${user.home}/.ssh/orchard_ed25519}
+    wait-for-space-timeout: ${GATEWAY_WAIT_FOR_SPACE_TIMEOUT:365d}
     fence:
       issuer-uri: ${GATEWAY_FENCE_ISSUER_URI:http://localhost:7779}
     oauth2:

@@ -15,7 +15,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -54,7 +53,7 @@ public class GroveRelayServer {
         // A relay waits as long as its channel is open for the client to take more output. By default MINA
         // fails a write after 30 seconds without window space, which loses output from a client that is
         // merely not reading, such as one behind a pager. Closing the channel still ends the wait.
-        CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT.set(server, Duration.ofDays(365));
+        CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT.set(server, properties.getWaitForSpaceTimeout());
         server.setKeyPairProvider(hostKeyProvider);
         server.setPublickeyAuthenticator(keyAuthenticator);
         server.setPasswordAuthenticator(ownerTokenAuthenticator);

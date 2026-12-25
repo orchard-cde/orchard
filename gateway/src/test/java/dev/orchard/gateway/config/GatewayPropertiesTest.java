@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 
+import java.time.Duration;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GatewayPropertiesTest {
@@ -26,6 +28,7 @@ class GatewayPropertiesTest {
             assertThat(props.getFence().getIssuerUri()).isEqualTo("http://localhost:7779");
             assertThat(props.getOauth2().getClientId()).isEqualTo("orchard-gateway");
             assertThat(props.getTrellis().getBaseUrl()).isEqualTo("http://localhost:8080");
+            assertThat(props.getWaitForSpaceTimeout()).isEqualTo(Duration.ofDays(365));
         });
     }
 
