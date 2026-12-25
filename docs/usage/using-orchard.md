@@ -247,14 +247,14 @@ A plant runs one plant pod in the grove namespace: the devcontainer CLI builds t
 The cluster needs:
 
 - the grove admission policy, `deploy/kubernetes/grove-admission-policy.yaml`, which a cluster admin applies once (Kubernetes 1.30 or later);
-- a grove namespace labelled `orchard.dev/groves=true`, so that the policy applies, and at Pod Security `privileged`, because the plant pod's BuildKit must be unconfined:
+- a grove namespace labelled `orchard.org/groves=true`, so that the policy applies, and at Pod Security `privileged`, because the plant pod's BuildKit must be unconfined:
 
   ```bash
   kubectl apply -f deploy/kubernetes/grove-admission-policy.yaml
-  kubectl label namespace orchard-groves orchard.dev/groves=true pod-security.kubernetes.io/enforce=privileged
+  kubectl label namespace orchard-groves orchard.org/groves=true pod-security.kubernetes.io/enforce=privileged
   ```
 
-  Apply the policy first. It holds every pod of the namespace (containers, init and ephemeral) to the Pod Security `baseline` rules, with one exception: unconfined seccomp and AppArmor for the container named `buildkitd`, running as UID 1000, in a pod labelled `orchard.dev/role=plant`. Before each plant the server asks, as a server-side dry run, to create a privileged pod there, and plants nothing unless that is rejected;
+  Apply the policy first. It holds every pod of the namespace (containers, init and ephemeral) to the Pod Security `baseline` rules, with one exception: unconfined seccomp and AppArmor for the container named `buildkitd`, running as UID 1000, in a pod labelled `orchard.org/role=plant`. Before each plant the server asks, as a server-side dry run, to create a privileged pod there, and plants nothing unless that is rejected;
 - permission for the server's identity, in that namespace, to create, get, list and delete `pods`, to `get` and `create` `pods/exec`, to create, get, update and delete `persistentvolumeclaims` and to list `events` (used to explain why a pod did not start). It needs no cluster-scoped permission;
 - with the Orchard Helm chart and `groves.enabled=true`, that permission comes from RoleBindings to the chart's ClusterRoles in the namespace: the chart makes them for the namespaces listed in `groves.namespaces`, or bind them by hand (the chart's post-install notes give the commands). The namespace is set on the provider instance; a refused call names it;
 - an API server that serves the `v5.channel.k8s.io` exec protocol;

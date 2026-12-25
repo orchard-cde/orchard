@@ -492,7 +492,7 @@ class KubernetesGroveProviderTest {
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
             .hasMessageContaining("'" + NS + "'")
             .hasMessageContaining("deploy/kubernetes/grove-admission-policy.yaml")
-            .hasMessageContaining("orchard.dev/groves=true");
+            .hasMessageContaining("orchard.org/groves=true");
         assertThat(journal).isEmpty();
     }
 
@@ -714,7 +714,7 @@ class KubernetesGroveProviderTest {
     void theVolumeRecordsTheGrovePod() {
         PodPlot plot = grown(provider());
 
-        assertThat(JsonParser.parseString(pvc(plot).getMetadata().getAnnotations().get("orchard.dev/grove-pod")))
+        assertThat(JsonParser.parseString(pvc(plot).getMetadata().getAnnotations().get("orchard.org/grove-pod")))
             .isEqualTo(server.created("pods"));
         assertThat(server.created("pods").toString()).contains("registry.k8s.io/pause", "rootfs/etc")
             .doesNotContain("privileged", "rootfs/proc");
@@ -1233,7 +1233,7 @@ class KubernetesGroveProviderTest {
         assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.RIPE);
         assertThat(count("PUT", "/persistentvolumeclaims")).isEqualTo(2);
         assertThat(count("GET", "/persistentvolumeclaims")).isEqualTo(2);
-        assertThat(pvc(plot).getMetadata().getAnnotations()).containsKey("orchard.dev/grove-pod");
+        assertThat(pvc(plot).getMetadata().getAnnotations()).containsKey("orchard.org/grove-pod");
     }
 
     @Test

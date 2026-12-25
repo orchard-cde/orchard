@@ -66,7 +66,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     private static final Logger log = LoggerFactory.getLogger(KubernetesGroveProvider.class);
 
-    private static final String POD_ANNOTATION = "orchard.dev/grove-pod";
+    private static final String POD_ANNOTATION = "orchard.org/grove-pod";
     private static final String PLANT_SUFFIX = "-plant";
     private static final String SCRIPTS = "/tmp/orchard";
     private static final String INSTALLED = "/v/rootfs/.orchard/";
@@ -131,7 +131,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             if (!cluster.rejects(GrovePodSpec.privilegedPod(plot, config))) {
                 throw new IllegalStateException("Namespace '" + plot.namespace() + "' admits privileged pods, so "
                     + "nothing is planted in it: have a cluster admin apply " + ADMISSION_POLICY
-                    + " and label the namespace orchard.dev/groves=true");
+                    + " and label the namespace orchard.org/groves=true");
             }
             cluster.createClaim(plot, GrovePodSpec.claim(plot, config.storageClass()));
             cluster.startPod(plot, GrovePodSpec.plantPod(plot, config));

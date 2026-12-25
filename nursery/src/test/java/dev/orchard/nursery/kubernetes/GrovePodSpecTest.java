@@ -53,8 +53,8 @@ class GrovePodSpecTest {
     }
 
     private static Map<String, String> labels(String role) {
-        return Map.of("orchard.dev/grove-id", PLOT.groveId().toString(), "orchard.dev/plot-id", PLOT_ID.toString(),
-            "orchard.dev/provider-id", PLOT.providerId().toString(), "orchard.dev/role", role);
+        return Map.of("orchard.org/grove-id", PLOT.groveId().toString(), "orchard.org/plot-id", PLOT_ID.toString(),
+            "orchard.org/provider-id", PLOT.providerId().toString(), "orchard.org/role", role);
     }
 
     private static List<V1Pod> allPods() {

@@ -280,7 +280,7 @@ final class GrovePodSpec {
     private static V1Pod pod(PodPlot plot, String suffix, String role, V1PodSpec spec) {
         V1ObjectMeta metadata = metadata(plot).name(plot.podName() + suffix).namespace(plot.namespace());
         Map<String, String> labels = new LinkedHashMap<>(metadata.getLabels());
-        labels.put("orchard.dev/role", role);
+        labels.put("orchard.org/role", role);
         return new V1Pod()
             .apiVersion("v1")
             .kind("Pod")
@@ -292,8 +292,8 @@ final class GrovePodSpec {
         return new V1ObjectMeta()
             .name(plot.podName())
             .labels(Map.of(
-                "orchard.dev/grove-id", plot.groveId().toString(),
-                "orchard.dev/plot-id", plot.id().toString(),
-                "orchard.dev/provider-id", plot.providerId().toString()));
+                "orchard.org/grove-id", plot.groveId().toString(),
+                "orchard.org/plot-id", plot.id().toString(),
+                "orchard.org/provider-id", plot.providerId().toString()));
     }
 }

@@ -111,7 +111,7 @@ class KubernetesGroveE2ETest {
     private static final int GATEWAY_SSH_PORT = freePort();
     private static final String GATEWAY_CLIENT_SECRET = "e2e-gateway-secret";
     private static final Duration SSH_TIMEOUT = Duration.ofSeconds(60);
-    private static final String GROVE_LABEL = "orchard.dev/grove-id";
+    private static final String GROVE_LABEL = "orchard.org/grove-id";
 
     @TempDir
     static Path scratch;
@@ -155,7 +155,7 @@ class KubernetesGroveE2ETest {
             // Rootless BuildKit needs seccomp and AppArmor unconfined, which only this level admits; the
             // admission policy holds the namespace to baseline but for that.
             cluster.namespace(KubernetesPrerequisiteExtension.NAMESPACE, Map.of(
-                "pod-security.kubernetes.io/enforce", "privileged", "orchard.dev/groves", "true"));
+                "pod-security.kubernetes.io/enforce", "privileged", "orchard.org/groves", "true"));
             cluster.serveFixture();
         }
     }
@@ -612,7 +612,7 @@ class KubernetesGroveE2ETest {
         void dryRun(String namespace, String role, String container, V1SecurityContext security)
                 throws ApiException {
             api.createNamespacedPod(namespace, new V1Pod()
-                .metadata(new V1ObjectMeta().name("admission-probe").labels(Map.of("orchard.dev/role", role)))
+                .metadata(new V1ObjectMeta().name("admission-probe").labels(Map.of("orchard.org/role", role)))
                 .spec(new V1PodSpec().addContainersItem(new V1Container()
                     .name(container)
                     .image("registry.k8s.io/pause:3.10.1")
@@ -718,7 +718,7 @@ class KubernetesGroveE2ETest {
 
         private void see(V1Pod pod) {
             Optional.ofNullable(pod.getMetadata().getLabels())
-                .map(labels -> labels.get("orchard.dev/role"))
+                .map(labels -> labels.get("orchard.org/role"))
                 .ifPresent(roles::add);
             Stream.concat(pod.getSpec().getContainers().stream(),
                     Optional.ofNullable(pod.getSpec().getInitContainers()).stream().flatMap(List::stream))

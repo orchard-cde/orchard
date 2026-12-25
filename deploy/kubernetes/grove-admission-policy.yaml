@@ -2,12 +2,12 @@
 # cluster, then labels each grove namespace:
 #
 #   kubectl apply -f deploy/kubernetes/grove-admission-policy.yaml
-#   kubectl label namespace <name> orchard.dev/groves=true pod-security.kubernetes.io/enforce=privileged
+#   kubectl label namespace <name> orchard.org/groves=true pod-security.kubernetes.io/enforce=privileged
 #
 # Pod Security cannot grant one container an exception, so the namespace is at its 'privileged' level and
 # this policy applies the 'baseline' rules to every pod in it instead. The one exception is Unconfined
 # seccomp and AppArmor for the container named buildkitd, running as UID 1000, in a pod labelled
-# orchard.dev/role=plant: rootless BuildKit needs them to make its user namespace. Label the namespace
+# orchard.org/role=plant: rootless BuildKit needs them to make its user namespace. Label the namespace
 # only once the policy is applied. Orchard plants nothing in a namespace that admits a privileged pod.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -27,7 +27,7 @@ spec:
         object.spec.containers + object.spec.?initContainers.orValue([])
         + object.spec.?ephemeralContainers.orValue([])
     - name: role
-      expression: "object.metadata.?labels['orchard.dev/role'].orValue('')"
+      expression: "object.metadata.?labels['orchard.org/role'].orValue('')"
     # The containers that must be confined: all of them but a plant pod's non-root buildkitd.
     - name: confined
       expression: >-
@@ -35,9 +35,9 @@ spec:
         ? variables.all.filter(c, c.name != 'buildkitd' || c.?securityContext.?runAsUser.orValue(0) != 1000)
         : variables.all
   validations:
-    - message: orchard.dev/role cannot change
+    - message: orchard.org/role cannot change
       expression: >-
-        oldObject == null || variables.role == oldObject.metadata.?labels['orchard.dev/role'].orValue('')
+        oldObject == null || variables.role == oldObject.metadata.?labels['orchard.org/role'].orValue('')
     - message: host namespaces are forbidden
       expression: >-
         !object.spec.?hostNetwork.orValue(false) && !object.spec.?hostPID.orValue(false)
@@ -100,4 +100,4 @@ spec:
   matchResources:
     namespaceSelector:
       matchLabels:
-        orchard.dev/groves: "true"
+        orchard.org/groves: "true"
