@@ -60,7 +60,7 @@ trowel status
 
 ## Planting a Grove
 
-A grove is a workspace — a VM with a devcontainer provisioned from a Git repository.
+A grove is a workspace — a devcontainer provisioned from a Git repository, on a VM, on the server's container engine, or in a Kubernetes pod.
 
 ```bash
 trowel grove plant https://github.com/user/repo
@@ -83,7 +83,7 @@ trowel grove list
 trowel grove show <grove-id>
 ```
 
-This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port; a container plot shows its runtime and has no SSH details of its own. For a routable grove of either kind, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container grove supports shell and exec sessions; sftp and port forwarding are not available.
+This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port. A container plot shows as `container` with its runtime, and a pod plot as `container` with none; neither has SSH details of its own. For a routable grove of any of the three kinds, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container or [Kubernetes](#kubernetes-groves) grove supports shell and exec sessions; sftp and port forwarding are not available. A client that stops reading, such as one behind a pager, pauses its session: the gateway waits `GATEWAY_WAIT_FOR_SPACE_TIMEOUT` (default `365d`) for it, while the channel stays open, before the write fails and output is lost.
 
 ## Secrets
 
@@ -116,7 +116,7 @@ Limitations:
 
 ## Providers
 
-A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), stored in the Trellis database. Instances are the only way a provider is configured; nothing reads provider settings from `application.yml`. You create, change, and remove them with `trowel provider` while the server runs.
+A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured; nothing reads provider settings from `application.yml`. You create, change, and remove them with `trowel provider` while the server runs.
 
 On first start with no instances, the server seeds two from platform defaults: `qemu-local` (type `qemu-local`, the default) and `container` (type `container`). The default is the instance `trowel grove plant` uses without `--provider`; exactly one instance is the default at a time. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance.
 
@@ -128,6 +128,7 @@ trowel provider add aws-ec2 --name ec2-east --region us-east-1 --ami-id ami-0123
     --key-pair-name orchard --security-group-id sg-0123456789abcdef0 --subnet-id subnet-0123456789abcdef0 \
     --ip-mode AUTO --ssh-key-path ~/.orchard/keys/orchard \
     --machine-type cpu-count=2,type=t3.small --machine-type cpu-count=4,type=t3.medium
+trowel provider add kubernetes --name cluster --namespace orchard-groves
 trowel provider add qemu-local --name lab --qemu-binary /usr/bin/qemu-system-x86_64 ... \
     --machine-type cpu-count=2,memory-mb=4096,disk-gb=50
 trowel provider show local
@@ -140,12 +141,12 @@ trowel provider rm local
 
 An instance may be named by UUID or exact name. `list` is also `ls`, and marks the default with `* `; `show` prints `default: true|false`. `remove` is also `delete` and `rm`.
 
-- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `workspaceRoot`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
+- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `workspaceRoot`, `builderImage`, `buildkitImage`, `pauseImage`, `storageClass`, `kubeconfig`, `readyTimeoutSeconds`, `setupTimeoutSeconds`, `buildTimeoutSeconds`, `deleteTimeoutSeconds`, `closeDrainTimeoutSeconds`, `apiRetries`, `apiRetryDelayMillis`, `apiRetryTimeoutSeconds`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
 - Booleans are `--enable-kvm`/`--no-enable-kvm` and `--auto-provision`/`--no-auto-provision`; `add qemu-local` needs one form of each. `--ip-mode` takes `AUTO`, `PUBLIC`, or `PRIVATE`.
 - `--machine-type` is repeatable, one CPU count per occurrence, as comma-separated `key=value` parts: `cpu-count=<int>,type=<name>` for `aws-ec2`, `azure-vm`, and `gcp-compute`; `cpu-count=<int>,memory-mb=<int>,disk-gb=<int>` for `qemu-local`; `cpu-count=<int>,memory-mb=<int>` for `container`. Integers must be positive; spaces around parts are ignored. A missing, unknown, duplicate, or non-positive part, an empty entry, or a CPU count given twice exits 2 and changes nothing.
-- `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path` and `--clear-engine-url` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
+- `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path`, `--clear-engine-url`, `--clear-builder-image`, `--clear-buildkit-image`, `--clear-pause-image`, `--clear-storage-class`, `--clear-kubeconfig`, `--clear-ready-timeout-seconds`, `--clear-setup-timeout-seconds`, `--clear-build-timeout-seconds`, `--clear-delete-timeout-seconds`, `--clear-close-drain-timeout-seconds`, `--clear-api-retries`, `--clear-api-retry-delay-millis` and `--clear-api-retry-timeout-seconds` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
 - `default <name|id>` makes an instance the default. `rm` is refused (409) for the default instance and for an instance that owns a grove that is not `CLEARED`.
-- Editing an instance is allowed while it owns groves. The provider is rebuilt and the instance's `FLOURISHING` and `DORMANT` groves are re-inspected; edits apply to the next operation on each grove. Fields that relocate existing state cannot change while the instance owns groves that are not `CLEARED` (409 otherwise): a QEMU instance's `vmStoragePath`, a container instance's `engineUrl`, an EC2 instance's `region`. Two concurrent edits of one instance are serialized by the row lock: the second waits, then applies on top of the first. A write that loses a version race anyway gets 409 "modified concurrently".
+- Editing an instance is allowed while it owns groves. The provider is rebuilt and the instance's `FLOURISHING` and `DORMANT` groves are re-inspected; edits apply to the next operation on each grove. Fields that relocate existing state cannot change while the instance owns groves that are not `CLEARED` (409 otherwise): a QEMU instance's `vmStoragePath`, a container instance's `engineUrl`, an EC2 instance's `region`, a Kubernetes instance's `namespace` and `kubeconfig`. Two concurrent edits of one instance are serialized by the row lock: the second waits, then applies on top of the first. A write that loses a version race anyway gets 409 "modified concurrently".
 - The type cannot be changed after creation: `edit` with a different type subcommand is refused. Names are unique (a clash is a 409).
 - There is no admin gating yet: any authenticated cultivator can edit instances (issue #276).
 
@@ -210,6 +211,134 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
 | `machineTypeMapping` | map (int → {memoryMb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
 
+#### kubernetes
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `namespace` | string | Namespace for grove pods, plant pods and volumes. |
+| `builderImage` | string | Image the plant pod starts from. Nullable: null (or blank) uses `ubuntu:latest`. It must be an Ubuntu image with Node 22.12 or later in its apt mirror. |
+| `buildkitImage` | string | The plant pod's BuildKit, a rootless image. Nullable: null (or blank) uses `moby/buildkit:rootless`. |
+| `pauseImage` | string | The grove pod's image, which the volume's filesystem covers. Nullable: null (or blank) uses `registry.k8s.io/pause:3.10.1`; that image's `latest` tag is an old, single-architecture one. |
+| `storageClass` | string | StorageClass of each grove's volume. Nullable: null (or blank) uses the cluster default. |
+| `kubeconfig` | path | A file on the server. Nullable: null uses the in-cluster ServiceAccount, then the environment's kubeconfig. |
+| `readyTimeoutSeconds` | int | How long each pod has to become Ready. Nullable: null uses `300`. |
+| `setupTimeoutSeconds` | int | Limit on installing a plant pod's tools, and on reading a compose project. Nullable: null uses `900`. |
+| `buildTimeoutSeconds` | int | Limit on each build, unpack or lifecycle command, and how long a plant pod may live. Nullable: null uses `3600`. |
+| `deleteTimeoutSeconds` | int | How long a deleted pod or volume claim has to be gone. Nullable: null uses `120`. |
+| `closeDrainTimeoutSeconds` | int | How long work in flight keeps a replaced or removed instance's connections to the cluster. Nullable: null uses `600`. |
+| `apiRetries` | int | How many times an API call that may safely be made again is repeated. `0` turns repeats off. Nullable: null uses `5`. |
+| `apiRetryDelayMillis` | int | The wait before the first repeat, doubled for each later one. A longer `Retry-After` from the server wins. Nullable: null uses `100`. |
+| `apiRetryTimeoutSeconds` | int | No repeat's wait starts that would take a call past this. Nullable: null uses `8`. |
+
+A timeout or delay is a positive whole number.
+
+**Image tags.** `ubuntu:latest` and `moby/buildkit:rootless` move, so a new upstream release can change how groves are built without any change to Orchard or the instance. No pull policy is set, so Kubernetes' default applies: a `latest` (or untagged) image is checked with its registry each time a pod starts, and any other tag is pulled only by a node that does not already have it. Nodes can therefore run different `moby/buildkit:rootless` builds, each the one it first pulled. Set the image fields to a version or a digest to hold them still. A grove keeps the `pauseImage` it was planted with across stop and start.
+
+The environment's kubeconfig is the first file listed in `KUBECONFIG` that exists (the files are not merged), else `~/.kube/config`. A proxy to the API server is taken from the kubeconfig's `proxy-url`. With the environment's kubeconfig, `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (upper case) are read too. A loopback API server is never proxied; otherwise the JVM's `-Dhttps.proxyHost` and `-Dhttps.proxyPort` apply.
+
+## Kubernetes groves
+
+A `kubernetes` instance plants each grove as one pod that is the dev container itself, with one `ReadWriteOnce` PersistentVolumeClaim holding its filesystem. There is no Docker in the pod and no registry to set up.
+
+A plant runs one plant pod in the grove namespace: the devcontainer CLI builds the image with a rootless BuildKit beside it, then unpacks the image and the workspace onto the volume. It is deleted before the grove pod starts.
+
+**Security.** No pod is privileged and none mounts a ServiceAccount token. The grove pod starts as root, under the runtime's default seccomp profile; commands switch to the devcontainer's user. The plant pod's builder container is root with the runtime's default capabilities and the grove's volume. Its BuildKit container runs as UID 1000 with seccomp and AppArmor unconfined, and a repository's `Dockerfile` can inspect and kill processes in that container.
+
+The cluster needs:
+
+- the grove admission policy, `deploy/kubernetes/grove-admission-policy.yaml`, which a cluster admin applies once (Kubernetes 1.30 or later);
+- a grove namespace labelled `orchard.org/groves=true`, so that the policy applies, and at Pod Security `privileged`, because the plant pod's BuildKit must be unconfined:
+
+  ```bash
+  kubectl apply -f deploy/kubernetes/grove-admission-policy.yaml
+  kubectl label namespace orchard-groves orchard.org/groves=true pod-security.kubernetes.io/enforce=privileged
+  ```
+
+  Apply the policy first. It holds every pod of the namespace (containers, init and ephemeral) to the Pod Security `baseline` rules, with one exception: unconfined seccomp and AppArmor for the container named `buildkitd`, running as UID 1000, in a pod labelled `orchard.org/role=plant`. Before each plant the server asks, as a server-side dry run, to create a privileged pod there, and plants nothing unless that is rejected;
+- permission for the server's identity, in that namespace, to create, get, list and delete `pods`, to `get` and `create` `pods/exec`, to create, get, update and delete `persistentvolumeclaims` and to list `events` (used to explain why a pod did not start). It needs no cluster-scoped permission;
+- with the Orchard Helm chart and `groves.enabled=true`, that permission comes from RoleBindings to the chart's ClusterRoles in the namespace: the chart makes them for the namespaces listed in `groves.namespaces`, or bind them by hand (the chart's post-install notes give the commands). The namespace is set on the provider instance; a refused call names it;
+- an API server that serves the `v5.channel.k8s.io` exec protocol;
+- a StorageClass, named by `storageClass` or marked as the cluster default, whose volumes allow `chown` as root and program execution;
+- nodes that allow unprivileged user namespaces. Ubuntu 23.10 and later restricts them through AppArmor: if `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`, set it to `0`. BuildKit also needs user IDs up to 165535 on the node, which a node that itself runs in a small user namespace does not have;
+- network access from plant pods to an apt mirror, an npm registry and the image registries the devcontainer uses.
+
+Orchard does not create NetworkPolicies. A plant pod runs a repository's code in the grove namespace and accepts no connections; keeping it from the rest of the cluster is the operator's to add.
+
+### Planting
+
+- The grove size sets the volume's disk size and the CPU and memory of the grove pod (request and limit). The plant pod requests slightly more (the grove's size for BuildKit, plus 100m and 256Mi for the builder), so that the volume is bound to a node the grove fits on, and each of its containers is limited to the grove's size.
+- The volume holds a full copy of the image; layers are not shared between groves.
+- The plant pod also uses its node's own disk, up to limits set from the grove's disk size (table below). It requests no `ephemeral-storage`, so the limits do not affect scheduling. Kubernetes evicts a pod that passes a limit; the plant then fails, and the Trellis log names the limit if the eviction is already recorded on the pod. A node whose kubelet has `localStorageCapacityIsolation` off, as it must on a ZFS or btrfs root, enforces none of them. The grove pod has no such limit.
+- Each pod has `readyTimeoutSeconds` (5 minutes by default) to become Ready. The plant pod lives for at most `buildTimeoutSeconds` (an hour by default), which covers installing its tools, the clone, `initializeCommand` (or a devfile's `preStart`), the build and the unpacking.
+- A failed plant deletes its pods, the grove pod included, and keeps the volume until the grove is cleared.
+- `onCreateCommand`, `updateContentCommand`, `postCreateCommand` and `postStartCommand` all run before the grove is ready, and a failing one fails the plant. `postAttachCommand` is not run.
+- A process a lifecycle command leaves in the background keeps running until the grove stops. Its output goes to the command's log in the grove, `/.orchard/<hook>.log` (for example `post-start.log`).
+- `userEnvProbe` is not performed: variables set only in shell profiles are absent from lifecycle commands and Bees.
+- If a plant fails, look in the Trellis log for the cause. A failed clone also sets the grove's `failureReason` code.
+
+Limits on the node's disk, where `D` is the grove's disk size in GiB:
+
+| Volume or container of the plant pod | Limit (GiB) | Holds |
+|--------------------------------------|-------------|-------|
+| BuildKit state (`emptyDir` and container) | 3 × D | layers and build cache |
+| `/out` (`emptyDir`) | 2 × D | the exported image and the workspace archive |
+| builder container | 3 × D + 5 | its tools and the clone; the pod's limit, both containers together (6 × D + 5), also covers the `emptyDir`s |
+
+### What a pod grove leaves out
+
+A devcontainer, or one of its features, may ask for something a pod grove does not give. The plant goes on without it, and the Trellis log has a warning naming it and the feature that asked. Nothing below is ever added to a pod:
+
+- `privileged`, `capAdd` and `securityOpt`;
+- bind mounts and other mount types; volume and tmpfs mounts work, and `workspaceMount` is not used (the workspace is mounted at `workspaceFolder`);
+- `runArgs` other than `--env` and `--shm-size`;
+- `build.options` that ask for more than the plant pod gives: `--allow`, `--security-opt`, `--cap-add`, `--device`, `--privileged` and `--network` other than `default` or `none`. A Dockerfile step that needs such a permission still fails the build;
+- variables in `containerEnv`, `remoteEnv` or `--env` whose names a shell cannot hold.
+
+A user given as a number (an image's `USER 1001`, or `containerUser` or `remoteUser`) needs no `/etc/passwd` entry. As under docker it runs in group 0 unless a group is named, with `/` as its home; the grove's filesystem gets an entry for it, `orchard-<uid>`.
+
+A feature's `entrypoint` runs when the grove pod starts, in its own subshell; one that fails for lack of privileges leaves the grove running. So a `docker-in-docker` grove starts, without a working Docker daemon.
+
+### Compose devcontainers
+
+No compose service is run. The grove is the one `service` devcontainer.json names, built from its `image` or `build` (`context`, `dockerfile`, `dockerfile_inline`, `target`, `args`) with the devcontainer's features and settings. `docker compose config` in the plant pod resolves the project (`include`, `extends`, overrides, profiles, interpolation from the project's `.env`), with an environment holding only `PATH` and `HOME`. Every service's `env_file` and `depends_on` are left out, so a missing file or service there does not matter.
+
+The other services, and everything else about the chosen one (`volumes`, `environment`, `command`, `ports` and so on), are ignored, with one warning in the Trellis log. The workspace is at `workspaceFolder`, or `/workspaces/<plot id>` when that is unset.
+
+A build whose context is not a directory in the workspace (a URL, for one), or whose Dockerfile is outside it, is not built: the service's `image` is used. Links in those two paths are not checked. The grove is built from `mcr.microsoft.com/devcontainers/base:ubuntu`, with none of devcontainer.json's settings, when compose rejects the project, its output exceeds 1 MiB, or the service has nothing left to build; the Trellis log says which.
+
+### Devfile seeds
+
+A devfile grove behaves as it does on a container grove: the container component's image, the workspace at `/projects`, its `env`, the image's entrypoint, `events.preStart` before the build (in the plant pod, in the workspace) and `events.postStart` in the grove after every start. The pod has the grove size's CPU and memory; `memoryLimit` and `cpuLimit` are not applied.
+
+### Stop, start and clear
+
+| Action | Pod | Volume |
+|--------|-----|--------|
+| `grove stop` | deleted | kept |
+| `grove start` | new pod on the same volume | reused |
+| `grove clear` | deleted | claim deleted |
+
+The volume holds the image's top-level directories, so installed packages and changes under them survive a stop. Lost on stop: files written directly in `/`, anything under a top-level directory created after planting, `/proc`, `/sys`, `/dev` and tmpfs mounts. `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf` come from the kubelet, not the volume, so edits to them do not persist either. Start runs `postStartCommand` again, does not rebuild, and fails if the claim no longer exists. To rebuild, clear the grove and plant again.
+
+### When a grove pod dies
+
+A grove pod is not restarted if it dies: it is evicted, its node reboots or is drained, or an out-of-memory kill takes its first process. Orchard checks running groves only when the server starts and when their provider instance is edited, so until then the grove still shows `FLOURISHING`.
+
+Stop the grove, then start it: `trowel grove stop <id>`, then `trowel grove start <id>`. Stop removes what is left of the pod, and start creates a new one on the same volume, with what [a stop loses](#stop-start-and-clear) gone. A grove that a check has already marked `BLIGHTED` only needs `grove start`.
+
+While the node itself is unreachable, the pod cannot be confirmed gone: stop fails after two minutes and leaves the grove `BLIGHTED`. Stop again once the node is back or the pod has been force-deleted. A volume of a node-local StorageClass is usable only on its node.
+
+### SSH into a Kubernetes grove
+
+The gateway runs commands in the grove's pod over the Kubernetes exec API, as the devcontainer's user in the workspace folder, with a PTY that follows the window size when the client asks for one. It does not use the provider instance's `kubeconfig`: it has its own configuration, the in-cluster ServiceAccount or else its environment's kubeconfig. It therefore serves one cluster, and SSH reaches only groves in that cluster. It repeats a throttled exec as set by `orchard.gateway.kubernetes.api-retries`, `api-retry-delay` and `api-retry-timeout` (environment `GATEWAY_KUBERNETES_API_RETRIES`, `GATEWAY_KUBERNETES_API_RETRY_DELAY` and `GATEWAY_KUBERNETES_API_RETRY_TIMEOUT`; defaults `5`, `100ms`, `8s`). The route trellis sends the gateway changed format after 0.8.0, so upgrade the two together. Its identity needs `get` and `create` on `pods/exec` in the grove namespace.
+
+Limits:
+
+- No sftp and no port forwarding.
+- A command passed as `ssh <grove> '...'` is part of the exec request's URL, so it appears in the Kubernetes API server's audit log. Do not put secrets in it.
+- Disconnecting drops the exec connection but does not kill processes: one that does not notice keeps running in the grove.
+- Without a PTY, the session ends as soon as the command does, and input the command did not read is dropped. Output that a process left in the background writes after that is not delivered: in `ssh <grove> '(sleep 5; echo late) & echo now'`, only `now` arrives. To keep that output, redirect it to a file in the grove, or `wait` for the process.
+
 ## Connecting to a Grove
 
 Once a grove reaches FLOURISHING, connect via SSH:
@@ -218,7 +347,7 @@ Once a grove reaches FLOURISHING, connect via SSH:
 trowel grove connect <grove-id>
 ```
 
-You can also connect directly with VS Code Remote SSH using the SSH config from `trowel grove show`.
+For a VM grove you can also connect directly with VS Code Remote SSH (container and Kubernetes groves do not support it), using the SSH config from `trowel grove show`.
 
 `IdentitiesOnly=yes` still offers identities configured in `~/.ssh/config` (such as a `Host *` `IdentityFile`) alongside the target's key.
 

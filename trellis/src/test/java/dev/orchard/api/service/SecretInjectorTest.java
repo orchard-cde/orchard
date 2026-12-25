@@ -20,7 +20,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import dev.orchard.api.service.GroveFileInstaller.Target;
-import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.DevcontainerSeed.SecretDeclaration;
@@ -28,6 +28,7 @@ import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
+import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.Seed;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
@@ -78,9 +79,14 @@ class SecretInjectorTest {
     }
 
     private static Plot containerPlot() {
-        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null,
+        return new EngineContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), null,
             PlotState.ROOTED, Instant.now(), null, Path.of("/h/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
+    }
+
+    private static Plot podPlot() {
+        return new PodPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "grove-1", PlotState.ROOTED,
+            Instant.now(), null, Path.of("/ws"), new ContainerSpec(2, 2048), null, "groves", "grove-1", 20);
     }
 
     private static Plot vmPlot() {
@@ -195,6 +201,19 @@ class SecretInjectorTest {
             .isInstanceOf(SecretDeliveryException.class)
             .hasMessageContaining("--ipc=host");
         verifyNoInteractions(installer);
+    }
+
+    @Test
+    void inject_podPlot_withoutARuntime_skipsTheIpcCheck() throws Exception {
+        ExecTarget inPod = new ExecTarget(host, "/ws", UUID.randomUUID(), null);
+        when(provider.execTarget(any())).thenReturn(inPod);
+        Grove grove = grove(podPlot());
+        when(secrets.resolve(eq(grove.cultivatorId()), anyCollection())).thenReturn(values("A", "a"));
+
+        injector.inject(provider, grove, fruit(grove, seedDeclaring("A"), "vscode"));
+
+        verify(installer).installSecrets(eq(inPod), eq(CONTAINER_ID), eq(Target.FRUIT), eq("vscode"), aryEq(ENV_A));
+        verifyNoInteractions(host);
     }
 
     @Test

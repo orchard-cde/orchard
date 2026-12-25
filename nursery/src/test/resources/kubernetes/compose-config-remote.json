@@ -1,0 +1,37 @@
+{
+  "name": "tmp",
+  "networks": {
+    "default": {
+      "name": "tmp_default",
+      "ipam": {}
+    }
+  },
+  "services": {
+    "app": {
+      "build": {
+        "context": "https://github.com/example/repo.git",
+        "dockerfile_inline": "FROM scratch\nENV A=$$B\n"
+      },
+      "command": null,
+      "depends_on": {
+        "db": {
+          "condition": "service_started",
+          "restart": true,
+          "required": true
+        }
+      },
+      "entrypoint": null,
+      "image": "tag$${x}",
+      "network_mode": "service:db",
+      "platform": "linux/nothing"
+    },
+    "db": {
+      "command": null,
+      "entrypoint": null,
+      "image": "postgres",
+      "networks": {
+        "default": null
+      }
+    }
+  }
+}

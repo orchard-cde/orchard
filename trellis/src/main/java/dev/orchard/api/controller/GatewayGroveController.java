@@ -1,9 +1,9 @@
 package dev.orchard.api.controller;
 
 import dev.orchard.api.dto.AuthorizeOwnerRequest;
-import dev.orchard.api.dto.GatewayGroveResponse;
 import dev.orchard.api.dto.GatewayKeyResponse;
 import dev.orchard.api.service.GatewayGroveService;
+import dev.orchard.core.model.GatewayRoute;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,7 +37,7 @@ public class GatewayGroveController {
      * the grove exists but its plot is not running (not routable).
      */
     @GetMapping("/groves/{groveId}")
-    public ResponseEntity<GatewayGroveResponse> resolveGrove(@PathVariable UUID groveId) {
+    public ResponseEntity<GatewayRoute> resolveGrove(@PathVariable UUID groveId) {
         var route = gatewayGroveService.resolveRoute(groveId);
         if (route.isPresent()) {
             return ResponseEntity.ok(route.get());
@@ -58,7 +58,7 @@ public class GatewayGroveController {
      * 404 unknown grove, 403 otherwise (unknown email, non-owner, or not ready).
      */
     @PostMapping("/authorize-owner")
-    public ResponseEntity<GatewayGroveResponse> authorizeOwner(@Valid @RequestBody AuthorizeOwnerRequest request) {
+    public ResponseEntity<GatewayRoute> authorizeOwner(@Valid @RequestBody AuthorizeOwnerRequest request) {
         var route = gatewayGroveService.authorizeOwner(request.groveId(), request.email());
         if (route.isPresent()) {
             return ResponseEntity.ok(route.get());

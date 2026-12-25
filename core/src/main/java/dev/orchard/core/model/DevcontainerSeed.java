@@ -8,6 +8,9 @@ import java.util.Map;
 
 public final class DevcontainerSeed extends Seed {
 
+    /** What is built where a workspace gives no usable config of its own. */
+    public static final String DEFAULT_IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
+
     // --- build.* fields (issue #31) ----------------------------------------------------------
 
     private final String dockerfilePath;

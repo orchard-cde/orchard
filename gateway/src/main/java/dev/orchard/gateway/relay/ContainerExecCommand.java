@@ -1,7 +1,9 @@
 package dev.orchard.gateway.relay;
 
 import dev.orchard.core.model.ContainerRuntime;
-import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.core.model.GatewayRoute;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.ExecTarget;
 import dev.orchard.vine.ContainerCommandRunner;
 import dev.orchard.vine.ContainerExec;
 import org.apache.sshd.server.Environment;
@@ -25,23 +27,32 @@ import java.util.List;
  * <p>There is no window-change propagation, no sftp subsystem and no port forwarding for container
  * groves. Docker refuses {@code -t} when its stdin is a pipe, so docker shells run {@code /bin/sh -il}
  * without a TTY: no line editing or curses apps. Podman accepts {@code -t} and gets a real PTY.
+ *
+ * <p>{@link #exec} and {@link #argv} as written here take a {@link Container} target. A subclass for another
+ * target overrides them and {@link #stop}; sftp and an engine route without a runtime are refused before
+ * {@link #exec} is reached.
  */
 public class ContainerExecCommand extends AbstractCommandSupport {
 
     static final String SFTP_REFUSED = "sftp is not available for container groves";
 
-    private final GatewayRoute route;
+    protected final GatewayRoute route;
+    private final ExecTarget target;
     private final RelayCommand.Mode mode;
     private final String command;
+
     private final ProcessLauncher launcher;
 
     private final Object lock = new Object();
     private Process process;
     private boolean destroyed;
 
-    public ContainerExecCommand(GatewayRoute route, RelayCommand.Mode mode, String command, ProcessLauncher launcher) {
+    /** @param launcher starts the local process; null for a subclass that overrides {@link #exec} */
+    public ContainerExecCommand(GatewayRoute route, ExecTarget target, RelayCommand.Mode mode, String command,
+                                ProcessLauncher launcher) {
         super(command, null);
         this.route = route;
+        this.target = target;
         this.mode = mode;
         this.command = command;
         this.launcher = launcher;
@@ -54,17 +65,23 @@ public class ContainerExecCommand extends AbstractCommandSupport {
             onExit(1);
             return;
         }
-        if (route.runtime() == null) {
+        if (target instanceof Container && target.runtime() == null) {
             writeError("container route for grove " + route.groveId() + " has no runtime");
             onExit(255);
             return;
         }
+        exec();
+    }
+
+    /** Starts the process and sees the channel through to its exit. */
+    protected void exec() {
+        Container container = (Container) target;
         Process started;
         try {
-            started = launcher.launch(argv(ptyTerm()), new ContainerCommandRunner(route.engineUrl()).engineEnv());
+            started = launcher.launch(argv(ptyTerm()), new ContainerCommandRunner(container.engineUrl()).engineEnv());
         } catch (IOException | RuntimeException e) {
             log.warn("Container exec failed to start: {}", e.toString());
-            writeError("failed to start " + route.runtime().cli() + " exec: " + e.getMessage());
+            writeError("failed to start " + container.runtime().cli() + " exec: " + e.getMessage());
             onExit(255);
             return;
         }
@@ -94,6 +111,12 @@ public class ContainerExecCommand extends AbstractCommandSupport {
 
     @Override
     public void destroy(ChannelSession channel) throws Exception {
+        stop();
+        super.destroy(channel);
+    }
+
+    /** Ends what {@link #exec} started, and keeps a start still in flight from outliving the channel. */
+    protected void stop() {
         Process running;
         synchronized (lock) {
             destroyed = true;
@@ -102,18 +125,37 @@ public class ContainerExecCommand extends AbstractCommandSupport {
         if (running != null) {
             kill(running);
         }
-        super.destroy(channel);
     }
 
-    List<String> argv(String term) {
-        boolean podman = route.runtime() == ContainerRuntime.PODMAN;
-        ContainerExec exec = ContainerExec.of(route.runtime().cli(), route.containerId())
-                .interactive(true, term != null && podman);
+    /** @param term the client's terminal type, or null when it asked for no PTY */
+    protected List<String> argv(String term) {
+        boolean podman = target.runtime() == ContainerRuntime.PODMAN;
+        return execArgv(term, term != null && podman, !podman);
+    }
+
+    /**
+     * @param term              the client's terminal type, or null when it asked for no PTY
+     * @param tty               whether to pass {@code -t}
+     * @param loginWithoutTty   passed to {@link ContainerExec#loginShell} for a shell channel
+     */
+    protected final List<String> execArgv(String term, boolean tty, boolean loginWithoutTty) {
+        ContainerExec exec = target.runtime() == null ? ContainerExec.inPod()
+                : ContainerExec.of(target.runtime().cli(), target.containerId()).interactive(true, tty);
         if (term != null) {
             exec = exec.env("TERM", term);
         }
-        exec = exec.user(route.user()).workdir(route.workspaceFolder());
-        return mode == RelayCommand.Mode.EXEC ? exec.shell(command).argv() : exec.loginShell(!podman).argv();
+        exec = exec.user(target.user()).workdir(target.workspaceFolder());
+        return mode == RelayCommand.Mode.EXEC ? exec.shell(command).argv() : exec.loginShell(loginWithoutTty).argv();
+    }
+
+    protected final void writeError(String message) {
+        try {
+            OutputStream err = getErrorStream();
+            err.write((message + "\n").getBytes(StandardCharsets.UTF_8));
+            err.flush();
+        } catch (IOException e) {
+            log.debug("Could not write to stderr: {}", e.toString());
+        }
     }
 
     /** MINA records a pty-req as the {@code TERM} environment variable; absent means no PTY was requested. */
@@ -131,16 +173,6 @@ public class ContainerExecCommand extends AbstractCommandSupport {
         }
         process.destroyForcibly();
         descendants.forEach(ProcessHandle::destroyForcibly);
-    }
-
-    private void writeError(String message) {
-        try {
-            OutputStream err = getErrorStream();
-            err.write((message + "\n").getBytes(StandardCharsets.UTF_8));
-            err.flush();
-        } catch (IOException e) {
-            log.debug("Could not write to stderr: {}", e.toString());
-        }
     }
 
     private static void pump(InputStream in, OutputStream out) {

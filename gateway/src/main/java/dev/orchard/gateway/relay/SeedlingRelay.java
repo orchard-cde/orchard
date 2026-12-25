@@ -1,7 +1,9 @@
 package dev.orchard.gateway.relay;
 
-import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteKind;
+import dev.orchard.core.model.GatewayRoute;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
 import jakarta.annotation.PostConstruct;
@@ -21,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -30,7 +33,8 @@ import java.util.concurrent.TimeUnit;
  * Jumphost relay. Produces the server shell/exec/subsystem factories, dispatching on the session's
  * route: a VM route is pumped through the gateway→seedling SSH client (username {@code cultivator},
  * internal key, loaded on the first VM route); a container route runs {@code <runtime> exec} on
- * the gateway host via {@link ContainerExecCommand}.
+ * the gateway host via {@link ContainerExecCommand}; a pod route runs it in the grove's pod via
+ * {@link PodExecCommand}, built by {@link PodRelay}.
  */
 @Component
 public class SeedlingRelay {
@@ -43,18 +47,20 @@ public class SeedlingRelay {
 
     private final SshClient sshClient;
     private final GatewayProperties properties;
+    private final PodRelay pods;
     private final ProcessLauncher launcher;
 
     private volatile KeyPair internalKey;
 
     @Autowired
-    public SeedlingRelay(SshClient sshClient, GatewayProperties properties) {
-        this(sshClient, properties, ProcessLauncher.processBuilder());
+    public SeedlingRelay(SshClient sshClient, GatewayProperties properties, PodRelay pods) {
+        this(sshClient, properties, pods, ProcessLauncher.processBuilder());
     }
 
-    SeedlingRelay(SshClient sshClient, GatewayProperties properties, ProcessLauncher launcher) {
+    SeedlingRelay(SshClient sshClient, GatewayProperties properties, PodRelay pods, ProcessLauncher launcher) {
         this.sshClient = sshClient;
         this.properties = properties;
+        this.pods = pods;
         this.launcher = launcher;
     }
 
@@ -97,7 +103,7 @@ public class SeedlingRelay {
     }
 
     /** Lazily opens (and caches per server session) the client session to the seedling. */
-    public ClientSession relaySession(ServerSession serverSession, GatewayRoute route) throws Exception {
+    public ClientSession relaySession(ServerSession serverSession, Vm vm) throws Exception {
         ClientSession cached = serverSession.getAttribute(RELAY_SESSION_KEY);
         if (cached != null && !cached.isClosed()) {
             return cached;
@@ -115,14 +121,14 @@ public class SeedlingRelay {
                 return cached;
             }
             KeyPair key = internalKey();
-            ClientSession client = sshClient.connect(DEFAULT_SSH_USER, route.host(), route.sshPort())
+            ClientSession client = sshClient.connect(DEFAULT_SSH_USER, vm.host(), vm.sshPort())
                     .verify(10, TimeUnit.SECONDS)
                     .getSession();
             client.addPublicKeyIdentity(key);
             client.auth().verify(10, TimeUnit.SECONDS);
             serverSession.setAttribute(RELAY_SESSION_KEY, client);
             serverSession.addCloseFutureListener(future -> client.close(false));
-            log.debug("Opened relay session to {}:{}", route.host(), route.sshPort());
+            log.debug("Opened relay session to {}:{}", vm.host(), vm.sshPort());
             return client;
         }
     }
@@ -151,9 +157,13 @@ public class SeedlingRelay {
 
     private Command command(ChannelSession channel, RelayCommand.Mode mode, String argument) {
         GatewayRoute route = channel.getSession().getAttribute(KeyAuthenticator.ROUTE_KEY);
-        if (route != null && route.kind() == RouteKind.CONTAINER) {
-            return new ContainerExecCommand(route, mode, argument, launcher);
+        if (route == null) {
+            return new RelayCommand(this, mode, argument);
         }
-        return new RelayCommand(this, mode, argument);
+        return switch (route.details()) {
+            case Vm _ -> new RelayCommand(this, mode, argument);
+            case Container container -> new ContainerExecCommand(route, container, mode, argument, launcher);
+            case Pod pod -> pods.command(route, pod, mode, argument);
+        };
     }
 }

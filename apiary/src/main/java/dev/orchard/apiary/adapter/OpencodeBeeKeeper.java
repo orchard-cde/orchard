@@ -14,7 +14,6 @@ import dev.orchard.vine.ShellQuote;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -39,6 +38,7 @@ public class OpencodeBeeKeeper implements BeeKeeper {
     private static final String RESOLVE_BINARY =
         "command -v opencode || { test -x \"" + INSTALL_DIR_BIN + "\" && echo \"" + INSTALL_DIR_BIN + "\"; }";
     private static final int STARTUP_WAIT_SECONDS = 15;
+    private static final long CONFIG_TIMEOUT_SECONDS = 60;
     private static final int LOG_TAIL_LINES = 20;
     private static final int SERVER_PORT = 4096;
     private static final String CONFIG_KEY_MODE = "mode";
@@ -172,11 +172,11 @@ public class OpencodeBeeKeeper implements BeeKeeper {
 
     private void writeConfig(CommandRunner runner, Bee bee, BeeSpec spec, String workspaceRoot)
             throws IOException, InterruptedException {
-        String config = renderConfig(bee, spec, workspaceRoot);
-        String encoded = Base64.getEncoder().encodeToString(config.getBytes(StandardCharsets.UTF_8));
+        byte[] config = renderConfig(bee, spec, workspaceRoot).getBytes(StandardCharsets.UTF_8);
         String configDir = ShellQuote.quote(workspaceRoot + "/.opencode");
         String configPath = ShellQuote.quote(workspaceRoot + "/.opencode/opencode.jsonc");
-        runner.execute("mkdir -p " + configDir + " && echo " + encoded + " | base64 -d > " + configPath);
+        // On stdin: the config may hold API keys, and a command line is visible in process lists and logs.
+        runner.execute("mkdir -p " + configDir + " && cat > " + configPath, config, CONFIG_TIMEOUT_SECONDS);
     }
 
     // Package-private, not private: BeeKeeperAdapterBenchmark measures this in isolation.

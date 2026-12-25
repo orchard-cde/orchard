@@ -1,6 +1,7 @@
 package dev.orchard.nursery.aws;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.SeedlingSpec;
@@ -345,7 +346,7 @@ class Ec2GroveProviderTest {
     @ValueSource(strings = {"water", "dormant", "uproot", "inspect"})
     void ownedMethod_containerPlot_isRefusedOnTheCallingThread(String method) {
         Ec2GroveProvider provider = providerWith(configWith(Ec2Config.IpMode.AUTO));
-        ContainerPlot container = new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+        ContainerPlot container = new EngineContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
             "c-1", PlotState.ROOTED, Instant.now(), null, Path.of("/tmp/ws"),
             ContainerRuntime.DOCKER, new ContainerSpec(2, 2048), null);
         Runnable call = switch (method) {

@@ -1,8 +1,10 @@
 package dev.orchard.gateway.relay;
 
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.ContainerRuntime;
-import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteKind;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
 import org.apache.sshd.client.SshClient;
@@ -73,6 +75,10 @@ class SeedlingRelayTest {
         return p;
     }
 
+    private PodRelay pods() {
+        return new PodRelay(properties());
+    }
+
     @Test
     void loadsInternalKeyFromOpenSshPem() throws Exception {
         // Generate via the net.i2p eddsa library directly: the JDK's built-in Ed25519
@@ -85,7 +91,7 @@ class SeedlingRelayTest {
                     .writePrivateKey(pair, "test-key", null, out);
         }
 
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods());
         KeyPair loaded = relay.loadInternalKey();
         assertThat(PublicKeyEntry.toString(loaded.getPublic()))
                 .isEqualTo(PublicKeyEntry.toString(pair.getPublic()));
@@ -94,7 +100,7 @@ class SeedlingRelayTest {
     @Test
     void start_withoutInternalKey_succeeds() {
         client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods());
 
         relay.start();
 
@@ -104,10 +110,10 @@ class SeedlingRelayTest {
     @Test
     void vmRoute_missingKey_failsWithExistingMessage() {
         client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods());
         relay.start();
 
-        assertThatThrownBy(() -> relay.relaySession(fakeServerSession(), vmRoute("127.0.0.1", 22)))
+        assertThatThrownBy(() -> relay.relaySession(fakeServerSession(), (Vm) vmRoute("127.0.0.1", 22).details()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageStartingWith("Internal SSH key not found at " + tempDir.resolve("orchard_ed25519"))
                 .hasMessageContaining("(orchard.gateway.internal-ssh-key-path)");
@@ -121,7 +127,7 @@ class SeedlingRelayTest {
             org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyPairResourceWriter.INSTANCE
                     .writePrivateKey(pair, "test-key", null, out);
         }
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods());
 
         KeyPair first = relay.internalKey();
         Files.delete(keyFile);
@@ -131,7 +137,7 @@ class SeedlingRelayTest {
 
     @Test
     void vmRoute_stillUsesRelayCommand() throws Exception {
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), refusingLauncher());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), refusingLauncher());
         ChannelSession channel = channelFor(vmRoute("10.0.5.9", 22));
 
         assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(RelayCommand.class);
@@ -141,7 +147,7 @@ class SeedlingRelayTest {
 
     @Test
     void containerRoute_usesContainerExecCommand() throws Exception {
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), refusingLauncher());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), refusingLauncher());
         ChannelSession channel = channelFor(containerRoute());
 
         assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(ContainerExecCommand.class);
@@ -149,10 +155,24 @@ class SeedlingRelayTest {
     }
 
     @Test
+    void podRoute_usesPodExecCommand() throws Exception {
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), refusingLauncher());
+        ChannelSession channel = channelFor(podRoute());
+
+        assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(PodExecCommand.class);
+        assertThat(relay.shellFactory().createShell(channel)).isInstanceOf(PodExecCommand.class);
+        assertThat(relay.subsystemFactory().createSubsystem(channel)).isInstanceOf(PodExecCommand.class);
+    }
+
+    private static GatewayRoute podRoute() {
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1", null, null));
+    }
+
+    @Test
     @Timeout(10)
     void sftp_onContainerRoute_refused() throws Exception {
         List<List<String>> launched = new CopyOnWriteArrayList<>();
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), (argv, env) -> {
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), (argv, env) -> {
             launched.add(argv);
             throw new AssertionError("sftp must not launch a process");
         });
@@ -179,13 +199,11 @@ class SeedlingRelayTest {
     }
 
     private static GatewayRoute vmRoute(String host, int port) {
-        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.VM,
-                host, port, null, null, null, null, null);
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Vm(host, port));
     }
 
     private static GatewayRoute containerRoute() {
-        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app", null);
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Container(ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app", null));
     }
 
     private ChannelSession channelFor(GatewayRoute route) {
@@ -207,8 +225,8 @@ class SeedlingRelayTest {
     void relaySessionReturnsSameCachedClientSessionOnSecondCall() throws Exception {
         Fixture fixture = buildFixture();
 
-        ClientSession first = fixture.relay.relaySession(fixture.serverSession, fixture.route);
-        ClientSession second = fixture.relay.relaySession(fixture.serverSession, fixture.route);
+        ClientSession first = fixture.relay.relaySession(fixture.serverSession, (Vm) fixture.route.details());
+        ClientSession second = fixture.relay.relaySession(fixture.serverSession, (Vm) fixture.route.details());
 
         assertThat(second).isSameAs(first);
         assertThat(fixture.connectionCount.get())
@@ -234,7 +252,7 @@ class SeedlingRelayTest {
         CyclicBarrier barrier = new CyclicBarrier(2);
         Callable<ClientSession> task = () -> {
             barrier.await(10, TimeUnit.SECONDS);
-            return fixture.relay.relaySession(fixture.serverSession, fixture.route);
+            return fixture.relay.relaySession(fixture.serverSession, (Vm) fixture.route.details());
         };
 
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -289,10 +307,10 @@ class SeedlingRelayTest {
         });
         client.start();
 
-        SeedlingRelay relay = new SeedlingRelay(client, properties());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods());
         relay.start(); // package-private @PostConstruct equivalent; no Spring context here
 
-        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.VM, "127.0.0.1", seedling.getPort(), null, null, null, null, null);
+        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Vm("127.0.0.1", seedling.getPort()));
         return new Fixture(relay, fakeServerSession(), route, connectionCount);
     }
 

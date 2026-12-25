@@ -60,6 +60,19 @@ final class TestProviderConfigs {
                     "2", new LinkedHashMap<>(Map.of("memoryMb", "4096")),
                     "4", new LinkedHashMap<>(Map.of("memoryMb", "8192")))));
             }
+            case KUBERNETES -> {
+                config.put("namespace", "orchard-groves");
+                config.put("builderImage", "ubuntu:26.04");
+                config.put("buildkitImage", "moby/buildkit:v0.35.2-rootless");
+                config.put("pauseImage", "registry.k8s.io/pause:3.9");
+                config.put("storageClass", "standard");
+                config.put("kubeconfig", null);
+                config.put("readyTimeoutSeconds", "60");
+                config.put("setupTimeoutSeconds", "600");
+                config.put("buildTimeoutSeconds", "1800");
+                config.put("deleteTimeoutSeconds", "30");
+                config.put("closeDrainTimeoutSeconds", "90");
+            }
         }
         return config;
     }

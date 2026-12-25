@@ -1,6 +1,7 @@
 package dev.orchard.nursery;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Fruit;
@@ -25,6 +26,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatcher;
 
+import java.io.IOException;
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -457,6 +459,15 @@ class AbstractGroveProviderTest {
     }
 
     @Test
+    void aMissingDevcontainerCliOnAVmPointsAtCloudInit() throws Exception {
+        RecordingProvider provider = new RecordingProvider(executor);
+        when(provider.hostRunner.execute("devcontainer --version")).thenThrow(new IOException("not found"));
+
+        assertThatThrownBy(() -> provider.verifyDevcontainerCli(TestPlots.fake(), "0.87.0"))
+            .hasMessageContaining("missing devcontainer CLI — check cloud-init logs");
+    }
+
+    @Test
     void pickFruit_wrongPlotType_throwsIllegalArgument() {
         NoHookProvider provider = new NoHookProvider(executor);
         Fruit f = TestPlots.budded(TestPlots.fake());
@@ -715,7 +726,7 @@ class AbstractGroveProviderTest {
     }
 
     private static ContainerPlot containerPlot() {
-        return new ContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "c-1",
+        return new EngineContainerPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "c-1",
             PlotState.ROOTED, Instant.now(), null, Path.of("/tmp/ws"), ContainerRuntime.DOCKER,
             new ContainerSpec(2, 2048), null);
     }

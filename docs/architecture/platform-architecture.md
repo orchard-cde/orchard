@@ -44,6 +44,7 @@ graph TD
 
     trowel --> core
     gateway --> core
+    gateway --> vine
 
     canopy -. "HTTP REST / SSE" .-> trellis
     trowel -. "HTTP REST" .-> trellis
@@ -208,6 +209,8 @@ public interface GroveProvider {
     CompletableFuture<Fruit> pickFruit(Plot plot, Fruit fruit);     // Stop containers, keep them
     CompletableFuture<Fruit> ripenFruit(Plot plot, Fruit fruit);    // Start them again, rerun post-start
     Vine vine(Plot plot);                                           // How to reach in
+    boolean dormantMayHoldCompute();                                // True for Kubernetes
+    RouteConnectionDetails route(Plot plot, Fruit fruit);           // how the gateway reaches a container grove
     void verifyDevcontainerCli(Plot plot, String expectedVersion);
 }
 ```
@@ -227,7 +230,7 @@ path is `/workspace`.
 
 ### 2.2 ProviderInstanceRegistry
 
-`nursery/src/main/java/dev/orchard/nursery/ProviderInstanceRegistry.java` is the only provider lookup; every provider is a runtime-managed instance ([§2.5](#25-provider-instances)):
+`nursery/src/main/java/dev/orchard/nursery/ProviderInstanceRegistry.java` is the only provider lookup; every provider is a runtime-managed instance ([§2.6](#26-provider-instances)):
 - Keys providers by instance UUID; `GroveProvider.id()` is that UUID and `name()` the instance name. Providers are built lazily from the instance's config.
 - Tracks the default instance; at most one at a time. `defaultInstance()` returns it or empty.
 - `provider(id)` returns the provider or throws `IllegalStateException("Provider instance '<id>' is not registered")`; `get(id)` returns the `ProviderInstance` as an `Optional`.
@@ -236,23 +239,25 @@ path is `/workspace`.
 
 ### 2.2.1 Plot persistence and provenance
 
-The grove stores its whole `Plot` as JSON; that is the only record of the plot. `GroveEntity.plot()` and `setPlot` convert through `PlotSerializer`, with an `@type` tag of `vm` or `container`. `authorizedKeys` is a launch-time input and is never persisted, so a reloaded `VmPlot` has none.
+The grove stores its whole `Plot` as JSON; that is the only record of the plot. `GroveEntity.plot()` and `setPlot` convert through `PlotSerializer`, with an `@type` tag of `vm` (`VmPlot`), `container` (`EngineContainerPlot`) or `pod` (`PodPlot`; the last two implement `ContainerPlot`). `authorizedKeys` is a launch-time input and is never persisted, so a reloaded `VmPlot` has none.
 
 - **Dispatch by provenance.** Every operation on an existing grove (teardown, stop/start, bee command runner, reconciler liveness) resolves its provider with `ProviderInstanceRegistry.provider(plot.providerId())`. A grove therefore keeps using the instance that created its plot even when the default changes. The default is used only where no plot exists yet and no `provider` was requested: `plantGrove` (to size and `reserve` the first plot) and `HealthController`.
 - **Unregistered provider.** Reachable only if the instance row was removed out from under a grove. `provider` throws `IllegalStateException`; async teardown catches it and ends the grove `ORPHANED`, and the reconciler marks the grove `BLIGHTED`. No dedicated exception type exists; `GlobalExceptionHandler` maps `OptimisticLockingFailureException` to 409 and nothing else changed for this case; a bare `Optional.orElseThrow()` would map to 404 and is not used.
-- **Stale-route guards.** QEMU reuses ports from a fixed range, so a stopped or cleared grove's `host:sshPort` can belong to another cultivator's VM. Two independent guards: (1) a cleared grove's plot is persisted `WITHERED` and a stopped grove's plot `DORMANT`; watering a `DORMANT` plot returns it `ROOTED` with a refreshed endpoint (QEMU allocates a fresh port); (2) `GatewayGroveService.isRoutable` requires grove `FLOURISHING` and then, by plot kind, either a `VmPlot` with non-null `host` and plot state `ROOTED`, or a `ContainerPlot` in state `ROOTED` whose primary fruit is `RIPE` with a non-null `containerId`. A VM route carries `host` and `sshPort`; a container route carries `runtime`, `containerId`, the fruit's `remoteUser` and `workspaceFolder` (either may be null) and the provider's `engineUrl`, and no `host` or `sshPort`.
+- **Gateway route.** `GET /api/gateway/groves/{id}` and `POST /api/gateway/authorize-owner` answer `{"groveId", "cultivatorId", "state", "details"}`, where `details` is that grove's `RouteConnectionDetails` variant, named by its `kind`. `vm`: `host`, `sshPort`. `container`: `runtime`, `containerId`, `user`, `workspaceFolder`, `engineUrl`. `pod`: `namespace`, `podName`, `user`, `workspaceFolder`. A route carries no other kind's fields. A gateway that predates a kind fails to parse that route and rejects only that grove's authentication. Trellis and the gateway share the `GatewayRoute` record (`core`). A new substrate adds a variant and its `@JsonSubTypes` name to `RouteConnectionDetails`, and a case in the gateway's relay switches. **Upgrading from 0.8.0:** 0.8.0 sent these fields flat, without `details`. Neither side reads the other's format, so upgrade the gateway and trellis together.
+- **Stale-route guards.** QEMU reuses ports from a fixed range, so a stopped or cleared grove's `host:sshPort` can belong to another cultivator's VM. Two independent guards: (1) a cleared grove's plot is persisted `WITHERED` and a stopped grove's plot `DORMANT`; watering a `DORMANT` plot returns it `ROOTED` with a refreshed endpoint (QEMU allocates a fresh port); (2) `GatewayGroveService.isRoutable` requires grove `FLOURISHING` and then, by plot kind, either a `VmPlot` with non-null `host` and plot state `ROOTED`, or a `ContainerPlot` in state `ROOTED` whose primary fruit is `RIPE` with a non-null `containerId`. A container or pod route's `user` and `workspaceFolder` are the fruit's `remoteUser` and `workspaceFolder`, either of which may be null; a container route's `engineUrl` is its provider instance's. The gateway passes a pod route's two to `/.orchard/enter` as `-u` and `-w`; without them the script's defaults from the plant apply. A pod fruit's `containerId` is `namespace/podName`.
 
 ### 2.3 Available Providers
 
 | Provider | Type ID | Implementation |
 |----------|---------|----------------|
 | QEMU (local) | `qemu-local` | `QemuGroveProvider` |
-| Container (local docker/podman) | `container` | `ContainerGroveProvider` |
+| Container (docker/podman engine) | `container` | `ContainerGroveProvider` |
+| Kubernetes (pod as dev container) | `kubernetes` | `KubernetesGroveProvider` |
 | AWS EC2 | `aws-ec2` | `Ec2GroveProvider` |
 | GCP Compute | `gcp-compute` | `GoogleComputeGroveProvider` (stub) |
 | Azure VM | `azure-vm` | `AzureVmGroveProvider` (stub) |
 
-Each is configured by an instance: `trowel provider add <type>` or `/api/nursery/providers` ([§2.5](#25-provider-instances)). `ProviderFactory` builds the provider from the instance's config. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance, not at boot.
+Each is configured by an instance: `trowel provider add <type>` or `/api/nursery/providers` ([§2.6](#26-provider-instances)). `ProviderFactory` builds the provider from the instance's config. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance, not at boot.
 
 ### 2.4 QEMU Provider Flow
 
@@ -283,9 +288,19 @@ sequenceDiagram
 - `/workspace` directory owned by `cultivator`
 - Docker service started, `cultivator` added to `docker` group
 
-### 2.5 Provider instances
+### 2.5 Kubernetes Provider
 
-A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.../model/ProviderInstance.java`) with a UUID id, a unique name, a `ProviderType` (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`), a nested string config map, an `isDefault` flag, a `version` and timestamps. Instances are the only way a provider exists.
+`KubernetesGroveProvider` (`nursery/src/main/java/dev/orchard/nursery/kubernetes/`) extends `AbstractGroveProvider<PodPlot, PodRef>`. A `PodPlot` names a namespace and a `grove-<plot id>` pod; the PersistentVolumeClaim has the same name. The pod is the dev container: it runs the provider's `pauseImage` (`registry.k8s.io/pause` by default), every top-level directory of the built image is mounted from the volume by `subPath`, and nothing is privileged. It has no engine, so `runtime` is a property of `EngineContainerPlot` only.
+
+- **Planting.** `launch` first asks, as a dry run, to create a privileged pod in the namespace and plants nothing unless admission rejects it; the namespace is at Pod Security `privileged` and held to `baseline` by the ValidatingAdmissionPolicy in `deploy/kubernetes/grove-admission-policy.yaml`. It then creates the claim and a plant pod that mounts it: a `builderImage` (`ubuntu:latest` by default) container, root with the runtime's default capabilities, with the devcontainer CLI beside a rootless BuildKit (`buildkitImage`). The clone and seed discovery run there. `growFruit` packs the workspace once `initializeCommand` has run, then builds to an OCI layout directory with the devcontainer CLI: from the workspace's config; for a compose devcontainer from that config rewritten in the plant pod, after the packing, with the one service's image or build, as `docker compose config` resolves them there (`compose.sh`, `ComposeService`); for a devfile from a generated `{"image": …}` config outside the workspace. It resolves the `devcontainer.metadata` label (`PodDevcontainer`, which leaves out what a pod cannot give and names it for the log; a devfile does not read the label), `umoci unpack`s the image and the workspace onto the volume in the plant pod, deletes that pod, records the grove pod's manifest as an annotation on the claim, starts it, and runs the lifecycle commands. The in-pod scripts are `nursery/src/main/resources/kubernetes/`. `growFruit`, `pickFruit`, `compostFruit` and `ripenFruit` are overridden: there is no engine to call.
+- **Exec.** Every command that runs as the devcontainer goes through `/.orchard/enter`, which applies `remoteUser`, `remoteEnv` and the workspace folder. `vine` is a `ContainerVine` over the grove pod; `host` is the grove pod, or the plant pod before it exists, and runs as root. `PodCommandRunner` runs commands under an in-pod timeout, and `PodExec` (`vine`) runs them over `v5.channel.k8s.io`, the first protocol that can close stdin, with the official client's stream handler. `KubernetesClients` (`vine`) builds the API client for both nursery and gateway, and configures the client's JSON for the whole JVM so that fields it does not know are skipped.
+- **Lifecycle.** `dormant` deletes the pods and keeps the claim; there is no `WILTING` step. `water` creates the grove pod recorded on the claim. `uproot` deletes pods and claim. Deletions wait until the object is gone.
+- **Inspection.** No claim → `WITHERED`; a Ready grove pod → `ROOTED`; otherwise `DORMANT`. A `DORMANT` pod plot can still have a pod, so `dormantMayHoldCompute` is true: stop calls `dormant` for it, and reconciliation does so for a `DORMANT` grove ([§3.4](#34-grove-stop-and-start), [§5](#5-startup-reconciliation)).
+- **Gateway.** A pod route is relayed by `PodExecCommand`, which runs `/.orchard/enter` in the pod. Without a PTY a wrapper in the pod writes a per-session end marker with the exit status to stdout and stderr, and the gateway strips it and ends the session on it, because the API server reports no status while input is undelivered. Gateway builds its own Kubernetes client (in-cluster, else environment), not the instance's `kubeconfig`, so it serves one cluster. Processes are not killed when the SSH client disconnects, and there is no sftp or port forwarding.
+
+### 2.6 Provider instances
+
+A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.../model/ProviderInstance.java`) with a UUID id, a unique name, a `ProviderType` (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), a nested string config map, an `isDefault` flag, a `version` and timestamps. Instances are the only way a provider exists.
 
 | Module | Piece |
 |--------|-------|
@@ -303,7 +318,7 @@ A provider instance is a runtime-managed provider: a `ProviderInstance` (`core/.
 | GET | `/api/nursery/providers` | 200, list | |
 | GET | `/api/nursery/providers/{id}` | 200 | 404 unknown id |
 | POST | `/api/nursery/providers` | 201, `Location` header | 400 invalid config, 409 duplicate name |
-| PUT | `/api/nursery/providers/{id}` | 200 | 400 invalid config or changed type, 404, 409 duplicate name, concurrent modification, or a changed relocating field (QEMU `vmStoragePath`, container `engineUrl`, EC2 `region`) while the instance owns groves |
+| PUT | `/api/nursery/providers/{id}` | 200 | 400 invalid config or changed type, 404, 409 duplicate name, concurrent modification, or a changed relocating field (QEMU `vmStoragePath`, container `engineUrl`, EC2 `region`, Kubernetes `namespace` and `kubeconfig`) while the instance owns groves |
 | PUT | `/api/nursery/providers/{id}/default` | 200, the promoted instance | 404 |
 | DELETE | `/api/nursery/providers/{id}` | 204 | 404, 409 the instance is the default or owns a grove that is not `CLEARED` |
 
@@ -317,7 +332,7 @@ Responses carry `isDefault` and `version`. `version` increments on every update;
 
 **Default.** Exactly one instance is the default. `PUT .../{id}/default` (no request body; the response is the promoted instance with `isDefault` and `version`) promotes the target and demotes the previous default in one transaction. `plantGrove` without `provider` uses it (409 when there is none); a `provider` that is an instance name, else an instance id, selects that instance (404 when unknown). `/api/health/ready` reports the default in a `seedlingProvider` object (`id`, `name`, `available`). It answers 503 with `status: not_ready` both when there is no default (no `seedlingProvider`) and when the default's provider reports unavailable.
 
-**Edits and groves.** Editing an instance rebuilds its provider; groves keep running. The service publishes `ProviderInstanceChangedEvent` after commit and `GroveReconciler` re-inspects that instance's `FLOURISHING` and `DORMANT` groves. Edits apply to the next operation on each grove. A QEMU instance's `vmStoragePath`, a container instance's `engineUrl` and an EC2 instance's `region` cannot change while the instance owns groves that are not `CLEARED`, since existing plots live under or behind them. `update` locks the instance row, so concurrent edits serialize: the second waits and then applies. A write that still loses a version race is answered 409 (`OptimisticLockingFailureException`).
+**Edits and groves.** Editing an instance rebuilds its provider; groves keep running. The service publishes `ProviderInstanceChangedEvent` after commit and `GroveReconciler` re-inspects that instance's `FLOURISHING` and `DORMANT` groves. Edits apply to the next operation on each grove. A QEMU instance's `vmStoragePath`, a container instance's `engineUrl`, an EC2 instance's `region` and a Kubernetes instance's `namespace` and `kubeconfig` cannot change while the instance owns groves that are not `CLEARED`, since existing plots live under or behind them. `update` locks the instance row, so concurrent edits serialize: the second waits and then applies. A write that still loses a version race is answered 409 (`OptimisticLockingFailureException`).
 
 Credentials for cloud instances are a later change, and there is no admin gating yet (any authenticated cultivator can edit instances; issue #276). Choosing an instance with `plant --provider` or writing one through the API amounts to running commands on the trellis host as the trellis user: QEMU `qemuBinary` and `qemuImgBinary` are executed, `baseImagePath` and `sshKeyPath` are written, and `engineUrl` points the container CLI at any engine. Every fresh database seeds the local `qemu-local` and `container` instances, so a multi-user deployment needs #276 first.
 
@@ -344,7 +359,7 @@ sequenceDiagram
     participant PR as ProviderInstanceRegistry
     participant SP as GroveProvider
     participant CR as CommandRunner
-    participant SSH as SshExecutor
+    participant SSH as host CommandRunner
     participant DP as DevcontainerParser
     participant FG as FruitGrower
     participant DB as GroveRepository
@@ -357,7 +372,7 @@ sequenceDiagram
     GS->>DB: updateGroveState(GROWING)
     GS->>EP: GroveStateChangedEvent
 
-    Note over GS,CR: GroveService reaches the Grove via GroveProvider.vine(plot).commands()
+    Note over GS,CR: GroveService runs commands beside the Grove via GroveProvider.host(plot)
     GS->>CR: Poll cloud-init status (every 5s, max 60 attempts)
     CR-->>GS: "done"
 
@@ -368,7 +383,6 @@ sequenceDiagram
     GS->>DP: parseJson(content)
     DP-->>GS: Seed
 
-    Note over FG,SSH: FruitGrower still constructs SshExecutor directly (see #86)
     alt Single container
         GS->>FG: grow(target, fruit)
         FG->>SSH: docker pull/build + docker run
@@ -404,7 +418,7 @@ stateDiagram-v2
 
     FLOURISHING --> DORMANT : stop
     GROWING --> DORMANT : stop
-    BLIGHTED --> DORMANT : stop (plot ROOTED)
+    BLIGHTED --> DORMANT : stop (plot ROOTED, or DORMANT pod)
     DORMANT --> BLIGHTED : stop failed
     DORMANT --> PLANTING : start (plot DORMANT)
     BLIGHTED --> PLANTING : start (plot DORMANT)
@@ -423,6 +437,7 @@ stateDiagram-v2
 
     ROOTED --> WILTING : dormant
     WILTING --> DORMANT : powered off
+    ROOTED --> DORMANT : dormant (pod deleted)
     DORMANT --> ROOTED : water
     DORMANT --> WITHERED : uproot (clear)
     WILTING --> WITHERED : terminated
@@ -459,12 +474,12 @@ Stop powers the plot off and keeps its disk, containers and every record; start 
 
 | Operation | Allowed when | Synchronous (request transaction) | Async, after commit |
 |---|---|---|---|
-| `stopGrove` | grove `GROWING`/`FLOURISHING`, or `BLIGHTED` with plot `ROOTED` | grove `DORMANT`; `BeeService.hibernateAll` marks `HATCHING`/`BUZZING`/`POLLINATING` bees `HIBERNATING` | `inspect(plot)`: already `DORMANT` → persist it and stop there; otherwise `pickFruit` each fruit with a container → fruits `PICKED`, then `dormant(plot)` → plot `DORMANT` |
+| `stopGrove` | grove `GROWING`/`FLOURISHING`, or `BLIGHTED` with plot `ROOTED`, or `BLIGHTED` with plot `DORMANT` whose provider's `dormantMayHoldCompute` is true (Kubernetes; the plot is persisted `ROOTED` until released, so start is refused meanwhile) | grove `DORMANT`; `BeeService.hibernateAll` marks `HATCHING`/`BUZZING`/`POLLINATING` bees `HIBERNATING` | `inspect(plot)`: already `DORMANT` → call `dormant` first if `dormantMayHoldCompute` is true (Kubernetes), persist the plot and stop there; otherwise `pickFruit` each fruit with a container → fruits `PICKED`, then `dormant(plot)` → plot `DORMANT` |
 | `startGrove` | plot `DORMANT` and grove `DORMANT` or `BLIGHTED` | grove `PLANTING` | `water(plot)` → plot `ROOTED`, grove `GROWING`; `ripenFruit` each fruit → fruits `RIPE`, grove `FLOURISHING`; zero fruits or a fruit without a container fails the start |
 
 The synchronous transition is itself a `transitionIfState` from the state the request read, so of two concurrent stops or starts only one proceeds; the other is refused with 409. QEMU's `water` also refuses a plot whose VM it still tracks as running.
 
-`ripenFruit` reruns the post-start hook the way it ran at plant time: for a devcontainer grown through the devcontainer CLI, `devcontainer run-user-commands --container-id … --skip-post-attach` (the CLI's markers skip create-time hooks and rerun `postStartCommand` once per container start); for devfile and legacy-docker fruit, `docker exec`. A failing post-start hook is logged at WARN and the fruit is still `RIPE`; only containers that do not start fail the ripen.
+`ripenFruit` reruns the post-start hook the way it ran at plant time: for a devcontainer grown through the devcontainer CLI, `devcontainer run-user-commands --container-id … --skip-post-attach` (the CLI's markers skip create-time hooks and rerun `postStartCommand` once per container start); for devfile and legacy-docker fruit, `docker exec`; a pod grove runs the post-start script written to its volume at plant. A failing post-start hook is logged at WARN and the fruit is still `RIPE`; only containers that do not start fail the ripen.
 
 Start does not wake bees; the cultivator wakes each with `POST /api/groves/{groveId}/bees/{beeId}/actions/wake`.
 
@@ -478,7 +493,7 @@ Any async failure sets the grove `BLIGHTED` (through `advance`, expecting the st
 
 `nursery/src/main/java/dev/orchard/nursery/FruitGrower.java`
 
-All container operations are executed remotely via SSH to the VM plot.
+On a VM plot, container operations run over SSH; container plots run them through the provider's `host` `CommandRunner` (the local machine). Pod plots do not use `FruitGrower` ([§2.5](#25-kubernetes-provider)).
 
 ### Single Container Workflow
 1. If seed has `image`: `docker pull {image}` then `docker run -d` with env vars, port forwards, workspace mount at `/workspace`
@@ -493,9 +508,9 @@ All container operations are executed remotely via SSH to the VM plot.
 4. Match running containers to fruits by service name via `docker compose ps`
 5. Execute `postCreateCommands` on the primary service container
 
-### SSH Execution
+### Command Execution
 
-`FruitGrower`'s container-management commands (this section) still go through `SshExecutor` directly, constructed inline per call — deliberately out of scope for the `Vine`/`GroveProvider` seam introduced in #86. Control-plane exec elsewhere (e.g. `GroveService`'s cloud-init polling, git clone, and devcontainer.json read/write in [§3.1](#31-end-to-end-sequence)) instead goes through `GroveProvider.vine(plot).commands()`, a `CommandRunner`, whose only implementation today (`SshVine`) is backed by `SshExecutor` for VM substrates.
+`FruitGrower` runs its commands through the `CommandRunner` it is given. Control-plane exec elsewhere (e.g. `GroveService`'s cloud-init polling, git clone, and devcontainer.json read/write in [§3.1](#31-end-to-end-sequence)) goes through `GroveProvider.host(plot)`: SSH for VM plots, the local machine for container plots, pod exec for pod plots. `GroveProvider.vine(plot)` reaches into the grove and is used for bees.
 
 `SshExecutor` itself:
 - Invokes the local `ssh` binary via `ProcessBuilder`
@@ -517,7 +532,7 @@ Runs on application startup via `ApplicationRunner`:
 | `FLOURISHING` + `inspect` returns `DORMANT` (powered off outside Orchard) | Persist the `DORMANT` plot | `BLIGHTED` (startable) |
 | `FLOURISHING` + `inspect` returns another state or throws | Mark failed | `BLIGHTED` |
 | `DORMANT` + `inspect` returns `ROOTED` or `WILTING` (restart mid-stop) | Re-run `dormant`, persist the plot | `DORMANT` |
-| `DORMANT` + `inspect` returns `DORMANT` | Persist the plot | `DORMANT` |
+| `DORMANT` + `inspect` returns `DORMANT` | Persist the plot; if the provider's `dormantMayHoldCompute` is true (Kubernetes), run `dormant` first | `DORMANT` |
 | `DORMANT` + `dormant` or `inspect` fails or returns another state | Mark failed | `BLIGHTED` |
 | `PREPARING`, `PLANTING`, `GROWING` | Stuck from previous run | `BLIGHTED` |
 | `CLEARING` | Interrupted teardown, not re-attempted | `ORPHANED` |

@@ -21,6 +21,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 
 @Command(
@@ -419,15 +420,15 @@ public class DevServerCommand implements Callable<Integer> {
             return command;
         }
 
-        java.util.Map<String, String> fenceEnv() {
-            return java.util.Map.of("FENCE_CLIENT_SECRET", DEV_UI_CLIENT_SECRET);
+        Map<String, String> fenceEnv() {
+            return Map.of("FENCE_CLIENT_SECRET", DEV_UI_CLIENT_SECRET);
         }
 
-        java.util.Map<String, String> uiEnv() {
+        Map<String, String> uiEnv() {
             if (noAuth) {
-                return java.util.Map.of("ORCHARD_CORE_BASE_URL", "http://localhost:" + corePort);
+                return Map.of("ORCHARD_CORE_BASE_URL", "http://localhost:" + corePort);
             }
-            return java.util.Map.of(
+            return Map.of(
                     "ORCHARD_CORE_BASE_URL", "http://localhost:" + corePort,
                     "ORCHARD_FENCE_ISSUER_URI", "http://localhost:" + fencePort,
                     "ORCHARD_FENCE_CLIENT_SECRET", DEV_UI_CLIENT_SECRET);

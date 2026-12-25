@@ -212,7 +212,8 @@ public class GroveReconciler implements ApplicationRunner, AutoCloseable {
             Plot inspected = provider.inspect(plot)
                 .orTimeout(inspectTimeout.toMillis(), TimeUnit.MILLISECONDS).join();
             Plot dormant = inspected;
-            if (inspected.state() == PlotState.ROOTED || inspected.state() == PlotState.WILTING) {
+            if (inspected.state() == PlotState.ROOTED || inspected.state() == PlotState.WILTING
+                    || inspected.state() == PlotState.DORMANT && provider.dormantMayHoldCompute()) {
                 if (!stillInState(grove)) {
                     log.info("Grove '{}' [{}] is no longer {} — leaving it alone",
                             grove.getName(), grove.getId(), grove.getState());

@@ -1,10 +1,16 @@
 package dev.orchard.nursery.container;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
+import dev.orchard.core.model.ContainerSpec;
+import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
+import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.core.model.RouteConnectionDetails;
+import dev.orchard.core.model.Seed;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.ContainerCommandRunner;
@@ -65,8 +71,48 @@ class ContainerGroveProviderTest {
 
     private ContainerPlot planted(PlotState state) {
         ContainerPlot d = draft();
-        return new ContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(), state,
+        return new EngineContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(), state,
             Instant.now(), Instant.now(), d.workspacePath(), ContainerRuntime.DOCKER, d.spec(), null);
+    }
+
+    /** A null runtime would read as "the channel is inside the grove". */
+    @Test
+    void anUnplantedPlotHasNoExecTarget() {
+        assertThatThrownBy(() -> provider.execTarget(draft()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("no container runtime");
+    }
+
+    @Test
+    void aMissingDevcontainerCliIsInstalledByHand() {
+        local.fail(c -> c.startsWith("devcontainer"));
+
+        assertThatThrownBy(() -> provider.verifyDevcontainerCli(planted(PlotState.ROOTED), "0.87.0"))
+            .hasMessageContaining("missing devcontainer CLI — install it with: npm install -g @devcontainers/cli@0.87.0");
+    }
+
+    @Test
+    void refusesAPodPlot() {
+        PodPlot pod = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "h-1",
+            PlotState.ROOTED, Instant.now(), null, root, new ContainerSpec(2, 2048),
+            null, "orchard", "grove-1", 20);
+
+        assertThatThrownBy(() -> provider.water(pod))
+            .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("PodPlot");
+    }
+
+    @Test
+    void theRouteCarriesThePlotsRuntimeTheFruitsContainerAndTheConfiguredEngine() {
+        var remote = new ContainerGroveProvider(UUID.randomUUID(), "remote",
+            new ContainerConfig(root, "tcp://engine:2375", null), mock(FruitGrower.class), local);
+        ContainerPlot plot = planted(PlotState.ROOTED);
+        Fruit fruit = Fruit.bud(plot.groveId(), plot.id(), Seed.devcontainer().name("f").image("ubuntu").build())
+            .withContainerDetails("c0ffee", List.of())
+            .withRemoteEnv("/w", "vscode");
+
+        assertThat(remote.route(plot, fruit)).isEqualTo(new RouteConnectionDetails.Container(
+            ContainerRuntime.DOCKER, "c0ffee", "vscode", "/w", "tcp://engine:2375"));
+        remote.close();
     }
 
     @Test
@@ -74,7 +120,7 @@ class ContainerGroveProviderTest {
         ContainerPlot plot = draft();
 
         assertThat(plot.state()).isEqualTo(PlotState.GERMINATING);
-        assertThat(plot.runtime()).isNull();
+        assertThat(((EngineContainerPlot) plot).runtime()).isNull();
         assertThat(plot.spec().cpuCores()).isEqualTo(2);
         assertThat(plot.spec().memoryMb()).isEqualTo(2048);
         assertThat(plot.providerId()).isEqualTo(provider.id());
@@ -100,7 +146,7 @@ class ContainerGroveProviderTest {
         Plot planted = provider.plantSubstrate(draft()).get();
 
         assertThat(planted.state()).isEqualTo(PlotState.ROOTED);
-        assertThat(((ContainerPlot) planted).runtime()).isEqualTo(ContainerRuntime.DOCKER);
+        assertThat(((EngineContainerPlot) planted).runtime()).isEqualTo(ContainerRuntime.DOCKER);
         assertThat(local.commands).noneMatch(c -> c.startsWith("podman"));
     }
 
@@ -132,14 +178,14 @@ class ContainerGroveProviderTest {
 
         ContainerPlot ready = (ContainerPlot) provider.plantSubstrate(plot).get();
 
-        assertThat(ready.runtime()).isEqualTo(ContainerRuntime.DOCKER);
+        assertThat(((EngineContainerPlot) ready).runtime()).isEqualTo(ContainerRuntime.DOCKER);
         assertThat(ready.providerHandle()).isEqualTo(plot.id().toString());
     }
 
     @Test
     void runtime_containerPlot_returnsPlotRuntime() {
         ContainerPlot d = draft();
-        ContainerPlot plot = new ContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
+        ContainerPlot plot = new EngineContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
             PlotState.ROOTED, Instant.now(), Instant.now(), d.workspacePath(), ContainerRuntime.PODMAN, d.spec(), null);
 
         assertThat(provider.execTarget(plot).runtime()).isEqualTo(ContainerRuntime.PODMAN);
@@ -352,7 +398,7 @@ class ContainerGroveProviderTest {
     void uproot_usesPersistedPathNotCurrentConfig() throws Exception {
         Path otherRoot = root.resolve("other");
         ContainerPlot d = draft();
-        ContainerPlot plot = new ContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
+        ContainerPlot plot = new EngineContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
             PlotState.DORMANT, Instant.now(), Instant.now(),
             otherRoot.resolve(d.id().toString()).resolve(d.id().toString()), ContainerRuntime.DOCKER, d.spec(), null);
 
@@ -370,7 +416,7 @@ class ContainerGroveProviderTest {
         String id = d.id().toString();
         String workspace = path.equals("REL") ? "rel/" + id + "/" + id
             : path.replace("OTHER", UUID.randomUUID().toString()).replace("ID", id);
-        ContainerPlot plot = new ContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
+        ContainerPlot plot = new EngineContainerPlot(d.id(), d.groveId(), d.providerId(), d.id().toString(),
             PlotState.DORMANT, Instant.now(), Instant.now(), Path.of(workspace), ContainerRuntime.DOCKER, d.spec(), null);
 
         assertThatThrownBy(() -> provider.uproot(plot).get())

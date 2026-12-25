@@ -16,6 +16,7 @@ public interface DevcontainerJsonBinding {
     @JsonDeserialize(contentUsing = LenientBinding.ObjectOnly.class) Map<String, Map<String, Object>> features();
     @JsonDeserialize(using = LenientBinding.StringList.class) List<String> overrideFeatureInstallOrder();
     @JsonDeserialize(using = LenientBinding.StringList.class) List<String> forwardPorts();
+    @JsonDeserialize(contentUsing = LenientBinding.NullableString.class) Map<String, String> remoteEnv();
     @JsonDeserialize(using = LenientBinding.Mounts.class) List<String> mounts();
     @JsonDeserialize(using = LenientBinding.StringList.class) List<String> runArgs();
     @JsonDeserialize(using = LenientBinding.StringList.class) List<String> capAdd();

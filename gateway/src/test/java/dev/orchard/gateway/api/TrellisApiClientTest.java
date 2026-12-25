@@ -1,6 +1,10 @@
 package dev.orchard.gateway.api;
 
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.core.model.ContainerRuntime;
+import dev.orchard.core.model.GatewayRoute;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.gateway.auth.FenceTokenClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -13,6 +17,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.http.HttpMethod.GET;
@@ -51,15 +56,14 @@ class TrellisApiClientTest {
                 .andExpect(method(GET))
                 .andExpect(header("Authorization", "Bearer svc-token"))
                 .andRespond(withSuccess(
-                        "{\"groveId\":\"" + groveId + "\",\"cultivatorId\":\"%s\",\"kind\":\"vm\",\"host\":\"127.0.0.1\",\"sshPort\":22,\"state\":\"FLOURISHING\"}"
+                        "{\"groveId\":\"" + groveId + "\",\"cultivatorId\":\"%s\",\"details\":{\"kind\":\"vm\",\"host\":\"127.0.0.1\",\"sshPort\":22},\"state\":\"FLOURISHING\"}"
                                 .formatted(UUID.randomUUID()),
                         APPLICATION_JSON));
 
         Optional<GatewayRoute> route = client.resolveGrove(groveId);
         assertThat(route).isPresent();
         assertThat(route.get().groveId()).isEqualTo(groveId);
-        assertThat(route.get().host()).isEqualTo("127.0.0.1");
-        assertThat(route.get().sshPort()).isEqualTo(22);
+        assertThat(route.get().details()).isEqualTo(new Vm("127.0.0.1", 22));
     }
 
     @Test
@@ -77,15 +81,18 @@ class TrellisApiClientTest {
     }
 
     @Test
-    void authorizeOwner_returnsRouteForOwner() throws Exception {
+    void authorizeOwner_returnsRouteForOwner() {
         setUp("http://trellis:8080");
         UUID groveId = UUID.randomUUID();
-        GatewayRoute expected = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", RouteKind.VM, "127.0.0.1", 22, null, null, null, null, null);
+        GatewayRoute expected = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", new Vm("127.0.0.1", 22));
         server.expect(requestTo("http://trellis:8080/api/gateway/authorize-owner"))
                 .andExpect(method(POST))
                 .andExpect(content().json("{\"groveId\":\"" + groveId + "\",\"email\":\"alice@example.com\"}"))
                 .andRespond(withSuccess(
-                        new tools.jackson.databind.ObjectMapper().writeValueAsString(expected),
+                        """
+                        {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING",
+                         "details":{"kind":"vm","host":"127.0.0.1","sshPort":22}}
+                        """.formatted(groveId, expected.cultivatorId()),
                         APPLICATION_JSON));
 
         assertThat(client.authorizeOwner(groveId, "alice@example.com")).contains(expected);
@@ -108,34 +115,46 @@ class TrellisApiClientTest {
         UUID cultivatorId = UUID.randomUUID();
         server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId))
                 .andRespond(withSuccess("""
-                        {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING","kind":"vm",
-                         "host":"10.0.5.9","sshPort":2222,"runtime":null,"containerId":null,
-                         "user":null,"workspaceFolder":null}
+                        {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING",
+                         "details":{"kind":"vm","host":"10.0.5.9","sshPort":2222}}
                         """.formatted(groveId, cultivatorId), APPLICATION_JSON));
 
-        assertThat(client.resolveGrove(groveId)).contains(new GatewayRoute(
-                groveId, cultivatorId, "FLOURISHING", RouteKind.VM, "10.0.5.9", 2222, null, null, null, null, null));
+        assertThat(client.resolveGrove(groveId)).contains(new GatewayRoute(groveId, cultivatorId, "FLOURISHING", new Vm("10.0.5.9", 2222)));
     }
 
     @Test
-    void resolveGrove_containerRoute_hasNullHostAndPort() {
+    void resolveGrove_containerRoute() {
         setUp("http://trellis:8080");
         UUID groveId = UUID.randomUUID();
         UUID cultivatorId = UUID.randomUUID();
         server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId))
                 .andRespond(withSuccess("""
-                        {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING","kind":"container",
-                         "host":null,"sshPort":null,"runtime":"PODMAN","containerId":"c0ffee",
+                        {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING",
+                         "details":{"kind":"container","runtime":"PODMAN","containerId":"c0ffee",
                          "user":"vscode","workspaceFolder":"/workspaces/app",
-                         "engineUrl":"unix:///run/podman/podman.sock"}
+                         "engineUrl":"unix:///run/podman/podman.sock"}}
                         """.formatted(groveId, cultivatorId), APPLICATION_JSON));
 
         GatewayRoute route = client.resolveGrove(groveId).orElseThrow();
-        assertThat(route).isEqualTo(new GatewayRoute(
-                groveId, cultivatorId, "FLOURISHING", RouteKind.CONTAINER, null, null,
-                ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app",
-                "unix:///run/podman/podman.sock"));
-        assertThat(route.sshPort()).isNull();
+        assertThat(route).isEqualTo(new GatewayRoute(groveId, cultivatorId, "FLOURISHING", new Container(ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app", "unix:///run/podman/podman.sock")));
+    }
+
+    @Test
+    void resolveGrove_podRoute_namesThePod() {
+        setUp("http://trellis:8080");
+        UUID groveId = UUID.randomUUID();
+        server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId))
+                .andRespond(withSuccess("""
+                        {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING",
+                         "details":{"kind":"pod","namespace":"groves","podName":"grove-1",
+                         "user":"vscode","workspaceFolder":"/workspaces/p"}}
+                        """.formatted(groveId, UUID.randomUUID()), APPLICATION_JSON));
+
+        GatewayRoute route = client.resolveGrove(groveId).orElseThrow();
+
+        assertThat(route.details()).isEqualTo(
+                new Pod("groves", "grove-1", "vscode", "/workspaces/p"));
+        assertThat(((Pod) route.details()).containerId()).isEqualTo("groves/grove-1");
     }
 
     @Test
@@ -143,12 +162,43 @@ class TrellisApiClientTest {
         JsonMapper strict = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
         GatewayRoute route = strict.readValue("""
-                {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING","kind":"vm",
-                 "host":"10.0.5.9","sshPort":22,"addedByAFutureTrellis":{"x":1}}
+                {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING","addedByAFutureTrellis":{"x":1},
+                 "details":{"kind":"vm","host":"10.0.5.9","sshPort":22,"alsoAdded":true}}
                 """.formatted(UUID.randomUUID(), UUID.randomUUID()), GatewayRoute.class);
 
-        assertThat(route.kind()).isEqualTo(RouteKind.VM);
-        assertThat(route.sshPort()).isEqualTo(22);
+        assertThat(route.details()).isEqualTo(new Vm("10.0.5.9", 22));
+    }
+
+    @Test
+    void route_needsOnlyTheFieldsOfItsOwnKind() {
+        GatewayRoute vm = new JsonMapper().readValue("""
+                {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING",
+                 "details":{"kind":"vm","host":"10.0.5.9","sshPort":22}}
+                """.formatted(UUID.randomUUID(), UUID.randomUUID()), GatewayRoute.class);
+        GatewayRoute container = new JsonMapper().readValue("""
+                {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING",
+                 "details":{"kind":"container","runtime":"DOCKER","containerId":"c0ffee"}}
+                """.formatted(UUID.randomUUID(), UUID.randomUUID()), GatewayRoute.class);
+
+        assertThat(vm.details()).isEqualTo(new Vm("10.0.5.9", 22));
+        assertThat(container.details())
+                .isEqualTo(new Container(ContainerRuntime.DOCKER, "c0ffee", null, null, null));
+    }
+
+    @Test
+    void route_withoutAKindFailsToParse() {
+        assertThatThrownBy(() -> new JsonMapper().readValue("""
+                {"groveId":"%s","details":{"host":"10.0.5.9","sshPort":22}}
+                """.formatted(UUID.randomUUID()), GatewayRoute.class))
+                .hasMessageContaining("kind");
+    }
+
+    @Test
+    void route_ofAnUnknownKindFailsToParse() {
+        assertThatThrownBy(() -> new JsonMapper().readValue("""
+                {"groveId":"%s","details":{"kind":"submarine","host":"10.0.5.9","sshPort":22}}
+                """.formatted(UUID.randomUUID()), GatewayRoute.class))
+                .hasMessageContaining("submarine");
     }
 
     @Test

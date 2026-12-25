@@ -370,4 +370,84 @@ abstract class ProviderOptions {
             f.machineTypes(machineTypes, MachineTypes.CONTAINER_SHAPE);
         }
     }
+
+    static final class Kubernetes extends ProviderOptions {
+
+        @CommandLine.Option(names = "--namespace", description = "Namespace for grove pods and volumes")
+        String namespace;
+
+        @CommandLine.Option(names = "--builder-image",
+            description = "Image plant pods start from; omitted on add uses ubuntu:latest")
+        String builderImage;
+
+        @CommandLine.Option(names = "--buildkit-image",
+            description = "Rootless BuildKit image of plant pods; omitted on add uses moby/buildkit:rootless")
+        String buildkitImage;
+
+        @CommandLine.Option(names = "--pause-image",
+            description = "Image of grove pods; omitted on add uses registry.k8s.io/pause:3.10.1")
+        String pauseImage;
+
+        @CommandLine.Option(names = "--ready-timeout-seconds",
+            description = "Wait for a pod to become Ready; omitted on add uses 300")
+        Integer readyTimeoutSeconds;
+
+        @CommandLine.Option(names = "--setup-timeout-seconds",
+            description = "Limit on installing a plant pod's tools and reading a compose project; "
+                + "omitted on add uses 900")
+        Integer setupTimeoutSeconds;
+
+        @CommandLine.Option(names = "--build-timeout-seconds",
+            description = "Limit on each build, unpack or lifecycle command, and lifetime of plant pods; "
+                + "omitted on add uses 3600")
+        Integer buildTimeoutSeconds;
+
+        @CommandLine.Option(names = "--delete-timeout-seconds",
+            description = "Wait for a deleted pod or volume claim to be gone; omitted on add uses 120")
+        Integer deleteTimeoutSeconds;
+
+        @CommandLine.Option(names = "--close-drain-timeout-seconds",
+            description = "Wait for work in flight before a replaced or removed instance's connections are "
+                + "released; omitted on add uses 600")
+        Integer closeDrainTimeoutSeconds;
+
+        @CommandLine.Option(names = "--api-retries",
+            description = "Repeats of a Kubernetes API call that may be made again, 0 for none; omitted on add uses 5")
+        Integer apiRetries;
+
+        @CommandLine.Option(names = "--api-retry-delay-millis",
+            description = "Wait before the first repeat, doubled for each later one; omitted on add uses 100")
+        Integer apiRetryDelayMillis;
+
+        @CommandLine.Option(names = "--api-retry-timeout-seconds",
+            description = "No repeat's wait starts that would take a call past this; omitted on add uses 8")
+        Integer apiRetryTimeoutSeconds;
+
+        @CommandLine.Option(names = "--storage-class",
+            description = "StorageClass of grove volumes; omitted on add uses the cluster default")
+        String storageClass;
+
+        @CommandLine.Option(names = "--kubeconfig",
+            description = "kubeconfig path on the server; omitted on add uses the in-cluster ServiceAccount, "
+                + "then the environment's kubeconfig")
+        String kubeconfig;
+
+        @Override
+        void collect(Fields f) {
+            f.required("namespace", namespace);
+            f.nullable("builderImage", builderImage);
+            f.nullable("buildkitImage", buildkitImage);
+            f.nullable("pauseImage", pauseImage);
+            f.nullable("storageClass", storageClass);
+            f.nullable("kubeconfig", kubeconfig);
+            f.nullable("readyTimeoutSeconds", readyTimeoutSeconds);
+            f.nullable("setupTimeoutSeconds", setupTimeoutSeconds);
+            f.nullable("buildTimeoutSeconds", buildTimeoutSeconds);
+            f.nullable("deleteTimeoutSeconds", deleteTimeoutSeconds);
+            f.nullable("closeDrainTimeoutSeconds", closeDrainTimeoutSeconds);
+            f.nullable("apiRetries", apiRetries);
+            f.nullable("apiRetryDelayMillis", apiRetryDelayMillis);
+            f.nullable("apiRetryTimeoutSeconds", apiRetryTimeoutSeconds);
+        }
+    }
 }

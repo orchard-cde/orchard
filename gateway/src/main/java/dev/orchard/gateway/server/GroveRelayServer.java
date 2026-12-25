@@ -8,6 +8,7 @@ import dev.orchard.gateway.relay.SeedlingRelay;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.apache.sshd.common.channel.ChannelFactory;
+import org.apache.sshd.core.CoreModuleProperties;
 import org.apache.sshd.server.ServerBuilder;
 import org.apache.sshd.server.SshServer;
 import org.slf4j.Logger;
@@ -49,6 +50,10 @@ public class GroveRelayServer {
     void start() throws Exception {
         server = SshServer.setUpDefaultServer();
         server.setPort(properties.getSshPort());
+        // A relay waits as long as its channel is open for the client to take more output. By default MINA
+        // fails a write after 30 seconds without window space, which loses output from a client that is
+        // merely not reading, such as one behind a pager. Closing the channel still ends the wait.
+        CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT.set(server, properties.getWaitForSpaceTimeout());
         server.setKeyPairProvider(hostKeyProvider);
         server.setPublickeyAuthenticator(keyAuthenticator);
         server.setPasswordAuthenticator(ownerTokenAuthenticator);

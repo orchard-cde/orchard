@@ -7,10 +7,15 @@ import java.util.Map;
 import java.util.SequencedMap;
 
 /**
- * Immutable builder for the argv of {@code <cli> exec} into a container. Flags come out in a fixed
- * order: {@code -i}, {@code -t}, {@code -e}, {@code -u}, {@code -w}, then the container id and the shell.
+ * Immutable builder for the argv of an exec into a fruit: {@code <cli> exec} into a container, or
+ * {@link #ENTER} in a pod that is itself the fruit. Flags come out in a fixed order. For an engine:
+ * {@code -i}, {@code -t}, {@code -e}, {@code -u}, {@code -w}, then the container id and the shell.
+ * In a pod: {@code -u}, {@code -w}, {@code -e}, then the shell.
  */
 public final class ContainerExec {
+
+    /** The entry script of a pod grove, which switches to the fruit's user and environment. */
+    public static final String ENTER = "/.orchard/enter";
 
     private final String cli;
     private final String containerId;
@@ -35,6 +40,11 @@ public final class ContainerExec {
         return new ContainerExec(cli, containerId, false, false, new LinkedHashMap<>(), null, null);
     }
 
+    /** An exec on a command channel that is already inside the grove pod. */
+    public static ContainerExec inPod() {
+        return of(null, null);
+    }
+
     /** Runs as {@code user}; {@code null} means no {@code -u}. */
     public ContainerExec user(String user) {
         return new ContainerExec(cli, containerId, stdin, tty, env, user, workdir);
@@ -51,7 +61,7 @@ public final class ContainerExec {
         return new ContainerExec(cli, containerId, stdin, tty, next, user, workdir);
     }
 
-    /** {@code -i} when {@code stdin}, {@code -t} when {@code tty}. */
+    /** {@code -i} when {@code stdin}, {@code -t} when {@code tty}; neither in a pod. */
     public ContainerExec interactive(boolean stdin, boolean tty) {
         return new ContainerExec(cli, containerId, stdin, tty, env, user, workdir);
     }
@@ -76,6 +86,19 @@ public final class ContainerExec {
         }
 
         public List<String> argv() {
+            List<String> argv = cli == null ? enterArgv() : engineArgv();
+            argv.addAll(shell);
+            return List.copyOf(argv);
+        }
+
+        private List<String> enterArgv() {
+            List<String> argv = new ArrayList<>(List.of(ENTER));
+            addUserAndWorkdir(argv);
+            addEnv(argv);
+            return argv;
+        }
+
+        private List<String> engineArgv() {
             List<String> argv = new ArrayList<>(List.of(cli, "exec"));
             if (stdin) {
                 argv.add("-i");
@@ -83,18 +106,25 @@ public final class ContainerExec {
             if (tty) {
                 argv.add("-t");
             }
+            addEnv(argv);
+            addUserAndWorkdir(argv);
+            argv.add(containerId);
+            return argv;
+        }
+
+        private void addEnv(List<String> argv) {
             for (Map.Entry<String, String> e : env.entrySet()) {
                 argv.addAll(List.of("-e", e.getKey() + "=" + e.getValue()));
             }
+        }
+
+        private void addUserAndWorkdir(List<String> argv) {
             if (user != null) {
                 argv.addAll(List.of("-u", user));
             }
             if (workdir != null) {
                 argv.addAll(List.of("-w", workdir));
             }
-            argv.add(containerId);
-            argv.addAll(shell);
-            return List.copyOf(argv);
         }
 
         /** {@link #argv()} quoted into one shell command line. */

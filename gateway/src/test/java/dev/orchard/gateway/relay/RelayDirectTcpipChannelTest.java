@@ -1,8 +1,10 @@
 package dev.orchard.gateway.relay;
 
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.ContainerRuntime;
-import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteKind;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import org.apache.sshd.client.channel.ChannelDirectTcpip;
 import org.apache.sshd.client.future.OpenFuture;
@@ -47,7 +49,7 @@ import static org.mockito.Mockito.when;
 class RelayDirectTcpipChannelTest {
 
     private static final GatewayRoute ROUTE =
-            new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "ROOTED", RouteKind.VM, "10.0.5.9", 22, null, null, null, null, null);
+            new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "ROOTED", new Vm("10.0.5.9", 22));
 
     @Test
     void doInitOpensTheTunnelOnTheSeedlingClientSessionInsteadOfRawTcp() throws Exception {
@@ -56,7 +58,7 @@ class RelayDirectTcpipChannelTest {
         when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(ROUTE);
 
         ClientSession relaySession = mock(ClientSession.class);
-        when(relay.relaySession(serverSession, ROUTE)).thenReturn(relaySession);
+        when(relay.relaySession(serverSession, (Vm) ROUTE.details())).thenReturn(relaySession);
 
         ChannelDirectTcpip tunnel = mock(ChannelDirectTcpip.class);
         when(relaySession.createDirectTcpipChannel(any(), any())).thenReturn(tunnel);
@@ -81,7 +83,7 @@ class RelayDirectTcpipChannelTest {
 
         // The channel resolved the route from the server session and asked the relay for
         // the gateway->seedling session - it did not attempt to connect anywhere itself.
-        verify(relay).relaySession(serverSession, ROUTE);
+        verify(relay).relaySession(serverSession, (Vm) ROUTE.details());
         verify(relaySession).createDirectTcpipChannel(
                 new SshdSocketAddress("127.0.0.1", 54321),
                 new SshdSocketAddress("example.internal", 8080));
@@ -95,7 +97,7 @@ class RelayDirectTcpipChannelTest {
         ServerSession serverSession = mock(ServerSession.class);
         when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(ROUTE);
         RuntimeException boom = new RuntimeException("no route to seedling");
-        when(relay.relaySession(serverSession, ROUTE)).thenThrow(boom);
+        when(relay.relaySession(serverSession, (Vm) ROUTE.details())).thenThrow(boom);
 
         RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
         setSession(channel, serverSession);
@@ -109,9 +111,7 @@ class RelayDirectTcpipChannelTest {
     void directTcpip_onContainerRoute_refused() throws Exception {
         SeedlingRelay relay = mock(SeedlingRelay.class);
         ServerSession serverSession = mock(ServerSession.class);
-        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(
-                UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, ContainerRuntime.PODMAN, "c0ffee", null, null, null));
+        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Container(ContainerRuntime.PODMAN, "c0ffee", null, null, null)));
 
         RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
         setSession(channel, serverSession);
@@ -120,7 +120,21 @@ class RelayDirectTcpipChannelTest {
 
         assertThat(result.isOpened()).isFalse();
         assertThat(result.getException())
-                .hasMessage("port forwarding is not available for container groves");
+                .hasMessage("port forwarding is not available for container and pod groves");
+        verifyNoInteractions(relay);
+    }
+
+    @Test
+    void podRouteRefusesDirectTcpip() throws Exception {
+        SeedlingRelay relay = mock(SeedlingRelay.class);
+        ServerSession serverSession = mock(ServerSession.class);
+        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1", null, null)));
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
+        setSession(channel, serverSession);
+
+        OpenFuture result = invokeDoInit(channel, "localhost", 8080, "127.0.0.1", 54321);
+
+        assertThat(result.getException()).hasMessage("port forwarding is not available for container and pod groves");
         verifyNoInteractions(relay);
     }
 

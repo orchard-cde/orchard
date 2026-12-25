@@ -1,6 +1,6 @@
 # Using the Dev Server
 
-This guide covers running Orchard locally on your machine to provision development environments using the local QEMU-based VM provider or the local container provider.
+This guide covers running Orchard locally on your machine to provision development environments using the local QEMU-based VM provider or the container provider.
 
 For the themed naming glossary, see [README.md](../../README.md#themed-glossary).
 

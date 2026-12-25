@@ -26,6 +26,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -55,6 +56,20 @@ class FenceLoginE2ETest {
         }
         fenceUrl = "http://localhost:" + fencePort;
 
+        fenceContext = startFence(fencePort, "${java.io.tmpdir}/orchard-fence-e2e-test/signing-key.jwk",
+                "test-gateway-secret", "--logging.level.org.springframework.security=DEBUG");
+
+        trellisContext = new SpringApplicationBuilder(OrchardApplication.class)
+                .profiles("devserver", "e2etest")
+                .run("--server.port=0",
+                        "--orchard.security.oauth2.enabled=true",
+                        "--spring.security.oauth2.resourceserver.jwt.issuer-uri=" + fenceUrl);
+        trellisPort = Integer.parseInt(trellisContext.getEnvironment().getProperty("local.server.port"));
+    }
+
+    /** Boots fence on {@code port}, which is also its issuer, as {@code http://localhost:<port>}. */
+    static ConfigurableApplicationContext startFence(int port, String signingKeyPath, String gatewayClientSecret,
+            String... extraArgs) {
         // The combined integration-tests classpath includes trellis's JPA/Flyway/Postgres
         // dependencies, which Spring Boot's classpath-based autoconfiguration would otherwise
         // try to activate for fence too (fence has no database of its own).
@@ -65,32 +80,25 @@ class FenceLoginE2ETest {
         // These must be passed as command-line-style args (not .properties(), which
         // maps to Spring Boot's lowest-precedence "default properties" source) so they
         // actually win over whichever application.yml ends up on the classpath.
-        fenceContext = new SpringApplicationBuilder(FenceApplication.class)
-                .run(
-                        "--server.port=" + fencePort,
-                        "--spring.security.oauth2.client.registration.google.client-id=test-google-client-id",
-                        "--spring.security.oauth2.client.registration.google.client-secret=test-google-client-secret",
-                        "--spring.security.oauth2.client.registration.google.scope=openid,profile,email",
-                        "--spring.security.oauth2.client.provider.google.issuer-uri=https://accounts.google.com",
-                        "--fence.issuer=" + fenceUrl,
-                        "--fence.signing-key.path=${java.io.tmpdir}/orchard-fence-e2e-test/signing-key.jwk",
-                        "--fence.client.client-id=orchard-ui",
-                        "--fence.client.redirect-uri=http://localhost:3000/callback",
-                        "--fence.client.post-logout-redirect-uri=http://localhost:3000/",
-                        "--fence.gateway-client.client-id=orchard-gateway",
-                        "--fence.gateway-client.client-secret=test-gateway-secret",
-                        "--fence.upstream.registration-id=google",
-                        "--logging.level.org.springframework.security=DEBUG",
-                        "--spring.autoconfigure.exclude=" +
-                                "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration," +
-                                "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration");
-
-        trellisContext = new SpringApplicationBuilder(OrchardApplication.class)
-                .profiles("devserver", "e2etest")
-                .run("--server.port=0",
-                        "--orchard.security.oauth2.enabled=true",
-                        "--spring.security.oauth2.resourceserver.jwt.issuer-uri=" + fenceUrl);
-        trellisPort = Integer.parseInt(trellisContext.getEnvironment().getProperty("local.server.port"));
+        Stream<String> args = Stream.of(
+                "--server.port=" + port,
+                "--spring.security.oauth2.client.registration.google.client-id=test-google-client-id",
+                "--spring.security.oauth2.client.registration.google.client-secret=test-google-client-secret",
+                "--spring.security.oauth2.client.registration.google.scope=openid,profile,email",
+                "--spring.security.oauth2.client.provider.google.issuer-uri=https://accounts.google.com",
+                "--fence.issuer=http://localhost:" + port,
+                "--fence.signing-key.path=" + signingKeyPath,
+                "--fence.client.client-id=orchard-ui",
+                "--fence.client.redirect-uri=http://localhost:3000/callback",
+                "--fence.client.post-logout-redirect-uri=http://localhost:3000/",
+                "--fence.gateway-client.client-id=orchard-gateway",
+                "--fence.gateway-client.client-secret=" + gatewayClientSecret,
+                "--fence.upstream.registration-id=google",
+                "--spring.autoconfigure.exclude=" +
+                        "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration," +
+                        "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration");
+        return new SpringApplicationBuilder(FenceApplication.class)
+                .run(Stream.concat(args, Stream.of(extraArgs)).toArray(String[]::new));
     }
 
     @AfterAll

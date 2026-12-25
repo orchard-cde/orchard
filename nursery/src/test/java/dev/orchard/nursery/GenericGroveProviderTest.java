@@ -1,6 +1,7 @@
 package dev.orchard.nursery;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Fruit;
@@ -144,8 +145,6 @@ class GenericGroveProviderTest {
 
         assertFinal(base.getMethod("plantSubstrate", Plot.class));
         assertFinal(base.getMethod("reserve", UUID.class, SeedlingSpec.class));
-        assertFinal(base.getMethod("growFruit", Plot.class, Fruit.class));
-        assertFinal(base.getMethod("compostFruit", Plot.class, Fruit.class));
         assertFinal(base.getMethod("vine", Plot.class));
         assertFinal(base.getMethod("verifyDevcontainerCli", Plot.class, String.class));
         assertFinal(base.getDeclaredMethod("narrow", Plot.class));
@@ -160,6 +159,11 @@ class GenericGroveProviderTest {
     }
 
     private static class ContainerTestProvider extends AbstractGroveProvider<ContainerPlot, String> {
+
+        @Override
+        protected String devcontainerCliRemedy(String expectedVersion) {
+            throw new UnsupportedOperationException();
+        }
 
         boolean failReady;
         final AtomicReference<String> failureContextArgument = new AtomicReference<>();
@@ -200,7 +204,7 @@ class GenericGroveProviderTest {
 
         @Override
         protected ContainerPlot draft(UUID groveId, SeedlingSpec seedlingSpec) {
-            return new ContainerPlot(UUID.randomUUID(), groveId, id(), null,
+            return new EngineContainerPlot(UUID.randomUUID(), groveId, id(), null,
                 PlotState.GERMINATING, Instant.now(), null, Path.of("/tmp/orchard-ws"),
                 ContainerRuntime.PODMAN, new ContainerSpec(seedlingSpec.cpuCores(), seedlingSpec.memoryMb()), null);
         }
@@ -225,7 +229,7 @@ class GenericGroveProviderTest {
 
         @Override
         protected ContainerRuntime runtime(ContainerPlot plot) {
-            return plot.runtime();
+            return ((EngineContainerPlot) plot).runtime();
         }
 
         @Override

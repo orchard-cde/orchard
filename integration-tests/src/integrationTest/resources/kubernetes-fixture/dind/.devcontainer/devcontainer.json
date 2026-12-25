@@ -1,0 +1,9 @@
+{
+  "image": "mcr.microsoft.com/devcontainers/base:bookworm",
+  "features": { "ghcr.io/devcontainers/features/docker-in-docker:2": {} },
+  "capAdd": ["SYS_PTRACE"],
+  "securityOpt": ["seccomp=unconfined"],
+  "mounts": ["type=bind,source=/var/run/docker.sock,target=/var/run/host-docker.sock"],
+  "runArgs": ["--network=host"],
+  "postStartCommand": "echo post-start >> \"$HOME/lifecycle\""
+}

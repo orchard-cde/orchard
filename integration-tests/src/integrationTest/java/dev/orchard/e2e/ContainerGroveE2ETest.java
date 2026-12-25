@@ -7,6 +7,7 @@ import dev.orchard.api.service.GroveService;
 import dev.orchard.core.model.BeeState;
 import dev.orchard.core.model.BeeType;
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.DevcontainerCli;
@@ -132,7 +133,7 @@ class ContainerGroveE2ETest {
         assertThat(provider.vine(plot).commands().execute("cd /workspaces/* && git rev-parse HEAD").trim())
             .as("vine: git works in the workspace as the remote user").matches("[0-9a-f]{40}");
 
-        smokeBee(groveId, provider, plot, secret);
+        smokeBee(restTemplate, groveId, provider, plot, secret);
 
         groves.stopAndAwaitDormant(groveId);
         ContainerPlot dormant = containerPlot(groves.get(groveId), PlotState.DORMANT);
@@ -169,7 +170,9 @@ class ContainerGroveE2ETest {
             .doesNotContain(secret);
     }
 
-    private void smokeBee(UUID groveId, GroveProvider provider, ContainerPlot plot, String secret) throws Exception {
+    /** Hatches an OpenCode bee in the fruit, checks that its server answers, and smokes it. */
+    static void smokeBee(TestRestTemplate restTemplate, UUID groveId, GroveProvider provider, ContainerPlot plot,
+            String secret) throws Exception {
         assumeThat(hasCurl(provider, plot)).as("fruit has curl, which bee provisioning needs").isTrue();
 
         ResponseEntity<BeeResponse> hatched = restTemplate.postForEntity(
@@ -179,10 +182,11 @@ class ContainerGroveE2ETest {
         UUID beeId = hatched.getBody().id();
 
         await().atMost(GROVE_DORMANT_TIMEOUT).pollInterval(POLL_INTERVAL)
-            .untilAsserted(() -> assertThat(beeState(groveId, beeId)).as("bee: hatched")
+            .untilAsserted(() -> assertThat(beeState(restTemplate, groveId, beeId)).as("bee: hatched")
                 .isIn(BeeState.HIBERNATING, BeeState.BUZZING));
         await().atMost(GROVE_DORMANT_TIMEOUT).pollInterval(POLL_INTERVAL)
-            .untilAsserted(() -> assertThat(beeState(groveId, beeId)).as("bee: buzzing").isEqualTo(BeeState.BUZZING));
+            .untilAsserted(() -> assertThat(beeState(restTemplate, groveId, beeId)).as("bee: buzzing")
+                .isEqualTo(BeeState.BUZZING));
         String beeLog = provider.vine(plot).commands().execute("cat /tmp/opencode.log || true");
         assertThat(provider.vine(plot).commands().execute(
             "curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:4096/").trim())
@@ -199,7 +203,7 @@ class ContainerGroveE2ETest {
         assertThat(smoked.getBody().state()).as("bee: smoked").isEqualTo(BeeState.SMOKED);
     }
 
-    private BeeState beeState(UUID groveId, UUID beeId) {
+    private static BeeState beeState(TestRestTemplate restTemplate, UUID groveId, UUID beeId) {
         return restTemplate.getForObject("/api/groves/" + groveId + "/bees/" + beeId, BeeResponse.class).state();
     }
 
@@ -220,7 +224,8 @@ class ContainerGroveE2ETest {
         return plot;
     }
 
-    private static String containersLabelled(ContainerPlot plot) throws Exception {
+    private static String containersLabelled(ContainerPlot container) throws Exception {
+        EngineContainerPlot plot = (EngineContainerPlot) container;
         Process process = new ProcessBuilder(plot.runtime().cli(), "ps", "-aq",
             "--filter", ContainerLabels.filter(plot.id()))
             .redirectErrorStream(true).start();

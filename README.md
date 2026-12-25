@@ -18,8 +18,9 @@ Orchard is a cloud development environment (CDE) platform that provisions ready-
 ## Features
 
 - **devcontainer Support**: Full compatibility with the `.devcontainer` specification
-- **VM-based Isolation**: Each workspace runs in its own QEMU VM with Docker, or on the local docker/podman engine with the container provider
-- **VS Code Remote SSH**: Connect directly from your local VS Code
+- **VM-based Isolation**: Each workspace runs in its own QEMU VM with Docker, or on a docker or podman engine with the container provider
+- **Kubernetes provider**: Each workspace is an unprivileged pod running its devcontainer image, built without a registry (see [Kubernetes groves](docs/usage/using-orchard.md#kubernetes-groves))
+- **VS Code Remote SSH**: Connect directly from your local VS Code to a VM grove
 - **Web UI (Canopy)**: Manage workspaces from your browser — [separate repo](https://github.com/orchard-cde/orchard-ui)
 - **CLI (Trowel)**: Plant and manage groves from the command line
 - **AI Coding Assistants**: Attach AI-powered Bees to any grove — OpenCode today; Claude Code ([#41](https://github.com/orchard-cde/orchard/issues/41)), Gemini ([#42](https://github.com/orchard-cde/orchard/issues/42)) and Codex ([#43](https://github.com/orchard-cde/orchard/issues/43)) are planned
@@ -177,12 +178,12 @@ sha256sum --check checksums-sha256.txt --ignore-missing
 │              Spring Boot Controllers & Services             │
 ├───────────────┬────────────────────────┬────────────────────┤
 │    Harvest    │        Nursery         │       Apiary       │
-│  Devcontainer │    VM Provisioning     │   BeeKeeper (AI)   │
-│    Parsing    │    (QEMU, AWS, GCP,    │      OpenCode      │
-│               │         Azure)         │  (others planned)  │
+│  Devcontainer │    Grove Providers     │   BeeKeeper (AI)   │
+│    Parsing    │   (QEMU, container,    │      OpenCode      │
+│               │    Kubernetes, AWS)    │  (others planned)  │
 ├───────────────┴────────────────────────┴────────────────────┤
 │                    Vine (Substrate Exec)                    │
-│            CommandRunner / SshVine / SshExecutor            │
+│      CommandRunner over SSH, container or pod exec          │
 ├─────────────────────────────────────────────────────────────┤
 │                     Roots (Persistence)                     │
 │               JPA Entities, Spring Data Repos               │
@@ -200,7 +201,7 @@ We use orchard/gardening terminology throughout the codebase:
 |------|---------|
 | **Grove** | A development workspace: a plot plus the fruit growing on it |
 | **Cultivator** | A user who tends groves |
-| **Plot** | The substrate a grove is planted in (a VM today); holds one or more fruit |
+| **Plot** | The substrate a grove is planted in: a VM, a container engine or a Kubernetes pod; holds one or more fruit |
 | **Seedling** | What is planted into a plot |
 | **Sapling** | A `ROOTED` plot, ready to grow fruit |
 | **Fruit** | A running devcontainer |
@@ -220,14 +221,14 @@ We use orchard/gardening terminology throughout the codebase:
 ```
 orchard/
 ├── core/       # Domain models (Java records)
-├── vine/       # Substrate-agnostic exec abstraction (Vine, CommandRunner, SshVine)
+├── vine/       # Substrate-agnostic exec abstraction (Vine, CommandRunner: SSH, container and pod exec)
 ├── roots/      # Persistence layer (JPA, Flyway)
 ├── harvest/    # Devcontainer spec parsing
-├── nursery/    # VM lifecycle management (QEMU, AWS, GCP, Azure)
+├── nursery/    # Grove providers (QEMU, container, Kubernetes, AWS; GCP and Azure stubbed)
 ├── greenhouse/ # Prebuild service (image caching)
 ├── apiary/     # AI assistant integration (BeeKeeper extension point)
 ├── fence/      # Authentication subsystem (OAuth2/OIDC device flow)
-├── gateway/    # SSH gateway (MINA SSHD jumphost relaying to VM and container groves)
+├── gateway/    # SSH gateway (MINA SSHD jumphost relaying to VM, container and pod groves)
 ├── trellis/    # Spring Boot application (REST API + services)
 └── trowel/     # Command-line interface
 ```

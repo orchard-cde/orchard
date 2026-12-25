@@ -1,6 +1,7 @@
 package dev.orchard.roots.entity;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.Grove;
@@ -37,7 +38,7 @@ class GroveEntityTest {
     @Test
     void fromModel_roundTripsContainerPlot() {
         Grove grove = grove();
-        ContainerPlot plot = new ContainerPlot(UUID.randomUUID(), grove.id(), UUID.randomUUID(), "c-123",
+        ContainerPlot plot = new EngineContainerPlot(UUID.randomUUID(), grove.id(), UUID.randomUUID(), "c-123",
             PlotState.ROOTED, NOW, NOW, Path.of("/srv/groves/g1"), ContainerRuntime.PODMAN,
             new ContainerSpec(2, 4096), null);
 

@@ -1,7 +1,6 @@
 package dev.orchard.api.service;
 
 import dev.orchard.trellis.config.KnotholeConfig.KnotholeProperties;
-import dev.orchard.vine.ContainerExec;
 import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.ShellQuote;
 import java.io.IOException;
@@ -116,7 +115,7 @@ public final class GroveFileInstaller {
         if (target == Target.VM) {
             return "sudo sh -c " + ShellQuote.quote(script);
         }
-        return ContainerExec.of(exec.runtime().cli(), containerId)
+        return exec.containerExec(containerId)
             .interactive(true, false).user("root").shell(script).commandLine();
     }
 
