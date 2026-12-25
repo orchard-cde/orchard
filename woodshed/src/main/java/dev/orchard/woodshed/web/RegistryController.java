@@ -1,7 +1,10 @@
 package dev.orchard.woodshed.web;
 
 import dev.orchard.woodshed.config.WoodshedProperties;
+import dev.orchard.woodshed.pull.BlobService;
 import dev.orchard.woodshed.pull.ManifestService;
+import dev.orchard.woodshed.pull.ServedBytes;
+import dev.orchard.woodshed.store.Digest;
 import dev.orchard.woodshed.store.ManifestStore.Manifest;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -20,9 +23,15 @@ public class RegistryController {
     private final WoodshedProperties properties;
     private final ManifestService manifests;
 
-    public RegistryController(WoodshedProperties properties, ManifestService manifests) {
+    private final BlobService blobs;
+    private final ServedBytes served;
+
+    public RegistryController(WoodshedProperties properties, ManifestService manifests, BlobService blobs,
+            ServedBytes served) {
         this.properties = properties;
         this.manifests = manifests;
+        this.blobs = blobs;
+        this.served = served;
     }
 
     @RequestMapping("/v2/**")
@@ -52,7 +61,7 @@ public class RegistryController {
         }
         switch (target.kind()) {
             case MANIFEST -> manifest(target, request, response);
-            case BLOB -> OciError.write(response, 404, OciError.Code.UNSUPPORTED, "blobs are not served");
+            case BLOB -> blob(target, request, response);
         }
     }
 
@@ -63,12 +72,13 @@ public class RegistryController {
         ManifestService.Result result = manifests.resolve(
                 target.upstream(), target.repository(), target.reference(), accept.isEmpty() ? null : accept);
         switch (result) {
-            case ManifestService.Result.Found(Manifest manifest) -> {
+            case ManifestService.Result.Found(Manifest manifest, boolean cached) -> {
                 response.setHeader("Content-Type", manifest.mediaType());
                 response.setHeader("Docker-Content-Digest", manifest.digest().toString());
                 response.setContentLength(manifest.body().length);
                 if (request.getMethod().equals("GET")) {
                     response.getOutputStream().write(manifest.body());
+                    served.add(cached, target.upstream(), manifest.body().length);
                 }
             }
             case ManifestService.Result.Failed(int status, String retryAfter, boolean unavailable) -> {
@@ -77,6 +87,55 @@ public class RegistryController {
                 }
                 OciError.write(response, status, OciError.Code.MANIFEST_UNKNOWN, "manifest unavailable");
             }
+        }
+    }
+
+    private void blob(RegistryPath target, HttpServletRequest request, HttpServletResponse response)
+            throws IOException, InterruptedException {
+        Digest digest = Digest.parse(target.reference()).orElseThrow();
+        boolean head = request.getMethod().equals("HEAD");
+        BlobService.Result result = blobs.open(
+                target.upstream(), target.repository(), digest, head, request.getHeader("Range"));
+        switch (result) {
+            case BlobService.Result.Failed(int status, String retryAfter) -> {
+                if (retryAfter != null) {
+                    response.setHeader("Retry-After", retryAfter);
+                }
+                OciError.write(response, status, OciError.Code.BLOB_UNKNOWN, "blob unavailable");
+            }
+            case BlobService.Result.Content content -> {
+                try (content) {
+                    write(content, digest, request, response);
+                }
+            }
+        }
+    }
+
+    private static void write(BlobService.Result.Content content, Digest digest, HttpServletRequest request,
+            HttpServletResponse response) throws IOException, InterruptedException {
+        boolean head = request.getMethod().equals("HEAD");
+        // Without a length, HTTP/1.0 ends a body by closing, so a cut response would look complete.
+        if (!head && content.length().isEmpty() && request.getProtocol().equals("HTTP/1.0")) {
+            OciError.write(response, 502, OciError.Code.BLOB_UNKNOWN, "blob unavailable over HTTP/1.0");
+            return;
+        }
+        response.setStatus(content.status());
+        response.setHeader("Content-Type", "application/octet-stream");
+        response.setHeader("Docker-Content-Digest", digest.toString());
+        response.setHeader("Accept-Ranges", "bytes");
+        if (content.contentRange() != null) {
+            response.setHeader("Content-Range", content.contentRange());
+        }
+        // A length of 0 would complete a GET before its content is verified.
+        content.length().ifPresent(length -> {
+            if (head || length > 0) {
+                response.setContentLengthLong(length);
+            }
+        });
+        if (!head) {
+            // Committed first, so that every later failure cuts the connection instead of answering 500.
+            response.flushBuffer();
+            content.body().writeTo(response.getOutputStream());
         }
     }
 }

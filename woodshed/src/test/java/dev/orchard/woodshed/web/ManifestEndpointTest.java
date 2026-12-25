@@ -535,11 +535,6 @@ class ManifestEndpointTest {
         }
     }
 
-    @Test
-    void blobs_404_untilServed() throws Exception {
-        assertThat(get("/v2/library/x/blobs/" + digest(manifest("blob"))).statusCode()).isEqualTo(404);
-    }
-
     /** Makes {@code path} demand a token from {@code realm}; the scope is per test, so none is cached. */
     private static void challenge(String path, String realm, String scope) {
         REGISTRY.stub(path, Reply.bearerChallenge(realm, "fake", "repository:" + scope + ":pull"));

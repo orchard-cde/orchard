@@ -38,7 +38,7 @@ public class ManifestService {
 
     public sealed interface Result {
 
-        record Found(Manifest manifest) implements Result {
+        record Found(Manifest manifest, boolean cached) implements Result {
         }
 
         /**
@@ -63,7 +63,7 @@ public class ManifestService {
         }
         Optional<Manifest> cached = find(digest.get());
         if (cached.isPresent()) {
-            return new Result.Found(cached.get());
+            return new Result.Found(cached.get(), true);
         }
         try {
             return fetch(request, digest.get(), null);
@@ -84,7 +84,7 @@ public class ManifestService {
             Optional<Manifest> cached = announced == null ? Optional.empty() : find(announced);
             if (cached.isPresent()) {
                 recordTag(request, announced);
-                return new Result.Found(cached.get());
+                return new Result.Found(cached.get(), true);
             }
             Result fetched = fetch(request, null, announced);
             return switch (fetched) {
@@ -119,7 +119,7 @@ public class ManifestService {
             if (save(manifest) && requested == null) {
                 recordTag(request, expected);
             }
-            return new Result.Found(manifest);
+            return new Result.Found(manifest, false);
         }
     }
 
@@ -131,7 +131,7 @@ public class ManifestService {
         return attempt(() -> store.findTag(request.upstream(), request.repository(), request.reference()))
                 .flatMap(this::find)
                 .filter(manifest -> accepts(request.accept(), manifest.mediaType()))
-                .<Result>map(Result.Found::new)
+                .<Result>map(manifest -> new Result.Found(manifest, true))
                 .orElse(failed);
     }
 

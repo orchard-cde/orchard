@@ -10,7 +10,7 @@ import java.util.Map;
 /** Writes the OCI distribution error body. */
 final class OciError {
 
-    enum Code { MANIFEST_UNKNOWN, NAME_UNKNOWN, UNSUPPORTED }
+    enum Code { BLOB_UNKNOWN, MANIFEST_UNKNOWN, NAME_UNKNOWN, UNSUPPORTED }
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
