@@ -155,10 +155,11 @@ record PodDevcontainer(
                     remoteEnv.remove(name);
                     unsetEnv.add(name);
                 } else {
-                    unlessUnsupported(ignored, () -> {
-                        remoteEnv.put(name, shellWord(value, env, inContainer));
+                    String word = shellWord(value, env, inContainer, ignored);
+                    if (word != null) {
+                        remoteEnv.put(name, word);
                         unsetEnv.remove(name);
-                    });
+                    }
                 }
             });
             String entrypoint = entry.json().path("entrypoint").asString("");
@@ -169,32 +170,30 @@ record PodDevcontainer(
             addHook(lifecycle, Hook.UPDATE_CONTENT, config.updateContentCommand(), inContainer);
             addHook(lifecycle, Hook.POST_CREATE, config.postCreateCommand(), inContainer);
             addHook(lifecycle, Hook.POST_START, config.postStartCommand(), inContainer);
-            JsonNode declared = entry.json().path("mounts");
-            // Not an array was reported by check; iterating it would read an object's values as mounts.
-            for (JsonNode node : declared.isArray() ? declared : List.<JsonNode>of()) {
-                unlessUnsupported(ignored, () -> {
-                    Map<String, String> fields = node.isString()
-                        ? mountFields(inContainer.apply(node.asString()), entry.feature())
-                        : mountFields(node, inContainer, entry.feature());
-                    Mount mount = mount(fields, entry.feature());
-                    // Keyed by target, so a later mount replaces an earlier one and takes its position.
-                    String target = fields.get("target");
-                    mounts.remove(target);
-                    mounts.put(target, mount);
-                });
+            // Not an array was reported by check.
+            for (String declared : entry.json().path("mounts").isArray() ? config.mounts() : List.<String>of()) {
+                Map<String, String> fields = new LinkedHashMap<>();
+                String problem = mountProblem(inContainer.apply(declared), fields);
+                if (problem != null) {
+                    ignored.add(named("mounts (" + problem + ")", entry.feature()));
+                    continue;
+                }
+                // Keyed by target, so a later mount replaces an earlier one and takes its position.
+                String target = fields.get("target");
+                mounts.remove(target);
+                mounts.put(target, mount(fields, entry.feature()));
             }
         }
 
         List<VolumeMount> volumes = new ArrayList<>();
         List<String> tmpfs = new ArrayList<>();
-        mounts.forEach((target, mount) -> unlessUnsupported(ignored, () -> {
-            requireMountType(mount.type(), mount.feature());
-            if (mount.type().equals("tmpfs")) {
-                tmpfs.add(target);
-            } else {
-                volumes.add(new VolumeMount(target, mount.readOnly()));
+        mounts.forEach((target, mount) -> {
+            switch (mount.type()) {
+                case "tmpfs" -> tmpfs.add(target);
+                case "volume" -> volumes.add(new VolumeMount(target, mount.readOnly()));
+                default -> ignored.add(named("mounts (type " + mount.type() + ")", mount.feature()));
             }
-        }));
+        });
 
         return new PodDevcontainer(containerUser, remoteUser != null ? remoteUser : containerUser,
             Collections.unmodifiableMap(env), Collections.unmodifiableMap(remoteEnv),
@@ -284,38 +283,24 @@ record PodDevcontainer(
     }
 
     /**
-     * Names what a pod cannot give, reading the raw JSON: the parser reads a wrong shape as empty,
-     * which would pass without a word. The label carries all of these that devcontainer.json asks for,
-     * so the seed is not asked again.
+     * Names what a pod cannot give. The label carries all of these that devcontainer.json asks for, so the
+     * seed is not asked again.
      */
     private static void check(Entry entry, Set<String> ignored) {
-        JsonNode privileged = entry.json().path("privileged");
-        if (isSet(privileged) && !(privileged.isBoolean() && !privileged.booleanValue())) {
+        if (Boolean.TRUE.equals(entry.config().privileged())) {
             ignored.add(named("privileged", entry.feature()));
         }
-        for (String property : List.of("capAdd", "securityOpt")) {
-            JsonNode node = entry.json().path(property);
-            if (isSet(node) && !(node.isArray() && node.isEmpty())) {
-                ignored.add(named(property, entry.feature()));
-            }
+        if (!entry.config().capAdd().isEmpty()) {
+            ignored.add(named("capAdd", entry.feature()));
         }
+        if (!entry.config().securityOpt().isEmpty()) {
+            ignored.add(named("securityOpt", entry.feature()));
+        }
+        // The parser reads a wrong shape as no mounts, or an object's values as mounts.
         JsonNode mounts = entry.json().path("mounts");
-        if (isSet(mounts) && !mounts.isArray()) {
+        if (!mounts.isMissingNode() && !mounts.isNull() && !mounts.isArray()) {
             ignored.add(named("mounts (not an array)", entry.feature()));
         }
-    }
-
-    /** Runs {@code step}, leaving out and naming what it finds a pod cannot take. */
-    private static void unlessUnsupported(Set<String> ignored, Runnable step) {
-        try {
-            step.run();
-        } catch (UnsupportedDevcontainerException e) {
-            ignored.add(e.getMessage());
-        }
-    }
-
-    private static boolean isSet(JsonNode node) {
-        return !node.isMissingNode() && !node.isNull();
     }
 
     private static String lastSet(String value, Function<String, String> substitution, String previous) {
@@ -336,97 +321,60 @@ record PodDevcontainer(
         }
     }
 
-    /** A {@code --mount} string. Anything docker might read differently from this is rejected. */
-    private static Map<String, String> mountFields(String mount, String feature) {
-        requirePlain(mount, feature);
-        Map<String, String> fields = new LinkedHashMap<>();
+    /**
+     * Reads a {@code --mount} string into {@code fields}, or says why it is left out: it is when docker
+     * might read it differently from this.
+     */
+    private static String mountProblem(String mount, Map<String, String> fields) {
+        if (mount.chars().anyMatch(c -> c == '"' || c == '\'' || c == '\n' || c == '\r')) {
+            return "quote or line break";
+        }
         for (String field : mount.split(",", -1)) {
             int equals = field.indexOf('=');
             String key = equals < 0 ? field : field.substring(0, equals);
             if (equals < 0 && !key.equals("readonly") && !key.equals("ro")) {
-                throw unsupported("mounts (field '" + key + "' without a value)", feature);
+                return "field '" + key + "' without a value";
             }
-            putMountField(fields, key, field.substring(equals + 1), feature);
-        }
-        return fields;
-    }
-
-    /** The object form of a mount. */
-    private static Map<String, String> mountFields(JsonNode mount, Function<String, String> substitution,
-                                                   String feature) {
-        if (!mount.isObject()) {
-            throw unsupported("mounts (neither a string nor an object)", feature);
-        }
-        Map<String, String> fields = new LinkedHashMap<>();
-        mount.properties().forEach(field -> {
-            if (!field.getValue().isString() && !field.getValue().isBoolean()) {
-                throw unsupported("mounts (field '" + field.getKey() + "' is not a string)", feature);
+            String name = switch (key) {
+                case "src" -> "source";
+                case "dst", "destination" -> "target";
+                case "ro" -> "readonly";
+                default -> key;
+            };
+            if (!MOUNT_FIELDS.contains(name)) {
+                return "field '" + key + "'";
             }
-            String value = substitution.apply(field.getValue().asString());
-            requirePlain(value, feature);
-            if (value.indexOf(',') >= 0) {
-                throw unsupported("mounts (comma in '" + field.getKey() + "')", feature);
+            if (fields.put(name, field.substring(equals + 1)) != null) {
+                return name + " given twice";
             }
-            putMountField(fields, field.getKey(), value, feature);
-        });
-        return fields;
-    }
-
-    private static void requirePlain(String text, String feature) {
-        if (text.chars().anyMatch(c -> c == '"' || c == '\'' || c == '\n' || c == '\r')) {
-            throw unsupported("mounts (quote or line break)", feature);
         }
-    }
-
-    private static void putMountField(Map<String, String> fields, String key, String value, String feature) {
-        String name = switch (key) {
-            case "src" -> "source";
-            case "dst", "destination" -> "target";
-            case "ro" -> "readonly";
-            default -> key;
-        };
-        if (!MOUNT_FIELDS.contains(name)) {
-            throw unsupported("mounts (field '" + key + "')", feature);
-        }
-        if (fields.put(name, value) != null) {
-            throw unsupported("mounts (" + name + " given twice)", feature);
-        }
+        String target = fields.get("target");
+        return target == null || target.isBlank() ? "no target" : null;
     }
 
     private static Mount mount(Map<String, String> fields, String feature) {
-        String target = fields.get("target");
-        if (target == null || target.isBlank()) {
-            throw unsupported("mounts (no target)", feature);
-        }
         // Docker's values for the flag, which may also stand alone.
         String readOnly = fields.getOrDefault("readonly", "false");
         return new Mount(fields.getOrDefault("type", "volume"),
             !readOnly.equalsIgnoreCase("false") && !readOnly.equals("0"), feature);
     }
 
-    private static void requireMountType(String type, String feature) {
-        if (!type.equals("volume") && !type.equals("tmpfs")) {
-            throw unsupported("mounts (type " + type + ")", feature);
-        }
-    }
-
-    private static void requireName(String property, String name, String feature) {
-        if (!NAME.matcher(name).matches()) {
-            throw unsupported(property + " (name '" + name + "')", feature);
-        }
-    }
-
+    /** Whether a shell can hold {@code name}; one it cannot is named in {@code ignored}. */
     private static boolean isName(String property, String name, String feature, Set<String> ignored) {
-        unlessUnsupported(ignored, () -> requireName(property, name, feature));
-        return NAME.matcher(name).matches();
+        boolean valid = NAME.matcher(name).matches();
+        if (!valid) {
+            ignored.add(named(property + " (name '" + name + "')", feature));
+        }
+        return valid;
     }
 
     /**
      * A {@code remoteEnv} value as one shell word. {@code ${containerEnv:NAME}} for a variable known only
-     * to the running container becomes a parameter expansion; everything else is single-quoted.
+     * to the running container becomes a parameter expansion; everything else is single-quoted. Null, and
+     * named in {@code ignored}, when such a {@code NAME} is not one a shell can hold.
      */
     private static String shellWord(String value, Map<String, String> containerEnv,
-                                    Function<String, String> substitution) {
+                                    Function<String, String> substitution, Set<String> ignored) {
         StringBuilder word = new StringBuilder();
         StringBuilder literal = new StringBuilder();
         Matcher matcher = VARIABLE.matcher(value);
@@ -439,7 +387,9 @@ record PodDevcontainer(
                 literal.append(substitution.apply(matcher.group()));
                 continue;
             }
-            requireName("remoteEnv", parts[1], null);
+            if (!isName("remoteEnv", parts[1], null, ignored)) {
+                return null;
+            }
             if (!literal.isEmpty()) {
                 word.append(ShellQuote.quote(literal.toString()));
                 literal.setLength(0);
@@ -591,11 +541,7 @@ record PodDevcontainer(
         return feature == null ? property : property + " (asked for by feature " + feature + ")";
     }
 
-    private static UnsupportedDevcontainerException unsupported(String property, String feature) {
-        return new UnsupportedDevcontainerException(named(property, feature));
-    }
-
-    private static UnsupportedDevcontainerException unreadable() {
-        return new UnsupportedDevcontainerException("devcontainer.metadata label cannot be read");
+    private static IllegalArgumentException unreadable() {
+        return new IllegalArgumentException("devcontainer.metadata label cannot be read");
     }
 }

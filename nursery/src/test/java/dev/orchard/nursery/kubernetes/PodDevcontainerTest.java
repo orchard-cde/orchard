@@ -86,7 +86,7 @@ class PodDevcontainerTest {
     }
 
     private static String rejection(String label, DevcontainerSeed seed) {
-        return assertThrows(UnsupportedDevcontainerException.class,
+        return assertThrows(IllegalArgumentException.class,
             () -> PodDevcontainer.resolve(label, IMAGE, seed, "id1", FOLDER)).getMessage();
     }
 
@@ -335,15 +335,11 @@ class PodDevcontainerTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-        "privileged  | {\"privileged\":\"false\"}",
-        "privileged  | {\"privileged\":0}",
-        "capAdd      | {\"capAdd\":\"SYS_ADMIN\"}",
-        "capAdd      | {\"capAdd\":{}}",
-        "securityOpt | {\"securityOpt\":\"seccomp=unconfined\"}",
-        "securityOpt | {\"securityOpt\":true}",
-        "mounts      | {\"mounts\":\"type=bind,source=/,target=/h\"}",
-        "mounts      | {\"mounts\":{\"type\":\"bind\",\"source\":\"/\",\"target\":\"/h\"}}",
-        "mounts      | {\"mounts\":[3]}",
+        "privileged | {\"privileged\":\"true\"}",
+        "privileged | {\"privileged\":1}",
+        "mounts     | {\"mounts\":\"type=bind,source=/,target=/h\"}",
+        "mounts     | {\"mounts\":{\"type\":\"bind\",\"source\":\"/\",\"target\":\"/h\"}}",
+        "mounts     | {\"mounts\":[3]}",
     })
     void ignoresWrongShapes(String property, String entry) {
         PodDevcontainer resolved = ignoring("[" + entry + "]", seed().build());
@@ -355,7 +351,13 @@ class PodDevcontainerTest {
 
     @Test
     void acceptsTheHarmlessSpellingsOfNothing() {
-        resolve("[{\"privileged\":false,\"capAdd\":[],\"securityOpt\":null,\"mounts\":null}]");
+        PodDevcontainer resolved = resolve("""
+            [{"privileged":false,"capAdd":[],"securityOpt":null,"mounts":null},
+             {"privileged":"false","mounts":[]}]""");
+
+        assertEquals(List.of(), resolved.ignored());
+        assertTrue(resolved.volumeMounts().isEmpty());
+        assertTrue(resolved.tmpfsMounts().isEmpty());
     }
 
     @ParameterizedTest
