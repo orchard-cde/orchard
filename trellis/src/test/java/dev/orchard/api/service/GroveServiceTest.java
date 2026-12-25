@@ -8,6 +8,7 @@ import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.CommandRunner;
+import dev.orchard.vine.LocalCommandRunner;
 import dev.orchard.vine.Vine;
 import dev.orchard.roots.entity.FruitEntity;
 import dev.orchard.roots.entity.GroveEntity;
@@ -16,6 +17,7 @@ import dev.orchard.roots.repository.GroveRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -30,6 +32,8 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -772,6 +776,22 @@ class GroveServiceTest {
 
         assertThat(commands).anyMatch(c -> c.startsWith("mkdir -p '/h/ws/.devcontainer'")
             && c.contains("> '/h/ws/.devcontainer/devcontainer.json'"));
+    }
+
+    /** A config written beside the repository's .devcontainer.json would be preferred to it. */
+    @ParameterizedTest
+    @ValueSource(strings = {".devcontainer/devcontainer.json", ".devcontainer.json"})
+    void ensureDevcontainerConfig_leavesARepositoryThatHasAConfig(String config, @TempDir Path workspace)
+            throws Exception {
+        List<String> commands = provisionRecording(containerPlot(), "https://github.com/user/repo", "main",
+            workspace.toString(), mock(CommandRunner.class), "no");
+        String check = commands.stream().filter(c -> c.startsWith("test -f")).findFirst().orElseThrow();
+        CommandRunner shell = new LocalCommandRunner();
+
+        assertThat(shell.execute(check).trim()).isEqualTo("no");
+        Files.createDirectories(workspace.resolve(config).getParent());
+        Files.writeString(workspace.resolve(config), "{}");
+        assertThat(shell.execute(check).trim()).isEqualTo("yes");
     }
 
     @Test

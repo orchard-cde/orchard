@@ -568,18 +568,18 @@ public class GroveService {
     }
 
     /**
-     * Ensures a devcontainer.json exists at <workspace>/.devcontainer/devcontainer.json
-     * on the plot. If the cloned repo already has one, this is a no-op (the file
-     * test returns fast). Otherwise it serialises the given Seed to a valid
-     * devcontainer.json so that {@code devcontainer up --workspace-folder <workspace>}
-     * does not fail with "Config not found".
+     * Ensures the workspace on the plot has a devcontainer.json. If the cloned repo has
+     * {@code .devcontainer/devcontainer.json} or {@code .devcontainer.json}, this is a no-op.
+     * Otherwise it serialises the given Seed to the former, so that
+     * {@code devcontainer up --workspace-folder <workspace>} does not fail with "Config not found".
      */
     private void ensureDevcontainerConfig(GroveProvider provider, Plot plot, DevcontainerSeed seed) {
         CommandRunner host = provider.host(plot);
         String configPath = ShellQuote.quote(provider.workspacePath(plot) + "/.devcontainer/devcontainer.json");
+        String rootConfigPath = ShellQuote.quote(provider.workspacePath(plot) + "/.devcontainer.json");
         String configDir = ShellQuote.quote(provider.workspacePath(plot) + "/.devcontainer");
         try {
-            if (host.execute("test -f " + configPath + " && echo yes || echo no")
+            if (host.execute("test -f " + configPath + " || test -f " + rootConfigPath + " && echo yes || echo no")
                     .trim().equals("yes")) {
                 return;
             }

@@ -65,7 +65,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
@@ -345,7 +344,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             return build(builder, workspace);
         }
         dropped.forEach(what -> ignoring(plot, what));
-        Config found = findConfig(builder, workspace, parsed -> !parsed.buildOptions().isEmpty());
+        Config found = findConfig(builder, workspace);
         Path source = copyWorkspace(builder, workspace);
         place(builder, source, found.path(), new DevcontainerParser().withBuildOptions(found.content(), options));
         return build(builder, workspace, source.toString(), source.resolve(found.path()).toString());
@@ -355,15 +354,12 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private record Config(Path path, String content) {
     }
 
-    /**
-     * The first devcontainer.json that is {@code wanted}. Trellis writes a config beside a repository's
-     * .devcontainer.json, so the first one there is may not be it.
-     */
-    private Config findConfig(CommandRunner builder, String workspace, Predicate<DevcontainerSeed> wanted) {
+    /** The first devcontainer.json that parses, which is the one Trellis read the seed from. */
+    private Config findConfig(CommandRunner builder, String workspace) {
         DevcontainerParser parser = new DevcontainerParser();
         for (String name : List.of(".devcontainer/devcontainer.json", ".devcontainer.json")) {
             Optional<String> content = read(builder, workspace, Path.of(workspace, name));
-            if (content.flatMap(parser::parseJson).filter(wanted).isPresent()) {
+            if (content.flatMap(parser::parseJson).isPresent()) {
                 return new Config(Path.of(name), content.get());
             }
         }
@@ -385,7 +381,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private Optional<Build> buildComposeService(PodPlot plot, CommandRunner builder, String workspace,
                                                 DevcontainerSeed seed) throws IOException, InterruptedException {
         Path root = Path.of(workspace);
-        Config found = findConfig(builder, workspace, parsed -> parsed.dockerComposeFile() != null);
+        Config found = findConfig(builder, workspace);
         Path directory = root.resolve(found.path()).getParent();
         ComposeService service = composeService(plot, builder, workspace, directory, seed).orElse(null);
         if (service == null) {
