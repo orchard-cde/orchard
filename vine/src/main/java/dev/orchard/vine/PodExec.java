@@ -11,15 +11,15 @@ import io.kubernetes.client.util.WebSockets;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
+import okio.Buffer;
+import okio.Pipe;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -34,9 +34,11 @@ import java.util.concurrent.TimeoutException;
  * Starts processes in one pod over the Kubernetes exec API.
  *
  * <p>The protocol, {@code v5.channel.k8s.io} (the first that can close a process's standard input),
- * is the official client's {@link WebSocketStreamHandler}. Its {@code Exec} is not used: it returns
- * before the server has answered, so it reports neither a refusal nor an older protocol, and it
- * buffers output in pipes that drop it once the reading thread has ended.
+ * is the official client's {@link WebSocketStreamHandler}. Its {@code Exec} is not used. It returns
+ * before the server has answered, so a refusal is reported late, vaguely and without its
+ * {@code Retry-After}; it accepts an older protocol without a word; its pipes drop output once another
+ * thread takes over reading; it drops the connection when much input goes to a slow reader; and at exit
+ * or close it waits ten seconds for unsent input.
  */
 public final class PodExec {
 
@@ -249,9 +251,9 @@ public final class PodExec {
             @Override
             protected void handleMessage(int channel, InputStream message) throws IOException {
                 if (channel == STDOUT) {
-                    stdout.deliver(ByteBuffer.wrap(message.readAllBytes()));
+                    stdout.deliver(message.readAllBytes());
                 } else if (channel == STDERR && stderr != null) {
-                    stderr.deliver(ByteBuffer.wrap(message.readAllBytes()));
+                    stderr.deliver(message.readAllBytes());
                 } else if (channel == STATUS) {
                     report(new String(message.readAllBytes(), StandardCharsets.UTF_8));
                     hangUp("done");
@@ -433,41 +435,40 @@ public final class PodExec {
             }
         }
 
-        /** The bytes received on one output channel and not yet read. */
+        /**
+         * The bytes received on one output channel and not yet read, in the transport's {@link Pipe}. Not
+         * the pipe source's own stream, which waits for data even when asked for none, as
+         * {@link InputStream#readNBytes(int)} does at its end.
+         */
         private static final class ChannelStream extends InputStream {
 
             /** With this many bytes unread, no more are taken from the connection. */
             private static final int BUFFER_BYTES = 32 * 1024;
 
-            private final ArrayDeque<ByteBuffer> chunks = new ArrayDeque<>();
-            private long buffered;
-            private boolean ended;
-            private boolean closed;
-            private IOException failure;
+            private final Pipe pipe = new Pipe(BUFFER_BYTES);
+            private volatile boolean closed;
+            private volatile boolean ended;
+            private volatile IOException failure;
 
-            /** Takes one chunk, returning once there is room for another or the stream is closed. */
-            synchronized void deliver(ByteBuffer chunk) {
-                if (closed || !chunk.hasRemaining()) {
-                    return;
-                }
-                chunks.add(chunk);
-                buffered += chunk.remaining();
-                notifyAll();
-                while (buffered >= BUFFER_BYTES && !closed) {
-                    try {
-                        wait();
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return;
-                    }
+            /** Takes one chunk, returning once all of it is buffered or the stream is closed. */
+            void deliver(byte[] chunk) {
+                try {
+                    pipe.sink().write(new Buffer().write(chunk), chunk.length);
+                } catch (IOException | IllegalStateException e) {
+                    // the stream is closed or has ended, so nothing will read this
                 }
             }
 
             synchronized void end(IOException cause) {
-                if (!ended) {
-                    ended = true;
-                    failure = cause;
-                    notifyAll();
+                if (ended) {
+                    return;
+                }
+                ended = true;
+                failure = cause;
+                try {
+                    pipe.sink().close();
+                } catch (IOException e) {
+                    // only for a pipe whose source is closed, which this one's never is
                 }
             }
 
@@ -478,47 +479,35 @@ public final class PodExec {
             }
 
             @Override
-            public synchronized int read(byte[] bytes, int offset, int length) throws IOException {
+            public int read(byte[] bytes, int offset, int length) throws IOException {
                 Objects.checkFromIndexSize(offset, length, bytes.length);
                 if (length == 0) {
                     return 0;
                 }
-                while (chunks.isEmpty() && !ended && !closed) {
-                    try {
-                        wait();
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        throw new InterruptedIOException("Interrupted while reading from a pod exec");
-                    }
+                Buffer taken = new Buffer();
+                long count;
+                try {
+                    count = pipe.source().read(taken, length);
+                } catch (IOException e) {
+                    throw closed ? new IOException("Stream closed", e) : e;
                 }
                 if (closed) {
                     throw new IOException("Stream closed");
                 }
-                ByteBuffer chunk = chunks.peek();
-                if (chunk == null) {
+                if (count == -1) {
                     if (failure != null) {
                         throw new IOException(failure.getMessage(), failure);
                     }
                     return -1;
                 }
-                int read = Math.min(length, chunk.remaining());
-                chunk.get(bytes, offset, read);
-                if (!chunk.hasRemaining()) {
-                    chunks.remove();
-                }
-                buffered -= read;
-                notifyAll();
-                return read;
+                return taken.inputStream().readNBytes(bytes, offset, (int) count);
             }
 
+            /** Unlike closing the pipe's source, wakes a blocked reader and writer. */
             @Override
-            public synchronized void close() {
-                if (!closed) {
-                    closed = true;
-                    chunks.clear();
-                    buffered = 0;
-                    notifyAll();
-                }
+            public void close() {
+                closed = true;
+                pipe.cancel();
             }
         }
     }

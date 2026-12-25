@@ -10,6 +10,8 @@ dependencies {
     api(project(":core"))
     // PodExec takes an ApiClient, so the client is part of vine's API.
     api("io.kubernetes:client-java:28.0.0")
+    // PodExec buffers a process's output in okio's Pipe; the version is the Kubernetes client's.
+    implementation("com.squareup.okio:okio:3.18.1")
     // SshExecutor logs command execution/failures over SSH.
     implementation("org.slf4j:slf4j-api")
     // RetryTemplate, for Kubernetes API calls.

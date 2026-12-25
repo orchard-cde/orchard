@@ -398,6 +398,43 @@ class PodCommandRunnerTest {
     }
 
     @Test
+    void aFailedStreamGivesTheBytesReceivedAndThenItsFailure() throws Exception {
+        onOpen = socket -> frame(socket, STDOUT, "partial");
+
+        try (PodExec.Session session = exec.open(List.of("true"), false, false)) {
+            assertThat(session.stdout().readNBytes(3)).asString(StandardCharsets.UTF_8).isEqualTo("par");
+            client.getHttpClient().dispatcher().cancelAll();
+            assertThatThrownBy(() -> session.exitCode().get(10, TimeUnit.SECONDS))
+                .isInstanceOf(ExecutionException.class);
+
+            assertThat(session.stdout().readNBytes(4)).asString(StandardCharsets.UTF_8).isEqualTo("tial");
+            assertThatThrownBy(() -> session.stdout().read())
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("stream failed");
+        }
+    }
+
+    @Test
+    void closingAStreamWakesItsReader() throws Exception {
+        onOpen = socket -> { };
+
+        try (PodExec.Session session = exec.open(List.of("sleep", "99"), false, false)) {
+            CompletableFuture<Integer> read = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return session.stdout().read();
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            });
+            assertThatThrownBy(() -> read.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+
+            session.stdout().close();
+
+            assertThatThrownBy(() -> read.get(5, TimeUnit.SECONDS)).hasMessageContaining("Stream closed");
+        }
+    }
+
+    @Test
     void closeBeforeStatusFailsExitCode() throws Exception {
         onOpen = socket -> { };
         PodExec.Session session = exec.open(List.of("sleep", "99"), true, true);
