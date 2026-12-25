@@ -12,6 +12,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
@@ -19,13 +20,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -45,6 +47,8 @@ public class UpstreamClient implements AutoCloseable {
     private static final long DEFAULT_TOKEN_SECONDS = 60;
     private static final long MAX_TOKEN_SECONDS = 86_400;
     private static final int MAX_TOKEN_BYTES = 1 << 20;
+    /** Per cache. Anonymous callers choose the repository names, so the least recently used entry is dropped. */
+    private static final int MAX_CACHE_ENTRIES = 256;
     private static final Pattern CHALLENGE_PARAMETER = Pattern.compile("(\\w+)=\"([^\"]*)\"");
     private static final Set<String> CREDENTIAL_HEADERS = credentialHeaders();
 
@@ -54,8 +58,8 @@ public class UpstreamClient implements AutoCloseable {
     private final ScheduledThreadPoolExecutor timer;
     private final JsonMapper json = JsonMapper.builder().build();
     /** The scope each repository was last challenged for, so a cached token can be sent up front. */
-    private final Map<CacheKey, String> scopes = new ConcurrentHashMap<>();
-    private final Map<CacheKey, Token> tokens = new ConcurrentHashMap<>();
+    private final Map<CacheKey, String> scopes = boundedCache();
+    private final Map<CacheKey, Token> tokens = boundedCache();
 
     @Autowired
     public UpstreamClient(WoodshedProperties properties) {
@@ -79,7 +83,8 @@ public class UpstreamClient implements AutoCloseable {
     /**
      * Sends one request for {@code /v2/<repository>/<path>} to a configured upstream. The caller is
      * responsible for validating {@code repository} and {@code path}. Credential headers are not forwarded.
-     * A token endpoint that answers 401, 403, 429 or 5xx is returned as the response.
+     * A token endpoint that answers 401, 403, 429 or 5xx is returned as that status with only its
+     * {@code Retry-After} header and an empty body.
      *
      * @throws IOException on connect failure, timeout or an unusable redirect or token response
      * @throws IllegalArgumentException if the upstream is not configured
@@ -119,6 +124,10 @@ public class UpstreamClient implements AutoCloseable {
         tokens.put(tokenKey, fetched.token());
         scopes.put(repositoryKey, challenged);
         return send(method, uri, requestHeaders, fetched.token().value()).response();
+    }
+
+    int cacheEntries() {
+        return scopes.size() + tokens.size();
     }
 
     @Override
@@ -240,7 +249,8 @@ public class UpstreamClient implements AutoCloseable {
         UpstreamResponse response = send("GET", uri, Map.of(), null).response();
         int status = response.status();
         if (status == 401 || status == 403 || status == 429 || status >= 500) {
-            return new TokenAnswer(null, response);
+            response.close();
+            return new TokenAnswer(null, refusal(response));
         }
         try (response) {
             // Any other failure is not the content's status: a 404 here must not read as a missing manifest.
@@ -255,6 +265,9 @@ public class UpstreamClient implements AutoCloseable {
             if (value.isEmpty()) {
                 throw new IOException("Token response from " + uri.getHost() + " holds no token");
             }
+            if (value.chars().anyMatch(c -> c <= ' ' || c >= 0x7f)) {
+                throw new IOException("Token from " + uri.getHost() + " cannot be sent in a header");
+            }
             long seconds = Math.min(body.path("expires_in").asLong(DEFAULT_TOKEN_SECONDS), MAX_TOKEN_SECONDS);
             return new TokenAnswer(new Token(value, requested.plusSeconds(seconds)), null);
         } catch (JacksonException e) {
@@ -262,10 +275,33 @@ public class UpstreamClient implements AutoCloseable {
         }
     }
 
-    private static boolean sameOrigin(URI one, URI other) {
+    static boolean sameOrigin(URI one, URI other) {
         return one.getScheme().equalsIgnoreCase(other.getScheme())
                 && one.getHost().equalsIgnoreCase(other.getHost())
-                && one.getPort() == other.getPort();
+                && effectivePort(one) == effectivePort(other);
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() != -1) {
+            return uri.getPort();
+        }
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
+    private static UpstreamResponse refusal(UpstreamResponse response) {
+        List<String> retryAfter = response.headers().allValues("Retry-After");
+        HttpHeaders headers = HttpHeaders.of(
+                retryAfter.isEmpty() ? Map.of() : Map.of("retry-after", retryAfter), (name, value) -> true);
+        return new UpstreamResponse(response.status(), headers, InputStream.nullInputStream());
+    }
+
+    private static <V> Map<CacheKey, V> boundedCache() {
+        return Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<CacheKey, V> eldest) {
+                return size() > MAX_CACHE_ENTRIES;
+            }
+        });
     }
 
     private static Set<String> credentialHeaders() {

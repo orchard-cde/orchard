@@ -126,6 +126,13 @@ public final class FakeRegistry implements AutoCloseable {
             // Throwing without closing the stream drops the connection, so not even a chunked body ends cleanly.
             throw new IOException("scripted truncation");
         }
+        if (reply.gap != null) {
+            for (; sent < body.length; sent++) {
+                pause(reply.gap);
+                out.write(body, sent, 1);
+                out.flush();
+            }
+        }
         out.write(body, sent, body.length - sent);
         exchange.close();
     }
@@ -165,9 +172,10 @@ public final class FakeRegistry implements AutoCloseable {
         private final CountDownLatch release;
         private final int truncateAfter;
         private final boolean omitContentLength;
+        private final Duration gap;
 
         private Reply(int status, Map<String, String> headers, byte[] body, Duration headerDelay,
-                int stallAfter, CountDownLatch release, int truncateAfter, boolean omitContentLength) {
+                int stallAfter, CountDownLatch release, int truncateAfter, boolean omitContentLength, Duration gap) {
             this.status = status;
             this.headers = headers;
             this.body = body;
@@ -176,10 +184,11 @@ public final class FakeRegistry implements AutoCloseable {
             this.release = release;
             this.truncateAfter = truncateAfter;
             this.omitContentLength = omitContentLength;
+            this.gap = gap;
         }
 
         public static Reply status(int status) {
-            return new Reply(status, Map.of(), new byte[0], null, -1, null, -1, false);
+            return new Reply(status, Map.of(), new byte[0], null, -1, null, -1, false, null);
         }
 
         public static Reply ok(byte[] body) {
@@ -202,12 +211,12 @@ public final class FakeRegistry implements AutoCloseable {
         public Reply withHeader(String name, String value) {
             Map<String, String> copy = new TreeMap<>(headers);
             copy.put(name, value);
-            return new Reply(status, copy, body, headerDelay, stallAfter, release, truncateAfter, omitContentLength);
+            return new Reply(status, copy, body, headerDelay, stallAfter, release, truncateAfter, omitContentLength, gap);
         }
 
         public Reply withBody(byte[] bytes) {
             return new Reply(status, headers, bytes.clone(), headerDelay, stallAfter, release, truncateAfter,
-                    omitContentLength);
+                    omitContentLength, gap);
         }
 
         /** Same length, last byte flipped. */
@@ -218,7 +227,7 @@ public final class FakeRegistry implements AutoCloseable {
         }
 
         public Reply delayHeaders(Duration delay) {
-            return new Reply(status, headers, body, delay, stallAfter, release, truncateAfter, omitContentLength);
+            return new Reply(status, headers, body, delay, stallAfter, release, truncateAfter, omitContentLength, gap);
         }
 
         /** Sends {@code bytes} of the body, then nothing until the registry closes. Ignored for HEAD. */
@@ -228,17 +237,23 @@ public final class FakeRegistry implements AutoCloseable {
 
         /** Sends {@code bytes} of the body and holds the rest until {@code release} is counted down. */
         public Reply stallAfter(int bytes, CountDownLatch release) {
-            return new Reply(status, headers, body, headerDelay, bytes, release, truncateAfter, omitContentLength);
+            return new Reply(status, headers, body, headerDelay, bytes, release, truncateAfter, omitContentLength, gap);
         }
 
         /** Drops the connection after {@code bytes} of the body. Ignored for HEAD. */
         public Reply truncatedAfter(int bytes) {
-            return new Reply(status, headers, body, headerDelay, stallAfter, release, bytes, omitContentLength);
+            return new Reply(status, headers, body, headerDelay, stallAfter, release, bytes, omitContentLength, gap);
+        }
+
+        /** Sends the body one byte at a time, waiting {@code interval} before each. Ignored for HEAD. */
+        public Reply trickled(Duration interval) {
+            return new Reply(status, headers, body, headerDelay, stallAfter, release, truncateAfter,
+                    omitContentLength, interval);
         }
 
         /** Sends the body chunked. */
         public Reply withoutContentLength() {
-            return new Reply(status, headers, body, headerDelay, stallAfter, release, truncateAfter, true);
+            return new Reply(status, headers, body, headerDelay, stallAfter, release, truncateAfter, true, gap);
         }
     }
 }

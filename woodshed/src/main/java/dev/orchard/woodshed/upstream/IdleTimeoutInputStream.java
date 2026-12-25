@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -38,7 +39,12 @@ final class IdleTimeoutInputStream extends InputStream {
     @Override
     public int read(byte[] buffer, int offset, int length) throws IOException {
         throwIfTimedOut();
-        ScheduledFuture<?> watchdog = timer.schedule(this::abort, timeout.toNanos(), TimeUnit.NANOSECONDS);
+        ScheduledFuture<?> watchdog;
+        try {
+            watchdog = timer.schedule(this::abort, timeout.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (RejectedExecutionException e) {
+            throw new IOException("upstream client is closed", e);
+        }
         try {
             int read = in.read(buffer, offset, length);
             // Closing the stream can end a blocked read with -1, which must not pass for the end of the body.

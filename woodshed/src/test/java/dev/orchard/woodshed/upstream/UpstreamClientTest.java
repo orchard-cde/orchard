@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -25,7 +26,6 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -301,14 +301,12 @@ class UpstreamClientTest {
 
     @Test
     void exchange_bodyArrivingWithShortGaps_outlastsTheIdleTimeout() throws Exception {
-        CountDownLatch release = new CountDownLatch(1);
-        registry.stub(PATH, Reply.ok("0123456789").stallAfter(4, release));
+        // Ten gaps of under half the timeout, adding up to three times the timeout.
+        registry.stub(PATH, Reply.ok("0123456789").trickled(Duration.ofMillis(150)));
+        long start = System.nanoTime();
 
-        try (UpstreamResponse response = get()) {
-            Thread.sleep(IDLE.multipliedBy(2));
-            release.countDown();
-            assertThat(response.body().readAllBytes()).hasSize(10);
-        }
+        assertThat(fetch()).isEqualTo("0123456789");
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isGreaterThan(IDLE.multipliedBy(2));
     }
 
     @ParameterizedTest
@@ -400,7 +398,71 @@ class UpstreamClientTest {
             release.countDown();
             assertThat(first.body().readAllBytes()).hasSize(10);
         }
-        assertThat(release.await(1, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "https://registry.test/a, https://registry.test/b, true",
+            "https://registry.test/a, https://REGISTRY.test/b, true",
+            "https://registry.test/a, https://cdn.test/a, false",
+            "https://registry.test:8443/a, http://registry.test:8443/a, false",
+            "https://registry.test/a, https://registry.test:8443/a, false",
+            "https://registry.test/a, https://registry.test:443/a, true",
+            "http://registry.test:80/a, http://registry.test/a, true",
+            "https://registry.test/a, https://registry.test:80/a, false",
+    })
+    void sameOrigin_comparesSchemeHostAndEffectivePort(URI one, URI other, boolean same) {
+        assertThat(UpstreamClient.sameOrigin(one, other)).isEqualTo(same);
+    }
+
+    @Test
+    void exchange_manyRepositoriesAndScopes_keepsTheCachesBounded() throws Exception {
+        issue("{\"token\":\"t1\",\"expires_in\":300}");
+        for (int i = 0; i < 400; i++) {
+            String path = "/v2/repo" + i + "/blobs/sha256:abc";
+            Reply challenge = Reply.bearerChallenge(registry.url() + "/token", "registry.test", "repository:repo" + i);
+            registry.handle(path, request -> request.header("Authorization") == null ? challenge : Reply.ok("x"));
+            client.exchange("docker.io", "GET", "repo" + i, "blobs/sha256:abc", Map.of()).close();
+        }
+
+        assertThat(client.cacheEntries()).isLessThanOrEqualTo(512);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a\\r\\nb", "a\\u0000b", "a b", "t\\u00e9"})
+    void exchange_tokenUnfitForAHeader_throwsIOExceptionAndIsNotCached(String token) throws Exception {
+        requireToken("good");
+        issue("{\"token\":\"" + token + "\",\"expires_in\":300}");
+        assertThatThrownBy(this::get).isInstanceOf(IOException.class);
+
+        issue("{\"token\":\"good\"}");
+        assertThat(fetch()).isEqualTo("layer");
+    }
+
+    @Test
+    void exchange_tokenRefusal_passesOnOnlyStatusAndRetryAfter() throws Exception {
+        registry.stub(PATH, challenge());
+        registry.stub("/token", Reply.status(429)
+                .withBody("account details".getBytes(StandardCharsets.UTF_8))
+                .withHeader("Retry-After", "30")
+                .withHeader("Set-Cookie", "session=secret"));
+
+        try (UpstreamResponse response = get()) {
+            assertThat(response.status()).isEqualTo(429);
+            assertThat(response.headers().map()).containsOnlyKeys("retry-after");
+            assertThat(response.headers().firstValue("Retry-After")).hasValue("30");
+            assertThat(response.body().readAllBytes()).isEmpty();
+        }
+    }
+
+    @Test
+    void exchange_readAfterTheClientIsClosed_throwsIOException() throws Exception {
+        registry.stub(PATH, Reply.ok("layer"));
+
+        try (UpstreamResponse response = get()) {
+            client.close();
+            assertThatThrownBy(() -> response.body().read()).isInstanceOf(IOException.class);
+        }
     }
 
     private static final class MutableClock extends Clock {
