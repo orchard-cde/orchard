@@ -228,6 +228,9 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
 
     @Override
     public final void verifyDevcontainerCli(Plot plot, String expectedVersion) {
-        GroveProvider.verifyDevcontainerCli(plot, expectedVersion, host(plot));
+        GroveProvider.verifyDevcontainerCli(plot, expectedVersion, host(plot), devcontainerCliRemedy(expectedVersion));
     }
+
+    /** What to tell an operator when the devcontainer CLI is missing from the {@link #hostFor host}. */
+    protected abstract String devcontainerCliRemedy(String expectedVersion);
 }

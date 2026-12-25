@@ -160,6 +160,11 @@ class GenericGroveProviderTest {
 
     private static class ContainerTestProvider extends AbstractGroveProvider<ContainerPlot, String> {
 
+        @Override
+        protected String devcontainerCliRemedy(String expectedVersion) {
+            throw new UnsupportedOperationException();
+        }
+
         boolean failReady;
         final AtomicReference<String> failureContextArgument = new AtomicReference<>();
 

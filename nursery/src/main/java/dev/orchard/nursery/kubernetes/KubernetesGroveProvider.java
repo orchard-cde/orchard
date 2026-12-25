@@ -159,6 +159,11 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return new PodCommandRunner(() -> cluster.exec(hostPod(plot)));
     }
 
+    @Override
+    protected String devcontainerCliRemedy(String expectedVersion) {
+        return "check that the builder image can install packages";
+    }
+
     /** The grove pod, or the plant pod while there is no grove pod yet. */
     private PodRef hostPod(PodPlot plot) throws IOException {
         try {

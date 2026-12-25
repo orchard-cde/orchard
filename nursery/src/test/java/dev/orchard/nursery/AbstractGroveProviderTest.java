@@ -26,6 +26,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.ArgumentMatcher;
 
+import java.io.IOException;
 import java.lang.reflect.Modifier;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -455,6 +456,15 @@ class AbstractGroveProviderTest {
 
         verify(provider.hostRunner).execute("devcontainer --version");
         org.mockito.Mockito.verifyNoInteractions(provider.vineRunner);
+    }
+
+    @Test
+    void aMissingDevcontainerCliOnAVmPointsAtCloudInit() throws Exception {
+        RecordingProvider provider = new RecordingProvider(executor);
+        when(provider.hostRunner.execute("devcontainer --version")).thenThrow(new IOException("not found"));
+
+        assertThatThrownBy(() -> provider.verifyDevcontainerCli(TestPlots.fake(), "0.87.0"))
+            .hasMessageContaining("missing devcontainer CLI — check cloud-init logs");
     }
 
     @Test

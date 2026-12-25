@@ -18,16 +18,15 @@ import static org.mockito.Mockito.when;
 class GroveProviderTest {
 
     @Test
-    void missingCliOnPodNamesBuilderImage() throws Exception {
+    void missingCliErrorCarriesTheProvidersRemedy() throws Exception {
         PodPlot plot = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "grove-1",
             PlotState.ROOTED, Instant.now(), Instant.now(), Path.of("/workspaces/p"),
             new ContainerSpec(2, 2048), null, "groves", "grove-1", 20);
         CommandRunner runner = mock(CommandRunner.class);
         when(runner.execute("devcontainer --version")).thenThrow(new IOException("not found"));
 
-        assertThatThrownBy(() -> GroveProvider.verifyDevcontainerCli(plot, "0.93.0", runner))
+        assertThatThrownBy(() -> GroveProvider.verifyDevcontainerCli(plot, "0.93.0", runner, "do this"))
             .isInstanceOf(SeedlingProvisioningException.class)
-            .hasMessageContaining("check that the builder image can install packages")
-            .hasMessageNotContaining("npm install");
+            .hasMessage("Plot " + plot.id() + " missing devcontainer CLI — do this");
     }
 }

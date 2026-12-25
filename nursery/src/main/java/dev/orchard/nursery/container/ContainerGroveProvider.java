@@ -109,6 +109,11 @@ public class ContainerGroveProvider extends AbstractGroveProvider<EngineContaine
     }
 
     @Override
+    protected String devcontainerCliRemedy(String expectedVersion) {
+        return "install it with: npm install -g @devcontainers/cli@" + expectedVersion;
+    }
+
+    @Override
     protected ContainerRuntime runtime(EngineContainerPlot plot) {
         // A null runtime in an ExecTarget means the channel is inside the grove, which an engine never is.
         if (plot.runtime() == null) {

@@ -84,6 +84,14 @@ class ContainerGroveProviderTest {
     }
 
     @Test
+    void aMissingDevcontainerCliIsInstalledByHand() {
+        local.fail(c -> c.startsWith("devcontainer"));
+
+        assertThatThrownBy(() -> provider.verifyDevcontainerCli(planted(PlotState.ROOTED), "0.87.0"))
+            .hasMessageContaining("missing devcontainer CLI — install it with: npm install -g @devcontainers/cli@0.87.0");
+    }
+
+    @Test
     void refusesAPodPlot() {
         PodPlot pod = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), "h-1",
             PlotState.ROOTED, Instant.now(), null, root, new ContainerSpec(2, 2048),

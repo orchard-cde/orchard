@@ -68,6 +68,11 @@ public abstract class AbstractVmGroveProvider<L> extends AbstractGroveProvider<V
     }
 
     @Override
+    protected final String devcontainerCliRemedy(String expectedVersion) {
+        return "check cloud-init logs";
+    }
+
+    @Override
     protected final ContainerRuntime runtime(VmPlot plot) {
         return ContainerRuntime.DOCKER;
     }

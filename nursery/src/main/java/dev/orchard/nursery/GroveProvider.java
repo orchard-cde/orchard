@@ -1,15 +1,12 @@
 package dev.orchard.nursery;
 
-import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.PlotSizes;
-import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.RouteConnectionDetails;
-import dev.orchard.core.model.VmPlot;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.Vine;
@@ -175,9 +172,10 @@ public interface GroveProvider {
      * path — it takes the {@link CommandRunner} as a plain per-call argument, the same seam
      * {@link DevcontainerCli} uses.
      *
+     * @param remedy what the error says to do when the CLI is missing
      * @throws SeedlingProvisioningException if the CLI is missing or the version mismatches.
      */
-    static void verifyDevcontainerCli(Plot plot, String expectedVersion, CommandRunner runner) {
+    static void verifyDevcontainerCli(Plot plot, String expectedVersion, CommandRunner runner, String remedy) {
         try {
             String version = runner.execute("devcontainer --version").trim();
             if (!expectedVersion.equals(version)) {
@@ -188,12 +186,6 @@ public interface GroveProvider {
         } catch (SeedlingProvisioningException sse) {
             throw sse;
         } catch (Exception e) {
-            String remedy = switch (plot) {
-                case VmPlot vm -> "check cloud-init logs";
-                case PodPlot pod -> "check that the builder image can install packages";
-                case EngineContainerPlot engine ->
-                    "install it with: npm install -g @devcontainers/cli@" + expectedVersion;
-            };
             throw new SeedlingProvisioningException(
                 "Plot " + plot.id() + " missing devcontainer CLI — " + remedy, e);
         }
