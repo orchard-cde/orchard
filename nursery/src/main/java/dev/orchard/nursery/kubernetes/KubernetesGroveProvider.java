@@ -87,7 +87,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final int RECORD_ATTEMPTS = 5;
     private static final int ARCHIVE_PORT = 8080;
     private static final int TOKEN_BYTES = 32;
-    /** Of a repository's file read into this process; {@code read.sh} sends one byte more. */
+    /** The largest devcontainer.json that is parsed. */
     private static final int MAX_CONFIG_BYTES = 1 << 20;
 
     /** The hooks run once, at plant, in order. */
@@ -259,6 +259,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
                 if (seed.initializeCommand() != null) {
                     initialize(builder, workspace, seed.initializeCommand());
                 }
+                pack(builder, workspace);
                 DevcontainerSeed grown = seed;
                 if (seed.dockerComposeFile() == null) {
                     build = buildAsConfigured(plot, builder, workspace, seed);
@@ -304,11 +305,20 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         log.warn("Ignoring {} for plot {}: not supported on Kubernetes groves", what, plot.id());
     }
 
-    /** Builds with the config the CLI finds in {@code workspace}. */
-    private Build build(CommandRunner builder, String workspace, String... sourceAndConfig)
+    /**
+     * Packs the workspace as the grove gets it. Run after {@code initializeCommand}, and before the build,
+     * whose config may be rewritten in place. Links are packed as links.
+     */
+    private static void pack(CommandRunner builder, String workspace) throws IOException, InterruptedException {
+        builder.execute("mkdir -p /out && tar -C " + ShellQuote.quote(workspace) + " -cf /out/workspace.tar .",
+            LONG_TIMEOUT_SECONDS);
+    }
+
+    /** Builds with {@code config}, or with the one the CLI finds in {@code workspace}. */
+    private Build build(CommandRunner builder, String workspace, String... config)
             throws IOException, InterruptedException {
         List<String> arguments = new ArrayList<>(List.of(workspace, "/out"));
-        arguments.addAll(List.of(sourceAndConfig));
+        arguments.addAll(List.of(config));
         return JsonMapper.shared().readValue(runScript(builder, "build.sh", null, LONG_TIMEOUT_SECONDS,
             arguments.toArray(String[]::new)), Build.class);
     }
@@ -322,6 +332,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         if (seed.preStartCommand() != null) {
             initialize(builder, workspace, seed.preStartCommand());
         }
+        pack(builder, workspace);
         return buildImage(builder, workspace, seed.image());
     }
 
@@ -329,12 +340,12 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private Build buildImage(CommandRunner builder, String workspace, String image)
             throws IOException, InterruptedException {
         upload(builder, "devcontainer.json", JsonMapper.shared().writeValueAsBytes(Map.of("image", image)));
-        return build(builder, workspace, workspace, SCRIPTS + "/devcontainer.json");
+        return build(builder, workspace, SCRIPTS + "/devcontainer.json");
     }
 
     /**
-     * Builds with the workspace's own config, or, when its {@code build.options} ask for more than the build
-     * pod gives, from a copy of the workspace whose config is without them.
+     * Builds with the workspace's own config, first rewritten without any {@code build.options} that ask for
+     * more than the build pod gives.
      */
     private Build buildAsConfigured(PodPlot plot, CommandRunner builder, String workspace, DevcontainerSeed seed)
             throws IOException, InterruptedException {
@@ -345,12 +356,11 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         }
         dropped.forEach(what -> ignoring(plot, what));
         Config found = findConfig(builder, workspace);
-        Path source = copyWorkspace(builder, workspace);
-        place(builder, source, found.path(), new DevcontainerParser().withBuildOptions(found.content(), options));
-        return build(builder, workspace, source.toString(), source.resolve(found.path()).toString());
+        rewrite(builder, found.path(), new DevcontainerParser().withBuildOptions(found.content(), options));
+        return build(builder, workspace, found.path().toString());
     }
 
-    /** A devcontainer.json of the workspace, by its path in it. */
+    /** A devcontainer.json of the workspace. */
     private record Config(Path path, String content) {
     }
 
@@ -358,31 +368,38 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private Config findConfig(CommandRunner builder, String workspace) {
         DevcontainerParser parser = new DevcontainerParser();
         for (String name : List.of(".devcontainer/devcontainer.json", ".devcontainer.json")) {
-            Optional<String> content = read(builder, workspace, Path.of(workspace, name));
+            Path file = Path.of(workspace, name);
+            Optional<String> content = builder.readFile(file.toString());
+            if (content.isPresent() && content.get().getBytes(StandardCharsets.UTF_8).length > MAX_CONFIG_BYTES) {
+                throw new IllegalArgumentException(file + " is larger than 1 MiB");
+            }
             if (content.flatMap(parser::parseJson).isPresent()) {
-                return new Config(Path.of(name), content.get());
+                return new Config(file, content.get());
             }
         }
         throw new IllegalStateException("cannot read the workspace's devcontainer.json again");
     }
 
-    /** A copy of the workspace to build from with a rewritten config, which the user never sees. */
-    private Path copyWorkspace(CommandRunner builder, String workspace) throws IOException, InterruptedException {
-        builder.execute("rm -rf " + SCRIPTS + "/src && mkdir -p " + SCRIPTS + "/src && cp -a "
-            + ShellQuote.quote(workspace) + " " + SCRIPTS + "/src/", LONG_TIMEOUT_SECONDS);
-        return Path.of(SCRIPTS, "src").resolve(Path.of(workspace).getFileName());
+    /**
+     * Replaces a file of the build pod's workspace, which is already packed. A link of the repository is
+     * followed, and so writes nothing outside the build pod.
+     */
+    private static void rewrite(CommandRunner builder, Path file, String content)
+            throws IOException, InterruptedException {
+        builder.execute("cat > " + ShellQuote.quote(file.toString()), content.getBytes(StandardCharsets.UTF_8),
+            FILE_TIMEOUT_SECONDS);
     }
 
     /**
-     * Builds the image of the compose service devcontainer.json names, as a single container: from a copy of
-     * the workspace whose config has the service's image or build in place of compose. Empty when compose
-     * rejects the project or the service has nothing to run.
+     * Builds the image of the compose service devcontainer.json names, as a single container: the config is
+     * rewritten with the service's image or build in place of compose. Empty when compose rejects the
+     * project or the service has nothing to run.
      */
     private Optional<Build> buildComposeService(PodPlot plot, CommandRunner builder, String workspace,
                                                 DevcontainerSeed seed) throws IOException, InterruptedException {
         Path root = Path.of(workspace);
         Config found = findConfig(builder, workspace);
-        Path directory = root.resolve(found.path()).getParent();
+        Path directory = found.path().getParent();
         ComposeService service = composeService(plot, builder, workspace, directory, seed).orElse(null);
         if (service == null) {
             return Optional.empty();
@@ -401,7 +418,6 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             return Optional.empty();
         }
 
-        Path source = copyWorkspace(builder, workspace);
         Map<String, Object> replacement;
         if (build == null) {
             replacement = Map.of("image", service.image());
@@ -410,7 +426,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             Path dockerfile = build.dockerfile(context);
             if (build.dockerfileInline() != null) {
                 dockerfile = directory.resolve("orchard-inline.Dockerfile");
-                place(builder, source, root.relativize(dockerfile), build.dockerfileInline());
+                rewrite(builder, dockerfile, build.dockerfileInline());
             }
             Map<String, Object> options = new LinkedHashMap<>();
             options.put("context", relative(directory, context));
@@ -423,8 +439,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             }
             replacement = Map.of("build", options);
         }
-        place(builder, source, found.path(), new DevcontainerParser().withoutCompose(found.content(), replacement));
-        return Optional.of(build(builder, workspace, source.toString(), source.resolve(found.path()).toString()));
+        rewrite(builder, found.path(), new DevcontainerParser().withoutCompose(found.content(), replacement));
+        return Optional.of(build(builder, workspace, found.path().toString()));
     }
 
     /** The service as compose resolves it, over several files, {@code include} and {@code extends}. */
@@ -456,28 +472,6 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static String relative(Path from, Path to) {
         String path = from.relativize(to).toString();
         return path.isEmpty() ? "." : path;
-    }
-
-    private Optional<String> read(CommandRunner pod, String workspace, Path file) {
-        try {
-            String content = runScript(pod, "read.sh", null, FILE_TIMEOUT_SECONDS, workspace, file.toString());
-            if (content.getBytes(StandardCharsets.UTF_8).length > MAX_CONFIG_BYTES) {
-                throw new IllegalArgumentException(file + " is larger than 1 MiB");
-            }
-            return content.isEmpty() ? Optional.empty() : Optional.of(content);
-        } catch (IOException e) {
-            log.warn("Cannot read {}", file, e);
-            return Optional.empty();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new CompletionException(e);
-        }
-    }
-
-    private void place(CommandRunner pod, Path copy, Path file, String content)
-            throws IOException, InterruptedException {
-        runScript(pod, "place.sh", content.getBytes(StandardCharsets.UTF_8), FILE_TIMEOUT_SECONDS,
-            copy.toString(), file.toString());
     }
 
     /** Runs {@code initializeCommand} or a devfile's {@code preStart} where the workspace is cloned, as the CLI does on its host. */

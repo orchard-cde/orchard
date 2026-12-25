@@ -1,21 +1,21 @@
 #!/bin/sh
-# usage: build.sh <workspace> <out> [<source> <config>]
-# Builds the dev container of the workspace, or of the <config> for the <source> folder, into <out>/image.tar, an OCI layout, with BuildKit at
-# /shared/buildkitd.sock, and packs the workspace into <out>/workspace.tar. Prints one JSON line:
+# usage: build.sh <workspace> <out> [<config>]
+# Builds the dev container of the workspace, with its own devcontainer.json or with <config>, into
+# <out>/image.tar, an OCI layout, with BuildKit at /shared/buildkitd.sock. <out>/workspace.tar is already
+# there. Prints one JSON line:
 # {"label":string|null,"env":[...],"user":string,"entrypoint":[...],"entrypointAndCmd":[...],"imageSha256":...,"workspaceSha256":...}
 set -eu
 
-workspace=$1 out=$2 source=${3:-$1} config=${4:-}
+workspace=$1 out=$2 config=${3:-}
 mkdir -p "$out/layout"
 # An attestation would make the layout's one tag name two manifests.
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 
 docker buildx create --driver remote unix:///shared/buildkitd.sock --use >&2
-devcontainer build --workspace-folder "$source" ${config:+--config "$config"} --image-name orchard/grove:latest \
+devcontainer build --workspace-folder "$workspace" ${config:+--config "$config"} --image-name orchard/grove:latest \
     --output "type=oci,dest=$out/image.tar" >&2
 
 tar -xf "$out/image.tar" -C "$out/layout"
-tar -C "$workspace" -cf "$out/workspace.tar" .
 image_sha=$(sha256sum <"$out/image.tar")
 workspace_sha=$(sha256sum <"$out/workspace.tar")
 

@@ -153,8 +153,8 @@ class KubernetesGroveProviderTest {
             stdout = JsonMapper.shared().writeValueAsString(Map.of("label", label, "env", List.of("PATH=/bin"),
                 "user", "root", "entrypoint", List.of(), "entrypointAndCmd", List.of("sleep", "1"), "imageSha256", "1111",
                 "workspaceSha256", "2222")) + "\n";
-        } else if (exec.command().startsWith("'sh' '/tmp/orchard/read.sh'")) {
-            stdout = files.getOrDefault(exec.command().split("'")[7], "");
+        } else if (exec.command().startsWith("cat '")) {
+            stdout = files.getOrDefault(exec.command().split("'")[1], "");
         } else if (exec.command().startsWith("'sh' '/tmp/orchard/compose.sh'")) {
             stdout = composed;
         } else if (exec.command().startsWith("'sh' '/tmp/orchard/unpack.sh'")) {
@@ -427,6 +427,7 @@ class KubernetesGroveProviderTest {
         List<String> expected = List.of(
             build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/initialize'",
             build + logged("'/tmp/orchard/initialize'", "/tmp/orchard/initialize.log"),
+            build + pack(plot),
             build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/build.sh'",
             build + "'sh' '/tmp/orchard/build.sh' '/var/lib/orchard/workspaces/" + plot.id() + "' '/out'",
             "POST " + NS + "/pods/" + grove + "-unpack",
@@ -771,22 +772,21 @@ class KubernetesGroveProviderTest {
 
         assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
 
-        String copy = "/tmp/orchard/src/" + plot.id();
-        String config = copy + "/.devcontainer/devcontainer.json";
+        String config = workspace + "/.devcontainer/devcontainer.json";
         FakeApiServer.Exec compose = exec("'sh' '/tmp/orchard/compose.sh'");
         assertThat(compose.command()).isEqualTo(
             "'sh' '/tmp/orchard/compose.sh' 'app' '" + workspace + "/.devcontainer/compose.yml'");
-        assertThat(exec("cp -a").command()).contains("cp -a '" + workspace + "' /tmp/orchard/src/");
-        assertThat(JsonMapper.shared().readTree(placed(copy, ".devcontainer/devcontainer.json")))
-            .isEqualTo(JsonMapper.shared().readTree(
-                "{\"remoteUser\":\"dev\",\"build\":{\"context\":\"..\",\"dockerfile\":\"../Dockerfile\"}}"));
+        assertThat(JsonMapper.shared().readTree(rewritten(config))).isEqualTo(JsonMapper.shared().readTree(
+            "{\"remoteUser\":\"dev\",\"build\":{\"context\":\"..\",\"dockerfile\":\"../Dockerfile\"}}"));
         assertThat(exec("'sh' '/tmp/orchard/build.sh'").command()).isEqualTo(
-            "'sh' '/tmp/orchard/build.sh' '" + workspace + "' '/out' '" + copy + "' '" + config + "'");
-        assertThat(execs).noneMatch(e -> e.command().contains("cat > '" + workspace));
+            "'sh' '/tmp/orchard/build.sh' '" + workspace + "' '/out' '" + config + "'");
+        // The grove gets the workspace as it was cloned.
+        assertThat(execs.stream().map(FakeApiServer.Exec::command).toList())
+            .containsSubsequence(pack(plot), "cat > '" + config + "'");
     }
 
     @Test
-    void anInlineDockerfileIsWrittenToTheCopy() {
+    void anInlineDockerfileIsWrittenBesideTheConfig() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
         String workspace = plot.workspacePath().toString();
@@ -797,9 +797,8 @@ class KubernetesGroveProviderTest {
 
         assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
 
-        String copy = "/tmp/orchard/src/" + plot.id();
-        assertThat(placed(copy, "orchard-inline.Dockerfile")).isEqualTo("FROM alpine");
-        assertThat(JsonMapper.shared().readTree(placed(copy, ".devcontainer.json"))
+        assertThat(rewritten(workspace + "/orchard-inline.Dockerfile")).isEqualTo("FROM alpine");
+        assertThat(JsonMapper.shared().readTree(rewritten(workspace + "/.devcontainer.json"))
             .path("build").path("dockerfile").asString()).isEqualTo("orchard-inline.Dockerfile");
     }
 
@@ -831,8 +830,8 @@ class KubernetesGroveProviderTest {
         assertThat(exec("cat > '/tmp/orchard/devcontainer.json'").stdin())
             .isEqualTo("{\"image\":\"mcr.microsoft.com/devcontainers/base:ubuntu\"}");
         assertThat(exec("'sh' '/tmp/orchard/build.sh'").command())
-            .endsWith("'" + workspace + "' '/tmp/orchard/devcontainer.json'");
-        assertThat(execs).noneMatch(e -> e.command().contains("cp -a"));
+            .endsWith("'" + workspace + "' '/out' '/tmp/orchard/devcontainer.json'");
+        assertThat(execs).noneMatch(e -> e.command().startsWith("cat > '" + workspace));
     }
 
     @Test
@@ -845,13 +844,31 @@ class KubernetesGroveProviderTest {
 
         assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
 
-        assertThat(JsonMapper.shared().readTree(placed("/tmp/orchard/src/" + plot.id(),
-            ".devcontainer/devcontainer.json")))
+        assertThat(JsonMapper.shared().readTree(
+            rewritten(plot.workspacePath() + "/.devcontainer/devcontainer.json")))
             .isEqualTo(JsonMapper.shared().readTree("{\"remoteUser\":\"dev\",\"image\":\"app:1\"}"));
     }
 
-    private String placed(String copy, String file) {
-        return exec("'sh' '/tmp/orchard/place.sh' '" + copy + "' '" + file + "'").stdin();
+    /** What was written over {@code file}. */
+    private String rewritten(String file) {
+        return exec("cat > '" + file + "'").stdin();
+    }
+
+    private static String pack(PodPlot plot) {
+        return "mkdir -p /out && tar -C '" + plot.workspacePath() + "' -cf /out/workspace.tar .";
+    }
+
+    @Test
+    void aDevcontainerJsonOverAMebibyteRotsTheFruit() {
+        String json = "{\"build\":{\"options\":[\"--network=host\"]}}";
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        files.put(plot.workspacePath() + "/.devcontainer/devcontainer.json", json + " ".repeat(1 << 20));
+        execs.clear();
+
+        assertThat(grow(provider, plot, new DevcontainerParser().parseJson(json).orElseThrow()).state())
+            .isEqualTo(FruitState.ROTTED);
+        assertThat(execs).noneMatch(e -> e.command().startsWith("cat > '" + plot.workspacePath()));
     }
 
     @Test
@@ -867,11 +884,10 @@ class KubernetesGroveProviderTest {
         assertThat(grow(provider, plot, new DevcontainerParser().parseJson(json).orElseThrow()).state())
             .isEqualTo(FruitState.RIPE);
 
-        String copy = "/tmp/orchard/src/" + plot.id();
-        assertThat(JsonMapper.shared().readTree(placed(copy, ".devcontainer/devcontainer.json"))
+        String config = workspace + "/.devcontainer/devcontainer.json";
+        assertThat(JsonMapper.shared().readTree(rewritten(config))
             .path("build").path("options").toString()).isEqualTo("[\"--label=a\",\"--network=none\"]");
-        assertThat(exec("'sh' '/tmp/orchard/build.sh'").command()).endsWith(
-            "'" + copy + "' '" + copy + "/.devcontainer/devcontainer.json'");
+        assertThat(exec("'sh' '/tmp/orchard/build.sh'").command()).endsWith("'/out' '" + config + "'");
     }
 
     /** The legacy form, whose build settings are the config's own. */
@@ -887,7 +903,7 @@ class KubernetesGroveProviderTest {
             .isEqualTo(FruitState.RIPE);
 
         var config = JsonMapper.shared().readTree(
-            placed("/tmp/orchard/src/" + plot.id(), ".devcontainer/devcontainer.json"));
+            rewritten(plot.workspacePath() + "/.devcontainer/devcontainer.json"));
         assertThat(config.path("options").toString()).isEqualTo("[\"--label=a\"]");
         assertThat(config.path("dockerFile").asString()).isEqualTo("Dockerfile");
         assertThat(config.has("build")).isFalse();
@@ -945,10 +961,11 @@ class KubernetesGroveProviderTest {
         assertThat(exec("cat > '/tmp/orchard/initialize'").stdin()).contains("make prepare");
         assertThat(exec("cat > '/tmp/orchard/devcontainer.json'").stdin()).isEqualTo("{\"image\":\"alpine\"}");
         assertThat(exec("'sh' '/tmp/orchard/build.sh'").command()).isEqualTo("'sh' '/tmp/orchard/build.sh' '"
-            + workspace + "' '/out' '" + workspace + "' '/tmp/orchard/devcontainer.json'");
+            + workspace + "' '/out' '/tmp/orchard/devcontainer.json'");
         List<String> commands = execs.stream().map(FakeApiServer.Exec::command).toList();
-        assertThat(commands.indexOf(logged("'/tmp/orchard/initialize'", "/tmp/orchard/initialize.log")))
-            .isLessThan(commands.indexOf(exec("'sh' '/tmp/orchard/build.sh'").command()));
+        assertThat(commands).containsSubsequence(
+            logged("'/tmp/orchard/initialize'", "/tmp/orchard/initialize.log"), pack(plot),
+            exec("'sh' '/tmp/orchard/build.sh'").command());
         assertThat(installed("post-start")).isEqualTo("#!/bin/sh\nset -e\n" + inPod("make serve") + "\n");
         assertThat(commands).contains(hook("post-start")).noneMatch(c -> c.contains("cat > '" + workspace));
         assertThat(pod(plot).getSpec().getContainers().getFirst().getVolumeMounts())
