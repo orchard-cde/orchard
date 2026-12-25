@@ -64,7 +64,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executors;
-import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
@@ -186,51 +185,19 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return new ContainerVine(plot, runner(refOf(plot)));
     }
 
-    /** The grove pod, or the build pod while there is no grove pod yet; looked up at every call. */
     @Override
     protected CommandRunner hostFor(PodPlot plot) {
-        return new CommandRunner() {
-            private CommandRunner current() throws IOException {
-                try {
-                    return runner(pod(plot) != null ? refOf(plot) : buildRef(plot));
-                } catch (ApiException e) {
-                    throw new IOException("Cannot look up pod " + plot.namespace() + "/" + plot.podName()
-                        + ": " + describe(e), e);
-                }
-            }
+        return new PodCommandRunner(() -> new PodExec(client, hostPod(plot)));
+    }
 
-            @Override
-            public String execute(String command) throws IOException, InterruptedException {
-                return current().execute(command);
-            }
-
-            @Override
-            public String execute(String command, long timeoutSeconds) throws IOException, InterruptedException {
-                return current().execute(command, timeoutSeconds);
-            }
-
-            @Override
-            public String execute(String command, byte[] stdin, long timeoutSeconds)
-                    throws IOException, InterruptedException {
-                return current().execute(command, stdin, timeoutSeconds);
-            }
-
-            @Override
-            public void executeStreaming(String command, Consumer<String> lineConsumer, long timeoutSeconds)
-                    throws IOException, InterruptedException {
-                current().executeStreaming(command, lineConsumer, timeoutSeconds);
-            }
-
-            @Override
-            public Optional<String> readFile(String remotePath) {
-                try {
-                    return current().readFile(remotePath);
-                } catch (IOException e) {
-                    log.warn("Cannot read {} on plot {}", remotePath, plot.id(), e);
-                    return Optional.empty();
-                }
-            }
-        };
+    /** The grove pod, or the build pod while there is no grove pod yet. */
+    private PodRef hostPod(PodPlot plot) throws IOException {
+        try {
+            return pod(plot) != null ? refOf(plot) : buildRef(plot);
+        } catch (ApiException e) {
+            throw new IOException("Cannot look up pod " + plot.namespace() + "/" + plot.podName()
+                + ": " + describe(e), e);
+        }
     }
 
     /** None: the pod is the fruit. */

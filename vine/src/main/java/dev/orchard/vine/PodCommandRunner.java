@@ -41,10 +41,20 @@ public final class PodCommandRunner implements CommandRunner {
     /** A command and what it prints may both be a repository's, so what is kept of it is bounded. */
     private static final int STDOUT_CAPTURE_CAP_BYTES = 16 * 1024 * 1024;
 
-    private final PodExec exec;
+    /** The pod for one command, asked for anew by each. */
+    @FunctionalInterface
+    public interface Target {
+        PodExec exec() throws IOException;
+    }
+
+    private final Target target;
 
     public PodCommandRunner(PodExec exec) {
-        this.exec = exec;
+        this(() -> exec);
+    }
+
+    public PodCommandRunner(Target target) {
+        this.target = target;
     }
 
     @Override
@@ -146,7 +156,7 @@ public final class PodCommandRunner implements CommandRunner {
         long started = System.nanoTime();
         List<String> argv = argv(command, stdin, timeoutSeconds);
         StringBuffer stderr = new StringBuffer();
-        try (PodExec.Session session = exec.open(argv, stdin != null, false)) {
+        try (PodExec.Session session = target.exec().open(argv, stdin != null, false)) {
             AtomicReference<Exception> feedFailure = new AtomicReference<>();
             if (stdin != null) {
                 feed(session.stdin(), stdin, feedFailure);
