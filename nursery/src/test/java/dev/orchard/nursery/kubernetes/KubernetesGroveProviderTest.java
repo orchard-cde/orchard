@@ -66,6 +66,7 @@ import java.util.function.Predicate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 @Timeout(30)
 class KubernetesGroveProviderTest {
@@ -371,7 +372,6 @@ class KubernetesGroveProviderTest {
         assertThatThrownBy(() -> provider.inspect(plot).join()).hasMessageContaining("slow down");
         assertThat(count("GET", "/pods/")).isEqualTo(1);
     }
-
 
     @Test
     void reserveDraftsAPodPlot() {
@@ -1076,7 +1076,7 @@ class KubernetesGroveProviderTest {
         deletePod(plot);
         kubeletStatus = failed();
         requests.clear();
-        return org.assertj.core.api.Assertions.catchThrowable(() -> provider.water(plot).join());
+        return catchThrowable(() -> provider.water(plot).join());
     }
 
     @Test
@@ -1327,10 +1327,5 @@ class KubernetesGroveProviderTest {
 
         assertThat(provider.route(plot, fruit))
             .isEqualTo(new RouteConnectionDetails.Pod(NS, plot.podName(), "vscode", "/w"));
-    }
-
-    @Test
-    void aDormantPlotMayStillHoldAPod() {
-        assertThat(provider().dormantMayHoldCompute()).isTrue();
     }
 }

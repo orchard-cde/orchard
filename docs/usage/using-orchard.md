@@ -83,7 +83,7 @@ trowel grove list
 trowel grove show <grove-id>
 ```
 
-This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port; a container or pod plot shows as `container` with its runtime and has no SSH details of its own. For a routable grove of either kind, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container or [Kubernetes](#kubernetes-groves) grove supports shell and exec sessions; sftp and port forwarding are not available.
+This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port. A container plot shows as `container` with its runtime, and a pod plot as `container` with none; neither has SSH details of its own. For a routable grove of any of the three kinds, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container or [Kubernetes](#kubernetes-groves) grove supports shell and exec sessions; sftp and port forwarding are not available. A client that stops reading, such as one behind a pager, pauses its session: the gateway waits `GATEWAY_WAIT_FOR_SPACE_TIMEOUT` (default `365d`) for it, while the channel stays open, before the write fails and output is lost.
 
 ## Secrets
 
@@ -242,7 +242,7 @@ The cluster needs:
 - nodes that allow unprivileged user namespaces. Ubuntu 23.10 and later restricts them through AppArmor: if `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`, set it to `0`. BuildKit also needs user IDs up to 165535 on the node, which a node that itself runs in a small user namespace does not have;
 - network access from build and unpack pods to an apt mirror, an npm registry and the image registries the devcontainer uses.
 
-Orchard does not create NetworkPolicies. The build pod serves the built image to the unpack pod on port 8080, behind a one-time token; a policy that admits only the unpack pod and keeps build pods from the rest of the cluster is the operator's to add.
+Orchard does not create NetworkPolicies. The build pod serves the built image and the workspace to the unpack pod on port 8080, behind a one-time token; a policy that admits only the unpack pod and keeps build pods from the rest of the cluster is the operator's to add.
 
 ### Planting
 

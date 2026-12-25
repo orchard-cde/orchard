@@ -556,6 +556,7 @@ class PodCommandRunnerTest {
             .hasMessageContaining("v5.channel.k8s.io")
             .hasNoCause();
     }
+
     @Test
     void aPausedReaderGetsEveryByte() throws Exception {
         int frames = 64;
@@ -829,5 +830,4 @@ class PodCommandRunnerTest {
             assertThat(session.stdout().readAllBytes()).hasSize(24 * 1024);
         }
     }
-
 }

@@ -32,6 +32,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
@@ -368,7 +369,7 @@ public class GroveService {
 
     private static boolean isGithubHttps(String repoUrl) {
         try {
-            java.net.URI uri = java.net.URI.create(repoUrl);
+            URI uri = URI.create(repoUrl);
             return "https".equalsIgnoreCase(uri.getScheme()) && "github.com".equalsIgnoreCase(uri.getHost());
         } catch (IllegalArgumentException e) {
             return false;

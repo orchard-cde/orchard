@@ -15,6 +15,7 @@ import java.io.InputStreamReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -112,7 +113,7 @@ public class ImageBuilder {
 
     /** The lockdown entries plus an ssh command that cannot reach agents, config or default keys. */
     static Map<String, String> cloneProcessEnv() {
-        Map<String, String> env = new java.util.HashMap<>(cloneEnv());
+        Map<String, String> env = new HashMap<>(cloneEnv());
         env.put("GIT_SSH_COMMAND",
             "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null");
         return env;

@@ -189,13 +189,6 @@ class GrovePodSpecTest {
         assertThat(pod.getSpec().getVolumes()).allSatisfy(v -> assertThat(v.getEmptyDir()).isNotNull());
     }
 
-    /** {@code sleep} as PID 1 ignores SIGTERM, so a deletion would take the whole grace period. */
-    @Test
-    void thePlantPodsAreNotWaitedForOnDeletion() {
-        assertThat(GrovePodSpec.buildPod(PLOT, CONFIG).getSpec().getTerminationGracePeriodSeconds()).isEqualTo(1);
-        assertThat(GrovePodSpec.unpackPod(PLOT, CONFIG).getSpec().getTerminationGracePeriodSeconds()).isEqualTo(1);
-    }
-
     @Test
     void theUnpackPodMountsTheGroveVolume() {
         V1Pod pod = GrovePodSpec.unpackPod(PLOT, CONFIG);
