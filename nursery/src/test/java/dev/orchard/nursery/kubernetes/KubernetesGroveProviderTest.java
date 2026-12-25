@@ -10,11 +10,11 @@ import dev.orchard.core.model.LifecycleCommand;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.core.model.RouteConnectionDetails;
 import dev.orchard.core.model.Seed;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.harvest.DevcontainerParser;
 import dev.orchard.harvest.DevfileParser;
-import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.ContainerExec;
@@ -1259,12 +1259,13 @@ class KubernetesGroveProviderTest {
     }
 
     @Test
-    void containerAccessNamesThePod() {
+    void theRouteNamesThePodAndTheFruitsUserAndFolder() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = draft(provider, groveId);
+        Fruit fruit = Fruit.bud(groveId, plot.id(), SEED).withRemoteEnv("/w", "vscode");
 
-        assertThat(provider.containerAccess(plot))
-            .isEqualTo(new ContainerAccess.Pod(new PodRef(NS, plot.podName())));
+        assertThat(provider.route(plot, fruit))
+            .isEqualTo(new RouteConnectionDetails.Pod(NS, plot.podName(), "vscode", "/w"));
     }
 
     @Test

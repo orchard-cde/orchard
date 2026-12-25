@@ -1,8 +1,8 @@
 package dev.orchard.api.service;
 
-import dev.orchard.api.dto.RouteConnectionDetails.Container;
-import dev.orchard.api.dto.RouteConnectionDetails.Pod;
-import dev.orchard.api.dto.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
@@ -24,8 +24,6 @@ import dev.orchard.core.model.SshPublicKey;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.core.model.VmSpec;
 import dev.orchard.core.model.PodPlot;
-import dev.orchard.vine.PodRef;
-import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.nursery.container.ContainerGroveProvider;
@@ -72,7 +70,12 @@ class GatewayGroveServiceTest {
 
     private static ContainerGroveProvider containerProvider(String engineUrl) {
         ContainerGroveProvider provider = mock(ContainerGroveProvider.class);
-        lenient().when(provider.containerAccess(any())).thenReturn(new ContainerAccess.Engine(engineUrl));
+        lenient().when(provider.route(any(), any())).thenAnswer(call -> {
+            EngineContainerPlot plot = call.getArgument(0);
+            Fruit fruit = call.getArgument(1);
+            return new Container(plot.runtime(), fruit.containerId(), fruit.remoteUser(), fruit.workspaceFolder(),
+                engineUrl);
+        });
         return provider;
     }
 
@@ -176,16 +179,16 @@ class GatewayGroveServiceTest {
     }
 
     @Test
-    void podRouteCarriesThePodAndTheFruitsUserAndFolder() {
+    void podRouteIsTheProvidersOwn() {
         UUID providerId = UUID.randomUUID();
         PodPlot plot = new PodPlot(UUID.randomUUID(), UUID.randomUUID(), providerId, "grove-1", PlotState.ROOTED,
             Instant.now(), Instant.now(), Path.of("/workspaces/p"),
             new ContainerSpec(2, 2048), null, "groves", "grove-1", 20);
         GroveProvider kubernetes = mock(GroveProvider.class);
-        when(kubernetes.containerAccess(plot)).thenReturn(new ContainerAccess.Pod(new PodRef("groves", "grove-1")));
+        Fruit ripe = fruit(FruitState.RIPE, "groves/grove-1", "vscode", "/w");
+        when(kubernetes.route(plot, ripe)).thenReturn(new Pod("groves", "grove-1", "vscode", "/w"));
         when(registry.provider(providerId)).thenReturn(kubernetes);
-        Grove grove = groveWith(GroveState.FLOURISHING, plot)
-            .withFruits(List.of(fruit(FruitState.RIPE, "groves/grove-1", "vscode", "/w")));
+        Grove grove = groveWith(GroveState.FLOURISHING, plot).withFruits(List.of(ripe));
         when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
 
         var route = service.resolveRoute(grove.id()).orElseThrow();

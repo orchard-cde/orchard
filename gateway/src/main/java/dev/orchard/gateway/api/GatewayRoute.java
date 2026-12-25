@@ -1,6 +1,8 @@
 package dev.orchard.gateway.api;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import dev.orchard.core.model.RouteConnectionDetails;
+import dev.orchard.core.model.RouteConnectionDetails.Kind;
 import tools.jackson.core.JsonParser;
 import tools.jackson.databind.DeserializationContext;
 import tools.jackson.databind.JsonNode;
@@ -24,7 +26,7 @@ public record GatewayRoute(
 ) {
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    private record Header(UUID groveId, UUID cultivatorId, String state, RouteKind kind) {}
+    private record Header(UUID groveId, UUID cultivatorId, String state, Kind kind) {}
 
     static final class Deserializer extends ValueDeserializer<GatewayRoute> {
 
@@ -32,9 +34,9 @@ public record GatewayRoute(
         public GatewayRoute deserialize(JsonParser parser, DeserializationContext context) {
             JsonNode route = context.readTree(parser);
             Header header = context.readTreeAsValue(route, Header.class);
-            RouteKind kind = header.kind() == null ? RouteKind.VM : header.kind();
+            Kind kind = header.kind() == null ? Kind.VM : header.kind();
             return new GatewayRoute(header.groveId(), header.cultivatorId(), header.state(),
-                    context.readTreeAsValue(route, kind.detailsType()));
+                    context.readTreeAsValue(route, kind.type()));
         }
     }
 }

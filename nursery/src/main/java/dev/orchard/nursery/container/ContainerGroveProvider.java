@@ -3,12 +3,13 @@ package dev.orchard.nursery.container;
 import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
+import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.core.model.RouteConnectionDetails;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.nursery.AbstractGroveProvider;
-import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ContainerCommandRunner;
@@ -53,9 +54,9 @@ public class ContainerGroveProvider extends AbstractGroveProvider<EngineContaine
     }
 
     @Override
-    public ContainerAccess containerAccess(Plot plot) {
-        narrow(plot);
-        return new ContainerAccess.Engine(config.engineUrl());
+    public RouteConnectionDetails route(Plot plot, Fruit fruit) {
+        return new RouteConnectionDetails.Container(narrow(plot).runtime(), fruit.containerId(),
+            fruit.remoteUser(), fruit.workspaceFolder(), config.engineUrl());
     }
 
     @Override

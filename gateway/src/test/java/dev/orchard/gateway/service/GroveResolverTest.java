@@ -1,6 +1,6 @@
 package dev.orchard.gateway.service;
 
-import dev.orchard.gateway.api.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.gateway.api.GatewayRoute;
 import dev.orchard.gateway.api.TrellisApiClient;
 import org.junit.jupiter.api.Test;

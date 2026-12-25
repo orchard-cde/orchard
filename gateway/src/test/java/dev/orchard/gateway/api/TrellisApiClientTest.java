@@ -1,9 +1,9 @@
 package dev.orchard.gateway.api;
 
-import dev.orchard.gateway.api.RouteConnectionDetails.Vm;
-import dev.orchard.gateway.api.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.core.model.ContainerRuntime;
-import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.gateway.auth.FenceTokenClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -154,6 +154,7 @@ class TrellisApiClientTest {
 
         assertThat(route.details()).isEqualTo(
                 new Pod("groves", "grove-1", "vscode", "/workspaces/p"));
+        assertThat(((Pod) route.details()).containerId()).isEqualTo("groves/grove-1");
     }
 
     @Test

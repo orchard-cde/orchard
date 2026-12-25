@@ -1,8 +1,8 @@
 package dev.orchard.api.controller;
 
-import dev.orchard.api.dto.RouteConnectionDetails.Pod;
-import dev.orchard.api.dto.RouteConnectionDetails.Vm;
-import dev.orchard.api.dto.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.api.dto.GatewayGroveResponse;
 import dev.orchard.api.dto.GatewayKeyResponse;
 import dev.orchard.api.service.GatewayGroveService;

@@ -2,23 +2,18 @@ package dev.orchard.api.service;
 
 import dev.orchard.api.dto.GatewayGroveResponse;
 import dev.orchard.api.dto.GatewayKeyResponse;
-import dev.orchard.api.dto.RouteConnectionDetails;
-import dev.orchard.api.dto.RouteConnectionDetails.Container;
-import dev.orchard.api.dto.RouteConnectionDetails.Pod;
-import dev.orchard.api.dto.RouteConnectionDetails.Vm;
 import dev.orchard.trellis.config.GatewayAddress;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.Cultivator;
-import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.Fruit;
+import dev.orchard.core.model.RouteConnectionDetails;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.core.model.Grove;
 import dev.orchard.core.model.FruitState;
 import dev.orchard.core.model.GroveState;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.VmPlot;
-import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.ProviderInstanceRegistry;
-import dev.orchard.vine.PodRef;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -126,13 +121,7 @@ public class GatewayGroveService {
             || fruit.state() != FruitState.RIPE || fruit.containerId() == null) {
             return Optional.empty();
         }
-        RouteConnectionDetails details = switch (registry.provider(container.providerId()).containerAccess(container)) {
-            case ContainerAccess.Engine(String engineUrl) -> new Container(((EngineContainerPlot) container).runtime(),
-                fruit.containerId(), fruit.remoteUser(), fruit.workspaceFolder(), engineUrl);
-            case ContainerAccess.Pod(PodRef pod) -> new Pod(pod.namespace(), pod.name(),
-                fruit.remoteUser(), fruit.workspaceFolder());
-        };
-        return Optional.of(response(grove, details));
+        return Optional.of(response(grove, registry.provider(container.providerId()).route(container, fruit)));
     }
 
     private static GatewayGroveResponse response(Grove grove, RouteConnectionDetails details) {

@@ -1,6 +1,6 @@
 package dev.orchard.gateway.auth;
 
-import dev.orchard.gateway.api.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.core.model.SshPublicKey;
 import dev.orchard.gateway.api.GatewayKey;
 import dev.orchard.gateway.api.GatewayRoute;

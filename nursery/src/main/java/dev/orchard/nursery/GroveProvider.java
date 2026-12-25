@@ -8,6 +8,7 @@ import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.PlotSizes;
 import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.core.model.RouteConnectionDetails;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ExecTarget;
@@ -79,12 +80,12 @@ public interface GroveProvider {
     }
 
     /**
-     * How a client outside this provider reaches the engine of a container grove.
+     * How a client outside this provider reaches the fruit of a container grove.
      *
      * @throws UnsupportedOperationException if this provider's groves are not containers
      */
-    default ContainerAccess containerAccess(Plot plot) {
-        throw new UnsupportedOperationException(type() + " groves have no container access");
+    default RouteConnectionDetails route(Plot plot, Fruit fruit) {
+        throw new UnsupportedOperationException(type() + " groves have no container route");
     }
 
     /**

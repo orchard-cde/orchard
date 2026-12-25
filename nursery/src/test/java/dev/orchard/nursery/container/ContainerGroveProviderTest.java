@@ -4,10 +4,13 @@ import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
+import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.core.model.RouteConnectionDetails;
+import dev.orchard.core.model.Seed;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.ContainerCommandRunner;
@@ -88,6 +91,20 @@ class ContainerGroveProviderTest {
 
         assertThatThrownBy(() -> provider.water(pod))
             .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("PodPlot");
+    }
+
+    @Test
+    void theRouteCarriesThePlotsRuntimeTheFruitsContainerAndTheConfiguredEngine() {
+        var remote = new ContainerGroveProvider(UUID.randomUUID(), "remote",
+            new ContainerConfig(root, "tcp://engine:2375", null), mock(FruitGrower.class), local);
+        ContainerPlot plot = planted(PlotState.ROOTED);
+        Fruit fruit = Fruit.bud(plot.groveId(), plot.id(), Seed.devcontainer().name("f").image("ubuntu").build())
+            .withContainerDetails("c0ffee", List.of())
+            .withRemoteEnv("/w", "vscode");
+
+        assertThat(remote.route(plot, fruit)).isEqualTo(new RouteConnectionDetails.Container(
+            ContainerRuntime.DOCKER, "c0ffee", "vscode", "/w", "tcp://engine:2375"));
+        remote.close();
     }
 
     @Test

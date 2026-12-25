@@ -1,7 +1,7 @@
 package dev.orchard.gateway.relay;
 
 import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import org.apache.sshd.client.channel.ClientChannel;
 import org.apache.sshd.client.channel.ClientChannelEvent;

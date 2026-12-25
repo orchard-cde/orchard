@@ -1,8 +1,8 @@
 package dev.orchard.gateway.relay;
 
-import dev.orchard.gateway.api.RouteConnectionDetails.Vm;
-import dev.orchard.gateway.api.RouteConnectionDetails.Container;
-import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
 import dev.orchard.gateway.auth.KeyAuthenticator;

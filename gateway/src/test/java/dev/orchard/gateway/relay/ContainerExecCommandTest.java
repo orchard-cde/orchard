@@ -1,6 +1,6 @@
 package dev.orchard.gateway.relay;
 
-import dev.orchard.gateway.api.RouteConnectionDetails.Container;
+import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
 import org.apache.sshd.server.Environment;

@@ -1,6 +1,6 @@
 package dev.orchard.gateway.relay;
 
-import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.gateway.api.GatewayRoute;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;

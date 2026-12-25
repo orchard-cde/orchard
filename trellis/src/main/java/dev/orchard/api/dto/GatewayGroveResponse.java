@@ -1,10 +1,8 @@
 package dev.orchard.api.dto;
 
-import com.fasterxml.jackson.annotation.JsonAnyGetter;
-import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import dev.orchard.core.model.RouteConnectionDetails;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -15,14 +13,6 @@ public record GatewayGroveResponse(
     UUID groveId,
     UUID cultivatorId,
     String state,
-    @JsonIgnore RouteConnectionDetails details
+    @JsonUnwrapped RouteConnectionDetails details
 ) {
-
-    @JsonAnyGetter
-    Map<String, Object> flatDetails() {
-        Map<String, Object> flat = new LinkedHashMap<>();
-        flat.put("kind", details.kind());
-        flat.putAll(details.fields());
-        return flat;
-    }
 }

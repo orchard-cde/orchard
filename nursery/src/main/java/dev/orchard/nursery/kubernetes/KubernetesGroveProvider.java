@@ -12,11 +12,11 @@ import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.core.model.RouteConnectionDetails;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.harvest.ComposeParser;
 import dev.orchard.harvest.DevcontainerParser;
 import dev.orchard.nursery.AbstractGroveProvider;
-import dev.orchard.nursery.ContainerAccess;
 import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.vine.CommandRunner;
@@ -649,8 +649,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     @Override
-    public ContainerAccess containerAccess(Plot plot) {
-        return new ContainerAccess.Pod(refOf(narrow(plot)));
+    public RouteConnectionDetails route(Plot plot, Fruit fruit) {
+        PodPlot pod = narrow(plot);
+        return new RouteConnectionDetails.Pod(pod.namespace(), pod.podName(),
+            fruit.remoteUser(), fruit.workspaceFolder());
     }
 
     @Override
