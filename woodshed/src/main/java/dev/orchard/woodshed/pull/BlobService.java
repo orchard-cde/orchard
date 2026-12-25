@@ -7,6 +7,7 @@ import dev.orchard.woodshed.upstream.UpstreamResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -28,6 +29,7 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,13 +50,16 @@ public class BlobService {
     private static final int BAD_GATEWAY = 502;
     /** One range only: several would be answered as multipart, and anything else is not worth forwarding. */
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d{0,18})-(\\d{0,18})");
-    private static final Pattern CONTENT_RANGE = Pattern.compile("bytes 0-(\\d{1,18})/(\\d{1,18})");
+    private static final Pattern CONTENT_RANGE = Pattern.compile("bytes (\\d{1,18})-(\\d{1,18})/(\\d{1,18}|\\*)");
+    /** What a download must receive in each {@link MinimumProgressInputStream#WINDOW}. */
+    private static final int MINIMUM_PROGRESS = 64 * 1024;
     private static final Logger log = LoggerFactory.getLogger(BlobService.class);
 
     private final UpstreamClient upstreams;
     private final BlobStore store;
     private final ServedBytes served;
     private final Clock clock;
+    private final Executor downloader;
     private final Map<Digest, BlobDownload> downloads = new ConcurrentHashMap<>();
     private final Map<Digest, Instant> abortedUntil = new ConcurrentHashMap<>();
     /** Digests that could not be written, which are proxied from then on. */
@@ -66,11 +71,18 @@ public class BlobService {
                 }
             }));
 
+    @Autowired
     public BlobService(UpstreamClient upstreams, BlobStore store, ServedBytes served, ObjectProvider<Clock> clock) {
+        this(upstreams, store, served, clock.getIfAvailable(Clock::systemUTC),
+                task -> Thread.ofVirtual().name("blob-download").start(task));
+    }
+
+    BlobService(UpstreamClient upstreams, BlobStore store, ServedBytes served, Clock clock, Executor downloader) {
+        this.downloader = downloader;
         this.upstreams = upstreams;
         this.store = store;
         this.served = served;
-        this.clock = clock.getIfAvailable(Clock::systemUTC);
+        this.clock = clock;
     }
 
     public sealed interface Result {
@@ -154,7 +166,7 @@ public class BlobService {
             }
             boolean leader = started[0] != null;
             if (leader) {
-                Thread.ofVirtual().name("blob-" + digest.hex()).start(() -> run(digest, download));
+                start(digest, download);
             }
             BlobDownload.Phase phase = download.awaitStart();
             if (phase == BlobDownload.Phase.REFUSED) {
@@ -171,6 +183,23 @@ public class BlobService {
                         : forward(source, digest, false, null);
             }
             return new Result.Content(200, download.length(), null, tail(source.upstream(), digest, download));
+        }
+    }
+
+    /** If no thread can be had, nobody is left waiting on a download that will never run. */
+    private void start(Digest digest, BlobDownload download) {
+        boolean running = false;
+        try {
+            downloader.execute(() -> run(digest, download));
+            running = true;
+        } finally {
+            if (!running) {
+                downloads.remove(digest, download);
+                download.end();
+                // The downloading thread's reference and the caller's.
+                download.release();
+                download.release();
+            }
         }
     }
 
@@ -196,31 +225,35 @@ public class BlobService {
             download.refused(failure(response));
             return;
         }
-        OptionalLong length = contentLength(response);
         Path temp = null;
         OutputStream out = null;
-        FileChannel reader = null;
-        try {
-            if (store.usableSpace() - FREE_SPACE_TO_KEEP >= length.orElse(0)) {
-                temp = store.newTempFile();
-                out = store.write(temp);
-                reader = FileChannel.open(temp);
-            }
-        } catch (IOException e) {
-            log.warn("Cannot store {}, proxying it", digest, e);
-        }
-        if (reader == null) {
-            closeAndDelete(out, temp);
-            downloads.remove(digest, download);
-            download.proxy(response);
-            return;
-        }
+        boolean handedOver = false;
         boolean committed = false;
-        try (response) {
+        // The response, temp file and stream are released here however this ends, unless handed over.
+        try {
+            OptionalLong length = contentLength(response);
+            FileChannel reader = null;
+            try {
+                if (store.usableSpace() - FREE_SPACE_TO_KEEP >= length.orElse(0)) {
+                    temp = store.newTempFile();
+                    out = store.write(temp);
+                    reader = FileChannel.open(temp);
+                }
+            } catch (IOException e) {
+                log.warn("Cannot store {}, proxying it", digest, e);
+            }
+            if (reader == null) {
+                closeAndDelete(out, temp);
+                downloads.remove(digest, download);
+                download.proxy(response);
+                handedOver = true;
+                return;
+            }
             download.streaming(reader, length);
+            InputStream body = timed(response, length);
             MessageDigest sha = sha256();
             byte[] buffer = new byte[CHUNK];
-            for (int read; (read = response.body().read(buffer)) >= 0; ) {
+            for (int read; (read = body.read(buffer)) >= 0; ) {
                 try {
                     out.write(buffer, 0, read);
                 } catch (IOException e) {
@@ -244,8 +277,11 @@ public class BlobService {
             }
         } finally {
             // Before any client learns the outcome, so that a failure leaves nothing behind.
-            if (!committed) {
-                closeAndDelete(out, temp);
+            if (!handedOver) {
+                if (!committed) {
+                    closeAndDelete(out, temp);
+                }
+                close(response.body());
             }
         }
         downloads.remove(digest, download);
@@ -347,10 +383,15 @@ public class BlobService {
             close(response.body());
             return failure(response);
         }
-        // A part cannot be checked against the digest, but a "part" that is the whole blob can.
-        boolean whole = contentRange == null || covers(contentRange);
+        // A part cannot be checked against the digest, so only what is provably a part goes unchecked.
+        boolean verify = contentRange == null || !isPart(contentRange);
+        // What may or may not be the whole blob is only of use to a client that asked for the whole.
+        if (contentRange != null && verify && !covers(contentRange) && !range.isEverything()) {
+            close(response.body());
+            return new Result.Failed(BAD_GATEWAY, null);
+        }
         OptionalLong length = contentLength(response);
-        Body body = copy(source.upstream(), digest, response.body(), Long.MAX_VALUE, false, whole, null);
+        Body body = copy(source.upstream(), digest, timed(response, length), Long.MAX_VALUE, false, verify, null);
         return new Result.Content(response.status(), length, contentRange, body);
     }
 
@@ -396,7 +437,7 @@ public class BlobService {
                 if ((limit != Long.MAX_VALUE && remaining > 0) || (verify && !matches(sha, digest))) {
                     log.warn("Content of {} is incomplete or does not match", digest);
                     if (discard != null) {
-                        Files.deleteIfExists(discard);
+                        delete(discard);
                     }
                     throw abort(digest);
                 }
@@ -437,9 +478,34 @@ public class BlobService {
         return response.headers().firstValueAsLong("Content-Length");
     }
 
+    /** Whether the header shows that bytes of the blob are missing from the response. */
+    private static boolean isPart(String contentRange) {
+        Matcher matcher = parse(contentRange);
+        return matcher != null && !covers(contentRange)
+                && (Long.parseLong(matcher.group(1)) > 0 || !matcher.group(3).equals("*"));
+    }
+
+    /** Whether the header shows that the response is the whole blob. */
     private static boolean covers(String contentRange) {
+        Matcher matcher = parse(contentRange);
+        return matcher != null && !matcher.group(3).equals("*") && Long.parseLong(matcher.group(1)) == 0
+                && Long.parseLong(matcher.group(2)) + 1 == Long.parseLong(matcher.group(3));
+    }
+
+    /** Null unless the header is a well-formed, self-consistent Content-Range. */
+    private static Matcher parse(String contentRange) {
         Matcher matcher = CONTENT_RANGE.matcher(contentRange);
-        return matcher.matches() && Long.parseLong(matcher.group(1)) + 1 == Long.parseLong(matcher.group(2));
+        if (!matcher.matches()) {
+            return null;
+        }
+        long first = Long.parseLong(matcher.group(1));
+        long last = Long.parseLong(matcher.group(2));
+        boolean inside = matcher.group(3).equals("*") || last < Long.parseLong(matcher.group(3));
+        return first <= last && inside ? matcher : null;
+    }
+
+    private InputStream timed(UpstreamResponse response, OptionalLong length) {
+        return new MinimumProgressInputStream(response.body(), clock, MINIMUM_PROGRESS, length);
     }
 
     private static MessageDigest sha256() {
@@ -459,11 +525,16 @@ public class BlobService {
             close(out);
         }
         if (temp != null) {
-            try {
-                Files.deleteIfExists(temp);
-            } catch (IOException e) {
-                log.warn("Cannot delete {}", temp, e);
-            }
+            delete(temp);
+        }
+    }
+
+    /** Never throws: the caller has a failure of its own to report. */
+    private static void delete(Path file) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException e) {
+            log.warn("Cannot delete {}", file, e);
         }
     }
 
@@ -489,6 +560,11 @@ public class BlobService {
             boolean empty = first == null && last == null;
             boolean reversed = first != null && last != null && first > last;
             return empty || reversed ? null : new ByteRange(first, last);
+        }
+
+        /** Whether this asks for the whole blob, however long it is. */
+        boolean isEverything() {
+            return first != null && first == 0 && last == null;
         }
 
         String header() {

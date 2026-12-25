@@ -41,6 +41,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -57,6 +58,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assumptions.assumeThat;
 
 @Timeout(60)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -120,12 +122,16 @@ class BlobEndpointTest {
 
         private volatile Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
-        void advance(Duration duration) {
+        /** Added on every reading, so that whatever is timed appears to take this long. */
+        volatile Duration step = Duration.ZERO;
+
+        synchronized void advance(Duration duration) {
             now = now.plus(duration);
         }
 
         @Override
-        public Instant instant() {
+        public synchronized Instant instant() {
+            now = now.plus(step);
             return now;
         }
 
@@ -146,6 +152,7 @@ class BlobEndpointTest {
         volatile long usableSpace;
         volatile int failWritesAfter;
         volatile boolean failCommit;
+        volatile boolean breakOpen;
 
         ControllableStore(BlobStore delegate) {
             this.delegate = delegate;
@@ -156,6 +163,7 @@ class BlobEndpointTest {
             usableSpace = 100 * GIB;
             failWritesAfter = Integer.MAX_VALUE;
             failCommit = false;
+            breakOpen = false;
         }
 
         @Override
@@ -170,6 +178,9 @@ class BlobEndpointTest {
 
         @Override
         public OutputStream write(Path temp) throws IOException {
+            if (breakOpen) {
+                throw new IllegalStateException("scripted bug in the store");
+            }
             int limit = failWritesAfter;
             return new FilterOutputStream(delegate.write(temp)) {
                 private long written;
@@ -224,6 +235,7 @@ class BlobEndpointTest {
     @BeforeEach
     void resetStore() {
         store.reset();
+        clock.step = Duration.ZERO;
     }
 
     @Test
@@ -560,6 +572,109 @@ class BlobEndpointTest {
         assertThatThrownBy(() -> get(blob.url("library/a"), "bytes=0-")).isInstanceOf(IOException.class);
 
         assertNothingStored(blob);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"bytes 0-307199/*", "bytes nonsense", "bytes 5-4/10"})
+    void range_206ThatMayBeTheWholeBlob_isVerified(String contentRange) throws Exception {
+        Blob blob = blob("maybe-whole " + contentRange, SIZE);
+        REGISTRY.stub(blob.path("library/a"),
+                Reply.status(206).withBody(blob.bytes).corrupted().withHeader("Content-Range", contentRange));
+
+        assertThatThrownBy(() -> get(blob.url("library/a"), "bytes=0-")).isInstanceOf(IOException.class);
+
+        assertNothingStored(blob);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"bytes=10-|bytes nonsense", "bytes=0-99|bytes 0-99/*", "bytes=-100|bytes 0-99/*"})
+    void range_206ThatCannotBeToldFromTheWhole_is502ForAPartialRequest(String scenario) throws Exception {
+        String[] parts = scenario.split("\\|");
+        Blob blob = blob("unprovable " + scenario, SIZE);
+        REGISTRY.stub(blob.path("library/a"), Reply.status(206)
+                .withBody(java.util.Arrays.copyOf(blob.bytes, 100)).withHeader("Content-Range", parts[1]));
+
+        assertThat(get(blob.url("library/a"), parts[0]).statusCode()).isEqualTo(502);
+    }
+
+    @Test
+    void range_206StartingPastTheFirstByte_passesThroughEvenWithoutATotal() throws Exception {
+        Blob blob = blob("open-total", SIZE);
+        byte[] part = java.util.Arrays.copyOfRange(blob.bytes, 10, 110);
+        REGISTRY.stub(blob.path("library/a"),
+                Reply.status(206).withBody(part).withHeader("Content-Range", "bytes 10-109/*"));
+
+        var response = get(blob.url("library/a"), "bytes=10-109");
+
+        assertThat(response.statusCode()).isEqualTo(206);
+        assertThat(response.body()).isEqualTo(part);
+    }
+
+    @Test
+    void bugWhileOpeningTheTempFile_leavesNothingBehind() throws Exception {
+        Blob blob = blob("broken-open", SIZE);
+        REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes));
+        store.breakOpen = true;
+
+        assertThat(get(blob.url("library/a")).statusCode()).isEqualTo(502);
+
+        assertNothingStored(blob);
+    }
+
+    @Test
+    void rottenBlobThatCannotBeDeleted_stillOpensTheWindow() throws Exception {
+        Blob blob = blob("undeletable", SIZE);
+        REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes));
+        get(blob.url("library/a"));
+        byte[] rotten = blob.bytes.clone();
+        rotten[0] ^= 1;
+        Files.write(stored(blob), rotten);
+        Path directory = stored(blob).getParent();
+        var permissions = Files.getPosixFilePermissions(directory);
+        Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-xr-xr-x"));
+        try {
+            assumeThat(Files.isWritable(directory)).isFalse();
+
+            assertTruncated(blob.url("library/a"), SIZE);
+
+            assertThat(get(blob.url("library/a")).statusCode()).isEqualTo(500);
+        } finally {
+            Files.setPosixFilePermissions(directory, permissions);
+            Files.delete(stored(blob));
+        }
+    }
+
+    /** Stored, proxied for lack of space, and passed through as a range. */
+    @ParameterizedTest
+    @ValueSource(strings = {"store", "proxy", "range"})
+    void trickledBlob_failsLikeAnyOtherUpstreamFailure(String path) throws Exception {
+        Blob blob = blob("trickle-" + path, 100);
+        Reply reply = path.equals("range")
+                ? Reply.status(206).withBody(blob.bytes).withHeader("Content-Range", "bytes 10-109/1000")
+                : Reply.ok(blob.bytes);
+        REGISTRY.stub(blob.path("library/a"), reply.trickled(Duration.ofMillis(20)));
+        store.usableSpace = path.equals("proxy") ? 0 : 100 * GIB;
+        // Every read of upstream now seems to take 31 s: each gap is allowed, the rate is not.
+        clock.step = Duration.ofSeconds(31);
+
+        String range = path.equals("range") ? "bytes=10-" : "none";
+        assertThatThrownBy(() -> get(blob.url("library/a"), range)).isInstanceOf(IOException.class);
+
+        clock.step = Duration.ZERO;
+        assertThat(get(blob.url("library/a")).statusCode()).isEqualTo(500);
+        assertNothingStored(blob);
+    }
+
+    @Test
+    void trickledManifest_givesUpAfter60s() throws Exception {
+        byte[] body = "{\"schemaVersion\":2,\"trickled\":true}".getBytes(StandardCharsets.UTF_8);
+        REGISTRY.stub("/v2/library/trickle/manifests/latest", Reply.ok(body)
+                .withHeader("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+                .withHeader("Docker-Content-Digest", Digest.of(body).toString())
+                .trickled(Duration.ofMillis(20)));
+        clock.step = Duration.ofSeconds(31);
+
+        assertThat(get("/v2/library/trickle/manifests/latest").statusCode()).isEqualTo(502);
     }
 
     @Test
