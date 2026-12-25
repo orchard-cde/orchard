@@ -1,4 +1,4 @@
-package dev.orchard.woodshed.pull;
+package dev.orchard.woodshed.upstream;
 
 import org.junit.jupiter.api.Test;
 

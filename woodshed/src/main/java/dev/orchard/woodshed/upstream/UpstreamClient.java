@@ -1,6 +1,7 @@
 package dev.orchard.woodshed.upstream;
 
 import dev.orchard.woodshed.config.WoodshedProperties;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
@@ -61,9 +62,13 @@ public class UpstreamClient implements AutoCloseable {
     private final Map<CacheKey, String> scopes = boundedCache();
     private final Map<CacheKey, Token> tokens = boundedCache();
 
-    @Autowired
     public UpstreamClient(WoodshedProperties properties) {
         this(properties, Clock.systemUTC());
+    }
+
+    @Autowired
+    public UpstreamClient(WoodshedProperties properties, ObjectProvider<Clock> clock) {
+        this(properties, clock.getIfAvailable(Clock::systemUTC));
     }
 
     UpstreamClient(WoodshedProperties properties, Clock clock) {
@@ -258,7 +263,10 @@ public class UpstreamClient implements AutoCloseable {
             if (status != 200) {
                 throw new UnusableResponseException("Token request to " + uri.getHost() + " returned " + status);
             }
-            JsonNode body = json.readTree(response.body().readNBytes(MAX_TOKEN_BYTES));
+            // One window for the whole body, so that a trickling token endpoint cannot hold the request.
+            byte[] answer = new MinimumProgressInputStream(response.body(), clock, Long.MAX_VALUE,
+                    response.headers().firstValueAsLong("Content-Length")).readNBytes(MAX_TOKEN_BYTES);
+            JsonNode body = json.readTree(answer);
             String value = body.path("token").asString("");
             if (value.isEmpty()) {
                 value = body.path("access_token").asString("");

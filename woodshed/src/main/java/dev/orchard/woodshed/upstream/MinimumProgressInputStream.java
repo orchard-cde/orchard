@@ -1,4 +1,4 @@
-package dev.orchard.woodshed.pull;
+package dev.orchard.woodshed.upstream;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,9 +16,9 @@ import java.util.OptionalLong;
  * Only time spent inside a read counts, so a slow consumer is not held against upstream. Checked as each read
  * returns; the idle-read timeout bounds a read that does not.
  */
-final class MinimumProgressInputStream extends InputStream {
+public final class MinimumProgressInputStream extends InputStream {
 
-    static final Duration WINDOW = Duration.ofSeconds(60);
+    public static final Duration WINDOW = Duration.ofSeconds(60);
 
     private final InputStream in;
     private final Clock clock;
@@ -34,7 +34,7 @@ final class MinimumProgressInputStream extends InputStream {
      * @param required bytes each window must bring; {@link Long#MAX_VALUE} limits the whole body to one window
      * @param length the declared length of the body, if any
      */
-    MinimumProgressInputStream(InputStream in, Clock clock, long required, OptionalLong length) {
+    public MinimumProgressInputStream(InputStream in, Clock clock, long required, OptionalLong length) {
         this.in = in;
         this.clock = clock;
         this.required = required;

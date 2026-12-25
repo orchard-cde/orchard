@@ -2,6 +2,7 @@ package dev.orchard.woodshed.pull;
 
 import dev.orchard.woodshed.store.BlobStore;
 import dev.orchard.woodshed.store.Digest;
+import dev.orchard.woodshed.upstream.MinimumProgressInputStream;
 import dev.orchard.woodshed.upstream.UpstreamClient;
 import dev.orchard.woodshed.upstream.UpstreamResponse;
 import org.slf4j.Logger;

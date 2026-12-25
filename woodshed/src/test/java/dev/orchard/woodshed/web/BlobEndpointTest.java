@@ -678,6 +678,26 @@ class BlobEndpointTest {
     }
 
     @Test
+    void trickledTokenResponse_stillServesTheCachedTag() throws Exception {
+        byte[] body = "{\"schemaVersion\":2,\"token\":true}".getBytes(StandardCharsets.UTF_8);
+        String manifest = "/v2/library/slow-token/manifests/latest";
+        REGISTRY.stub(manifest, Reply.ok(body)
+                .withHeader("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+                .withHeader("Docker-Content-Digest", Digest.of(body).toString()));
+        assertThat(get(manifest).statusCode()).isEqualTo(200);
+        REGISTRY.stub(manifest, Reply.bearerChallenge(REGISTRY.url() + "/slow-token", "fake",
+                "repository:library/slow-token:pull"));
+        REGISTRY.stub("/slow-token", Reply.ok("{\"token\":\"t\",\"padding\":\"" + "x".repeat(80) + "\"}")
+                .trickled(Duration.ofMillis(20)));
+        clock.step = Duration.ofSeconds(31);
+
+        var response = get(manifest);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(body);
+    }
+
+    @Test
     void insufficientSpace_proxiesWithoutStoring() throws Exception {
         Blob blob = blob("space", SIZE);
         REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes));

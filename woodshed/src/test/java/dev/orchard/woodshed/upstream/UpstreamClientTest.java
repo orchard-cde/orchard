@@ -67,6 +67,18 @@ class UpstreamClientTest {
         return get(Map.of());
     }
 
+    @Test
+    void exchange_trickledTokenBody_givesUpAfter60s_asATransportTimeout() {
+        requireToken("t");
+        registry.stub("/token", Reply.ok("{\"token\":\"t\",\"padding\":\"" + "x".repeat(80) + "\"}")
+                .trickled(Duration.ofMillis(20)));
+        // Every read now seems to take 31 s.
+        clock.step = Duration.ofSeconds(31);
+
+        // Not an UnusableResponseException: a cached tag may still stand in.
+        assertThatThrownBy(this::status).isExactlyInstanceOf(HttpTimeoutException.class);
+    }
+
     private String fetch() throws IOException, InterruptedException {
         try (UpstreamResponse response = get()) {
             assertThat(response.status()).isEqualTo(200);
@@ -467,6 +479,9 @@ class UpstreamClientTest {
 
     private static final class MutableClock extends Clock {
 
+        /** Added on every reading, so that whatever is timed appears to take this long. */
+        private volatile Duration step = Duration.ZERO;
+
         private volatile Instant now = Instant.parse("2026-01-01T00:00:00Z");
 
         void advance(Duration by) {
@@ -475,6 +490,7 @@ class UpstreamClientTest {
 
         @Override
         public Instant instant() {
+            now = now.plus(step);
             return now;
         }
 
