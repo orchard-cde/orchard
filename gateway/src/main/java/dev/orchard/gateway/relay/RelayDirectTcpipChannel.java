@@ -61,13 +61,10 @@ public class RelayDirectTcpipChannel extends AbstractServerChannel {
 
             ServerSession serverSession = (ServerSession) getSession();
             GatewayRoute route = serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY);
-            if (route == null) {
-                throw new IllegalStateException("the session has no route");
-            }
             Vm vm = switch (route.details()) {
                 case Vm details -> details;
-                case Container _, Pod _ ->
-                        throw new UnsupportedOperationException("port forwarding is not available for container groves");
+                case Container _, Pod _ -> throw new UnsupportedOperationException(
+                        "port forwarding is not available for container and pod groves");
             };
             ClientSession client = relay.relaySession(serverSession, vm);
             // ChannelDirectTcpip's constructor takes only (SshdSocketAddress, SshdSocketAddress)

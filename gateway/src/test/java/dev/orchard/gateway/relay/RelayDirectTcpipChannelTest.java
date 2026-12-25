@@ -120,7 +120,7 @@ class RelayDirectTcpipChannelTest {
 
         assertThat(result.isOpened()).isFalse();
         assertThat(result.getException())
-                .hasMessage("port forwarding is not available for container groves");
+                .hasMessage("port forwarding is not available for container and pod groves");
         verifyNoInteractions(relay);
     }
 
@@ -134,7 +134,7 @@ class RelayDirectTcpipChannelTest {
 
         OpenFuture result = invokeDoInit(channel, "localhost", 8080, "127.0.0.1", 54321);
 
-        assertThat(result.getException()).hasMessage("port forwarding is not available for container groves");
+        assertThat(result.getException()).hasMessage("port forwarding is not available for container and pod groves");
         verifyNoInteractions(relay);
     }
 
