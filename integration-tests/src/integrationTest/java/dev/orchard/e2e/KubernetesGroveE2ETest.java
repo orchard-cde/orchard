@@ -14,6 +14,8 @@ import io.kubernetes.client.openapi.models.V1Namespace;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
 import io.kubernetes.client.openapi.models.V1PodSpec;
 import io.kubernetes.client.openapi.models.V1Probe;
+import io.kubernetes.client.openapi.models.V1SeccompProfile;
+import io.kubernetes.client.openapi.models.V1SecurityContext;
 import io.kubernetes.client.openapi.models.V1Service;
 import io.kubernetes.client.openapi.models.V1ServicePort;
 import io.kubernetes.client.openapi.models.V1ServiceSpec;
@@ -85,6 +87,7 @@ import java.util.concurrent.TimeUnit;
 import static dev.orchard.e2e.E2ETestConstants.E2E_SECRET_NAME;
 import static dev.orchard.e2e.E2ETestConstants.GROVE_CLEARED_TIMEOUT;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 /**
@@ -92,9 +95,9 @@ import static org.awaitility.Awaitility.await;
  * real gateway process that authenticates to a real fence. Trellis runs with OAuth2 off, so the
  * gateway's service token is fetched and sent but not validated.
  *
- * <p>The test makes the namespaces with the Pod Security levels the provider needs, and serves the
- * fixture repository ({@code resources/kubernetes-fixture}) from a pod in the cluster. No pod the
- * provider creates may be privileged.
+ * <p>The test makes the grove namespace with the labels the provider needs, for the admission policy the
+ * setup script applies, and serves the fixture repository ({@code resources/kubernetes-fixture}) from a
+ * pod in the cluster. No pod the provider creates may be privileged.
  */
 @SpringBootTest(
     classes = OrchardApplication.class,
@@ -149,9 +152,10 @@ class KubernetesGroveE2ETest {
     @BeforeAll
     static void prepareCluster() throws Exception {
         try (var cluster = new Cluster()) {
-            cluster.namespace(KubernetesPrerequisiteExtension.NAMESPACE, "baseline");
-            // Rootless BuildKit needs seccomp and AppArmor unconfined, which only this level admits.
-            cluster.namespace(KubernetesPrerequisiteExtension.BUILD_NAMESPACE, "privileged");
+            // Rootless BuildKit needs seccomp and AppArmor unconfined, which only this level admits; the
+            // admission policy holds the namespace to baseline but for that.
+            cluster.namespace(KubernetesPrerequisiteExtension.NAMESPACE, Map.of(
+                "pod-security.kubernetes.io/enforce", "privileged", "orchard.dev/groves", "true"));
             cluster.serveFixture();
         }
     }
@@ -196,7 +200,7 @@ class KubernetesGroveE2ETest {
             } finally {
                 groves.deleteSecretQuietly(E2E_SECRET_NAME);
             }
-            watch.assertNonePrivileged("build", "unpack", "grove");
+            watch.assertNonePrivileged("plant", "grove");
         }
         assertThat(output.getAll()).as("trellis log: injection logged, value absent")
             .contains("Injected secrets [" + E2E_SECRET_NAME + "]", "Ignoring build.options --network")
@@ -204,6 +208,27 @@ class KubernetesGroveE2ETest {
         assertThat(Files.readString(gatewayLog())).as("gateway log: written, secret absent")
             .contains("SeedlingRelay up")
             .doesNotContain(secret);
+    }
+
+    /** The shipped policy, asked as the cluster's administrator: nothing is stored. */
+    @Test
+    void theGroveNamespaceAdmitsOnlyBaselinePodsButForAPlantsBuildKit() throws ApiException {
+        try (var cluster = new Cluster()) {
+            var privileged = new V1SecurityContext().privileged(true);
+            var unconfined = new V1SecurityContext().runAsUser(1000L)
+                .seccompProfile(new V1SeccompProfile().type("Unconfined"));
+            for (String role : List.of("grove", "plant")) {
+                assertThatThrownBy(() -> cluster.dryRun(KubernetesPrerequisiteExtension.NAMESPACE, role, "buildkitd",
+                    privileged)).as("privileged, role %s", role).hasMessageContaining("privileged is forbidden");
+            }
+            assertThatThrownBy(() -> cluster.dryRun(KubernetesPrerequisiteExtension.NAMESPACE, "grove", "buildkitd",
+                unconfined)).as("unconfined outside a plant pod").hasMessageContaining("seccomp is forbidden");
+            assertThatThrownBy(() -> cluster.dryRun(KubernetesPrerequisiteExtension.NAMESPACE, "plant", "builder",
+                unconfined)).as("an unconfined builder").hasMessageContaining("seccomp is forbidden");
+            cluster.dryRun(KubernetesPrerequisiteExtension.NAMESPACE, "plant", "buildkitd", unconfined);
+            // Without the label the policy does not apply, which is what the provider looks for.
+            cluster.dryRun("default", "grove", "buildkitd", privileged);
+        }
     }
 
     @Test
@@ -288,12 +313,12 @@ class KubernetesGroveE2ETest {
                 groves.awaitRooted(groveId, branch);
                 check.check(groves, cluster.api, groveId, providers.provider(providerId));
                 groves.clearAndAwaitCleared(groveId);
-                assertThat(buildPods(cluster.api, groveId)).as("clear: no build pod").isEmpty();
+                assertThat(pods(cluster.api, groveId)).as("clear: no pod").isEmpty();
                 assertThat(claims(cluster.api, groveId)).as("clear: no claim").isEmpty();
             } finally {
                 groves.clearQuietly(groveId);
             }
-            watch.assertNonePrivileged("build", "unpack", "grove");
+            watch.assertNonePrivileged("plant", "grove");
         }
     }
 
@@ -310,11 +335,10 @@ class KubernetesGroveE2ETest {
     }
 
     private UUID createProvider(GroveClient groves) {
-        // The API wants every key present: a null storageClass is the cluster's default, and null
-        // builderImage and buildNamespace are the provider's own defaults.
+        // The API wants every key present: a null storageClass is the cluster's default, and a null
+        // builderImage the provider's own default.
         Map<String, Object> config = new HashMap<>();
         config.put("namespace", KubernetesPrerequisiteExtension.NAMESPACE);
-        config.put("buildNamespace", null);
         config.put("builderImage", null);
         config.put("storageClass", null);
         config.put("kubeconfig", KubernetesPrerequisiteExtension.kubeconfig().toString());
@@ -388,7 +412,6 @@ class KubernetesGroveE2ETest {
             assertThat(pods(cluster, groveId)).as("clear: no pod").isEmpty();
             assertThat(claims(cluster, groveId)).as("clear: no claim").isEmpty();
         });
-        assertThat(buildPods(cluster, groveId)).as("clear: no build pod").isEmpty();
     }
 
     /** What the fixture's Dockerfile, feature, environment and lifecycle commands leave behind. */
@@ -529,11 +552,6 @@ class KubernetesGroveE2ETest {
             .labelSelector(GROVE_LABEL + "=" + groveId).execute().getItems();
     }
 
-    private static List<V1Pod> buildPods(CoreV1Api cluster, UUID groveId) throws ApiException {
-        return cluster.listNamespacedPod(KubernetesPrerequisiteExtension.BUILD_NAMESPACE)
-            .labelSelector(GROVE_LABEL + "=" + groveId).execute().getItems();
-    }
-
     private static List<V1PersistentVolumeClaim> claims(CoreV1Api cluster, UUID groveId) throws ApiException {
         return cluster.listNamespacedPersistentVolumeClaim(KubernetesPrerequisiteExtension.NAMESPACE)
             .labelSelector(GROVE_LABEL + "=" + groveId).execute().getItems();
@@ -591,9 +609,18 @@ class KubernetesGroveE2ETest {
         private final ApiClient client = KubernetesClients.create(KubernetesPrerequisiteExtension.kubeconfig());
         private final CoreV1Api api = new CoreV1Api(client);
 
-        void namespace(String name, String podSecurity) throws ApiException {
-            var metadata = new V1ObjectMeta().name(name)
-                .labels(Map.of("pod-security.kubernetes.io/enforce", podSecurity));
+        void dryRun(String namespace, String role, String container, V1SecurityContext security)
+                throws ApiException {
+            api.createNamespacedPod(namespace, new V1Pod()
+                .metadata(new V1ObjectMeta().name("admission-probe").labels(Map.of("orchard.dev/role", role)))
+                .spec(new V1PodSpec().addContainersItem(new V1Container()
+                    .name(container)
+                    .image("registry.k8s.io/pause:3.10.1")
+                    .securityContext(security)))).dryRun("All").execute();
+        }
+
+        void namespace(String name, Map<String, String> labels) throws ApiException {
+            var metadata = new V1ObjectMeta().name(name).labels(labels);
             try {
                 api.createNamespace(new V1Namespace().metadata(metadata)).execute();
             } catch (ApiException e) {
@@ -623,7 +650,7 @@ class KubernetesGroveE2ETest {
                     return e.getCode() == 404;
                 }
             });
-            namespace(FIXTURE_NAMESPACE, "baseline");
+            namespace(FIXTURE_NAMESPACE, Map.of("pod-security.kubernetes.io/enforce", "baseline"));
 
             Path fixture = Path.of(KubernetesGroveE2ETest.class.getResource("/kubernetes-fixture").toURI());
             Map<String, String> files = new LinkedHashMap<>();
@@ -669,7 +696,7 @@ class KubernetesGroveE2ETest {
         }
     }
 
-    /** Samples the pods of both namespaces, since the build and unpack pods are gone once a plant ends. */
+    /** Samples the grove namespace's pods, since a plant pod is gone once its plant ends. */
     private static final class PodWatch implements AutoCloseable {
 
         private final Set<String> roles = ConcurrentHashMap.newKeySet();
@@ -679,14 +706,12 @@ class KubernetesGroveE2ETest {
 
         PodWatch(CoreV1Api api) {
             sampler.scheduleWithFixedDelay(() -> {
-                for (String namespace : List.of(KubernetesPrerequisiteExtension.NAMESPACE,
-                        KubernetesPrerequisiteExtension.BUILD_NAMESPACE)) {
-                    try {
-                        api.listNamespacedPod(namespace).execute().getItems().forEach(this::see);
-                    } catch (Exception e) {
-                        // Kept for the assertion: thrown out of here it would silently end the sampling.
-                        failures.add(e);
-                    }
+                try {
+                    api.listNamespacedPod(KubernetesPrerequisiteExtension.NAMESPACE).execute().getItems()
+                        .forEach(this::see);
+                } catch (Exception e) {
+                    // Kept for the assertion: thrown out of here it would silently end the sampling.
+                    failures.add(e);
                 }
             }, 0, 200, TimeUnit.MILLISECONDS);
         }

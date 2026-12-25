@@ -48,7 +48,6 @@ final class GrovePodSpec {
     private static final Quantity PLANT_DISK_REQUEST = new Quantity("0");
     /** The builder's tools and caches, beside what grows with the plot. */
     private static final int BUILDER_TOOLS_GB = 5;
-    private static final int UNPACKER_TOOLS_GB = 2;
     /** Top-level directories the runtime provides. */
     private static final Set<String> RUNTIME_DIRS = Set.of("proc", "sys", "dev");
 
@@ -68,14 +67,19 @@ final class GrovePodSpec {
     }
 
     /**
-     * Where the image is built: the devcontainer CLI beside a rootless BuildKit, which needs seccomp and
-     * AppArmor unconfined to make its user namespace.
+     * Where the image is built and unpacked onto the grove volume, at {@code /v}: the devcontainer CLI, as
+     * root with the runtime's default capabilities, beside a rootless BuildKit, which needs seccomp and
+     * AppArmor unconfined to make its user namespace. The grove's admission policy allows those two only to
+     * the container named {@code buildkitd}, as UID 1000, in a pod of role {@code plant}.
+     *
+     * <p>Between them the containers ask for more than the grove pod will, so that a local volume is not
+     * bound to a node without room for it. RUN steps execute in buildkitd, which asks for the plot's size.
      *
      * <p>The node's disk it may use is bounded in multiples of the plot's disk, which the built image has
-     * to fit: three for BuildKit's layers and cache, two for the exported image and its extracted layout,
+     * to fit: three for BuildKit's layers and cache, two for the exported image and the workspace archive,
      * and one for the clone.
      */
-    static V1Pod buildPod(PodPlot plot, KubernetesConfig config) {
+    static V1Pod plantPod(PodPlot plot, KubernetesConfig config) {
         int buildkitGb = 3 * plot.diskGb();
         int outGb = 2 * plot.diskGb();
         V1Container buildkit = new V1Container()
@@ -96,20 +100,31 @@ final class GrovePodSpec {
                 .periodSeconds(2)
                 .timeoutSeconds(10)
                 .failureThreshold(60))
-            // RUN steps execute here.
-            .resources(buildResources(plot, 500, 1024, buildkitGb))
+            .resources(diskBounded(resources(plot), buildkitGb))
             .volumeMounts(List.of(
                 new V1VolumeMount().name("shared").mountPath("/shared"),
                 new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));
-        V1Container builder = sleeper("builder", config)
+        V1ResourceRequirements little = resources(plot).requests(Map.of(
+            "cpu", new Quantity(Math.min(100, plot.spec().cpuCores() * 1000) + "m"),
+            "memory", new Quantity(Math.min(256, plot.spec().memoryMb()) + "Mi")));
+        V1Container builder = new V1Container()
+            .name("builder")
+            .image(config.builderImage())
+            .command(List.of("sleep", "infinity"))
+            // No capability is dropped: without SETFCAP umoci leaves file capabilities out silently.
+            .securityContext(new V1SecurityContext()
+                .runAsUser(0L)
+                .runAsGroup(0L)
+                .seccompProfile(new V1SeccompProfile().type("RuntimeDefault")))
             // Rootless BuildKit's client needs it, and an exec does not set it.
             .env(List.of(new V1EnvVar().name("HOME").value("/root")))
             // The pod's limit, both containers' together, also covers the emptyDirs.
-            .resources(buildResources(plot, 100, 256, outGb + plot.diskGb() + BUILDER_TOOLS_GB))
+            .resources(diskBounded(little, outGb + plot.diskGb() + BUILDER_TOOLS_GB))
             .volumeMounts(List.of(
                 new V1VolumeMount().name("shared").mountPath("/shared"),
-                new V1VolumeMount().name("out").mountPath("/out")));
-        return pod(plot, "-build", config.buildNamespace(), "build", new V1PodSpec()
+                new V1VolumeMount().name("out").mountPath("/out"),
+                new V1VolumeMount().name(VOLUME).mountPath("/v")));
+        return pod(plot, "-plant", "plant", new V1PodSpec()
             // Ends a pod whose plant fails before the provider can delete it.
             .activeDeadlineSeconds((long) config.buildTimeoutSeconds())
             .terminationGracePeriodSeconds(SLEEPER_GRACE_SECONDS)
@@ -119,21 +134,16 @@ final class GrovePodSpec {
                 // BuildKit's socket.
                 diskVolume("shared", new Quantity("64Mi")),
                 diskVolume("buildkit-state", gib(buildkitGb)),
-                diskVolume("out", gib(outGb)))));
+                diskVolume("out", gib(outGb)),
+                groveVolume(plot))));
     }
 
-    /** Unpacks the built image onto the grove volume, at {@code /v}. */
-    static V1Pod unpackPod(PodPlot plot, KubernetesConfig config) {
-        V1Container unpacker = sleeper("unpacker", config)
-            // As the grove pod's, so that a local volume is not bound to a node without room for it.
-            // On the node's disk it holds the image archive, its layout and the workspace archive.
-            .resources(diskBounded(resources(plot), 3 * plot.diskGb() + UNPACKER_TOOLS_GB))
-            .volumeMounts(List.of(new V1VolumeMount().name(VOLUME).mountPath("/v")));
-        return pod(plot, "-unpack", plot.namespace(), "unpack", new V1PodSpec()
-            .activeDeadlineSeconds((long) config.buildTimeoutSeconds())
-            .terminationGracePeriodSeconds(SLEEPER_GRACE_SECONDS)
-            .containers(List.of(unpacker))
-            .volumes(List.of(groveVolume(plot))));
+    /** What a grove's namespace must refuse, and is only ever asked about. */
+    static V1Pod privilegedPod(PodPlot plot, KubernetesConfig config) {
+        return pod(plot, "-probe", "probe", new V1PodSpec().containers(List.of(new V1Container()
+            .name("probe")
+            .image(config.pauseImage())
+            .securityContext(new V1SecurityContext().privileged(true)))));
     }
 
     /**
@@ -186,7 +196,7 @@ final class GrovePodSpec {
                 .toList())
             .resources(resources(plot))
             .volumeMounts(List.copyOf(mounts.values()));
-        return pod(plot, "", plot.namespace(), "grove", new V1PodSpec()
+        return pod(plot, "", "grove", new V1PodSpec()
             .shareProcessNamespace(devcontainer.init() ? true : null)
             .containers(List.of(grove))
             .volumes(Stream.concat(Stream.of(groveVolume(plot)), memory.values().stream()).toList()));
@@ -249,34 +259,11 @@ final class GrovePodSpec {
             .persistentVolumeClaim(new V1PersistentVolumeClaimVolumeSource().claimName(plot.podName()));
     }
 
-    /** A root container of the builder image that waits to be exec'd into. */
-    private static V1Container sleeper(String name, KubernetesConfig config) {
-        return new V1Container()
-            .name(name)
-            .image(config.builderImage())
-            .command(List.of("sleep", "infinity"))
-            .securityContext(new V1SecurityContext()
-                .runAsUser(0L)
-                .runAsGroup(0L)
-                .seccompProfile(new V1SeccompProfile().type("RuntimeDefault")));
-    }
-
     private static V1ResourceRequirements resources(PodPlot plot) {
         Map<String, Quantity> resources = Map.of(
             "cpu", new Quantity(Integer.toString(plot.spec().cpuCores())),
             "memory", new Quantity(plot.spec().memoryMb() + "Mi"));
         return new V1ResourceRequirements().requests(resources).limits(resources);
-    }
-
-    /**
-     * The plot's size as the limit, but little requested: the build pod still serves the image while the
-     * unpack pod, which asks for the plot's size, runs.
-     */
-    private static V1ResourceRequirements buildResources(PodPlot plot, int milliCpus, int memoryMb, int diskGb) {
-        V1ResourceRequirements size = resources(plot).requests(Map.of(
-            "cpu", new Quantity(Math.min(milliCpus, plot.spec().cpuCores() * 1000) + "m"),
-            "memory", new Quantity(Math.min(memoryMb, plot.spec().memoryMb()) + "Mi")));
-        return diskBounded(size, diskGb);
     }
 
     /** {@code size} with a limit on the node's disk the container may use, and {@link #PLANT_DISK_REQUEST}. */
@@ -290,8 +277,8 @@ final class GrovePodSpec {
         return new V1ResourceRequirements().requests(requests).limits(limits);
     }
 
-    private static V1Pod pod(PodPlot plot, String suffix, String namespace, String role, V1PodSpec spec) {
-        V1ObjectMeta metadata = metadata(plot).name(plot.podName() + suffix).namespace(namespace);
+    private static V1Pod pod(PodPlot plot, String suffix, String role, V1PodSpec spec) {
+        V1ObjectMeta metadata = metadata(plot).name(plot.podName() + suffix).namespace(plot.namespace());
         Map<String, String> labels = new LinkedHashMap<>(metadata.getLabels());
         labels.put("orchard.dev/role", role);
         return new V1Pod()

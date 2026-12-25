@@ -38,11 +38,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -58,22 +56,21 @@ import java.util.concurrent.Executors;
 
 /**
  * Grove provider whose substrate is a pod that is itself the dev container, on a volume that holds its
- * whole filesystem. A plant builds the image in a build pod with the devcontainer CLI, unpacks it onto
- * the volume from a second pod, and starts the grove pod on it; the pod's manifest is kept on the volume's
- * claim, so starting a stopped grove needs nothing else. A pod is a {@link PodPlot}; commands reach it
- * over the Kubernetes exec API.
+ * whole filesystem. A plant builds the image in a plant pod with the devcontainer CLI, unpacks it onto
+ * the volume there, and starts the grove pod on it; the pod's manifest is kept on the volume's claim, so
+ * starting a stopped grove needs nothing else. A pod is a {@link PodPlot}; commands reach it over the
+ * Kubernetes exec API. All of a grove's pods are in one namespace, whose admission must hold them to the
+ * policy of {@value #ADMISSION_POLICY}: nothing is planted where it would admit a privileged pod.
  */
 public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodRef> {
 
     private static final Logger log = LoggerFactory.getLogger(KubernetesGroveProvider.class);
 
     private static final String POD_ANNOTATION = "orchard.dev/grove-pod";
-    private static final String BUILD_SUFFIX = "-build";
-    private static final String UNPACK_SUFFIX = "-unpack";
+    private static final String PLANT_SUFFIX = "-plant";
     private static final String SCRIPTS = "/tmp/orchard";
     private static final String INSTALLED = "/v/rootfs/.orchard/";
-    private static final int ARCHIVE_PORT = 8080;
-    private static final int TOKEN_BYTES = 32;
+    private static final String ADMISSION_POLICY = "deploy/kubernetes/grove-admission-policy.yaml";
     /** The largest devcontainer.json that is parsed. */
     private static final int MAX_CONFIG_BYTES = 1 << 20;
 
@@ -86,7 +83,6 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private final KubernetesConfig config;
     private final DevcontainerCliConfig devcontainerCli;
     private final KubernetesCluster cluster;
-    private final SecureRandom random = new SecureRandom();
 
     /** The provider owns {@code client} and closes it. */
     public KubernetesGroveProvider(UUID id, String name, KubernetesConfig config,
@@ -99,7 +95,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     /** What {@code build.sh} prints. */
     private record Build(String label, List<String> env, String user, List<String> entrypoint,
-                         List<String> entrypointAndCmd, String imageSha256, String workspaceSha256) {
+                         List<String> entrypointAndCmd) {
 
         PodDevcontainer.ImageConfig image() {
             return new PodDevcontainer.ImageConfig(env, user, entrypointAndCmd);
@@ -117,7 +113,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     @Override
     public boolean isAvailable() {
-        return cluster.canListPods(config.namespace()) && cluster.canListPods(config.buildNamespace());
+        return cluster.canListPods(config.namespace());
     }
 
     @Override
@@ -132,10 +128,15 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     @Override
     protected PodRef launch(PodPlot plot) throws Exception {
         return cluster.explainingRefusals(() -> {
+            if (!cluster.rejects(GrovePodSpec.privilegedPod(plot, config))) {
+                throw new IllegalStateException("Namespace '" + plot.namespace() + "' admits privileged pods, so "
+                    + "nothing is planted in it: have a cluster admin apply " + ADMISSION_POLICY
+                    + " and label the namespace orchard.dev/groves=true");
+            }
             cluster.createClaim(plot, GrovePodSpec.claim(plot, config.storageClass()));
-            cluster.startPod(plot, GrovePodSpec.buildPod(plot, config));
-            CommandRunner builder = cluster.runner(buildRef(plot));
-            runScript(builder, "setup-builder.sh", null, config.setupTimeoutSeconds(), devcontainerCli.version());
+            cluster.startPod(plot, GrovePodSpec.plantPod(plot, config));
+            CommandRunner builder = cluster.runner(plantRef(plot));
+            runScript(builder, "setup-builder.sh", config.setupTimeoutSeconds(), devcontainerCli.version());
             builder.execute("mkdir -p " + ShellQuote.quote(workspacePathFor(plot)));
             return refOf(plot);
         });
@@ -158,10 +159,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return new PodCommandRunner(() -> cluster.exec(hostPod(plot)));
     }
 
-    /** The grove pod, or the build pod while there is no grove pod yet. */
+    /** The grove pod, or the plant pod while there is no grove pod yet. */
     private PodRef hostPod(PodPlot plot) throws IOException {
         try {
-            return cluster.read(refOf(plot)) != null ? refOf(plot) : buildRef(plot);
+            return cluster.read(refOf(plot)) != null ? refOf(plot) : plantRef(plot);
         } catch (ApiException e) {
             throw new IOException("Cannot look up pod " + plot.namespace() + "/" + plot.podName()
                 + ": " + KubernetesCluster.describe(e), e);
@@ -179,10 +180,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return plot.workspacePath().toString();
     }
 
-    /** Deletes the build pod, which {@link #growFruit} would otherwise have deleted. */
+    /** Deletes the plant pod, which {@link #growFruit} would otherwise have deleted. */
     @Override
     public void abandonPlant(Plot plot) {
-        cluster.deleteQuietly(buildRef(narrow(plot)));
+        cluster.deleteQuietly(plantRef(narrow(plot)));
     }
 
     /**
@@ -212,7 +213,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     private Fruit grow(PodPlot plot, Fruit fruit) throws Exception {
         String workspace = workspacePathFor(plot);
-        CommandRunner builder = cluster.runner(buildRef(plot));
+        CommandRunner builder = cluster.runner(plantRef(plot));
         Build build;
         PodDevcontainer devcontainer;
         // The user a grove's commands are recorded to run as; container groves record none for a devfile.
@@ -245,9 +246,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             default -> throw new IllegalArgumentException("unknown seed " + fruit.seed().getClass());
         }
         devcontainer.ignored().forEach(what -> ignoring(plot, what));
-        List<String> rootDirs = unpack(plot, builder, build, devcontainer);
-        cluster.deletePod(buildRef(plot));
-        cluster.deletePod(unpackRef(plot));
+        List<String> rootDirs = unpack(builder, devcontainer);
+        cluster.deletePod(plantRef(plot));
 
         V1Pod grovePod = GrovePodSpec.grovePod(plot, config, devcontainer, rootDirs);
         // Kept on the volume's claim, for water.
@@ -285,7 +285,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             throws IOException, InterruptedException {
         List<String> arguments = new ArrayList<>(List.of(workspace, "/out"));
         arguments.addAll(List.of(config));
-        return JsonMapper.shared().readValue(runScript(builder, "build.sh", null, this.config.buildTimeoutSeconds(),
+        return JsonMapper.shared().readValue(runScript(builder, "build.sh", this.config.buildTimeoutSeconds(),
             arguments.toArray(String[]::new)), Build.class);
     }
 
@@ -317,7 +317,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     /**
      * Builds with the workspace's own config, first rewritten without any {@code build.options} that ask for
-     * more than the build pod gives.
+     * more than the plant pod gives.
      */
     private Build buildAsConfigured(PodPlot plot, CommandRunner builder, String workspace, DevcontainerSeed seed)
             throws IOException, InterruptedException {
@@ -353,8 +353,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     /**
-     * Replaces a file of the build pod's workspace, which is already packed. A link of the repository is
-     * followed, and so writes nothing outside the build pod.
+     * Replaces a file of the plant pod's workspace, which is already packed. A link of the repository is
+     * followed, within the plant pod.
      */
     private static void rewrite(CommandRunner builder, Path file, String content)
             throws IOException, InterruptedException {
@@ -426,7 +426,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         List<String> arguments = new ArrayList<>(List.of(seed.service()));
         seed.dockerComposeFiles().forEach(file -> arguments.add(
             directory.resolve(file.replace("${localWorkspaceFolder}", workspace)).normalize().toString()));
-        String output = runScript(builder, "compose.sh", null, config.setupTimeoutSeconds(),
+        String output = runScript(builder, "compose.sh", config.setupTimeoutSeconds(),
             arguments.toArray(String[]::new));
         if (!output.startsWith("{")) {
             log.warn("Compose rejects the project of plot {}; growing the default image: {}", plot.id(),
@@ -475,33 +475,20 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     /** Unpacks the built image and the workspace onto the volume and returns the image's top-level directories. */
-    private List<String> unpack(PodPlot plot, CommandRunner builder, Build build, PodDevcontainer devcontainer)
-            throws ApiException, IOException, InterruptedException {
-        cluster.startPod(plot, GrovePodSpec.unpackPod(plot, config));
-        CommandRunner unpacker = cluster.runner(unpackRef(plot));
-        runScript(unpacker, "setup-unpacker.sh", null, config.setupTimeoutSeconds());
-
-        byte[] secret = new byte[TOKEN_BYTES];
-        random.nextBytes(secret);
-        byte[] token = HexFormat.of().formatHex(secret).getBytes(StandardCharsets.US_ASCII);
-        runScript(builder, "serve.sh", token, FILE_TIMEOUT_SECONDS, "/out");
-        String address = cluster.read(buildRef(plot)).getStatus().getPodIP();
-        String host = address.contains(":") ? "[" + address + "]" : address;
-        runScript(unpacker, "fetch.sh", token, config.buildTimeoutSeconds(), "http://" + host + ":" + ARCHIVE_PORT,
-            build.imageSha256(), build.workspaceSha256());
-
+    private List<String> unpack(CommandRunner builder, PodDevcontainer devcontainer)
+            throws IOException, InterruptedException {
         List<String> arguments = new ArrayList<>(List.of(devcontainer.remoteUser(), devcontainer.containerUser()));
         devcontainer.volumeMounts().forEach(mount -> arguments.add(mount.target()));
-        Unpacked unpacked = JsonMapper.shared().readValue(runScript(unpacker, "unpack.sh", null,
+        Unpacked unpacked = JsonMapper.shared().readValue(runScript(builder, "unpack.sh",
             config.buildTimeoutSeconds(), arguments.toArray(String[]::new)), Unpacked.class);
 
-        write(unpacker, INSTALLED + "enter", "755", script("enter.sh"));
-        write(unpacker, INSTALLED + "defaults", "644", defaults(devcontainer).getBytes(StandardCharsets.UTF_8));
+        write(builder, INSTALLED + "enter", "755", script("enter.sh"));
+        write(builder, INSTALLED + "defaults", "644", defaults(devcontainer).getBytes(StandardCharsets.UTF_8));
         // Run from the volume, so that the commands are not arguments of an exec.
         for (var hook : PodDevcontainer.Hook.values()) {
             // ripenFruit runs post-start without knowing whether there are any commands.
             if (hook == PodDevcontainer.Hook.POST_START || !devcontainer.hooks(hook).isEmpty()) {
-                write(unpacker, INSTALLED + fileName(hook), "644",
+                write(builder, INSTALLED + fileName(hook), "644",
                     hookScript(devcontainer.hooks(hook)).getBytes(StandardCharsets.UTF_8));
             }
         }
@@ -568,14 +555,12 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     }
 
     /** Runs a script of this module's {@code kubernetes} resources in a pod. */
-    private String runScript(CommandRunner pod, String name, byte[] stdin, long timeoutSeconds, String... args)
+    private String runScript(CommandRunner pod, String name, long timeoutSeconds, String... args)
             throws IOException, InterruptedException {
         upload(pod, name, script(name));
         List<String> command = new ArrayList<>(List.of("sh", SCRIPTS + "/" + name));
         command.addAll(List.of(args));
-        return stdin == null
-            ? pod.execute(ShellQuote.join(command), timeoutSeconds)
-            : pod.execute(ShellQuote.join(command), stdin, timeoutSeconds);
+        return pod.execute(ShellQuote.join(command), timeoutSeconds);
     }
 
     /** Writes a script to the pod on stdin, as an exec's arguments travel in its URL, and returns its quoted path. */
@@ -654,7 +639,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         });
     }
 
-    /** DORMANT covers a pod that is not Ready, a build pod and a pod not yet deleted. */
+    /** DORMANT covers a pod that is not Ready, a plant pod and a pod not yet deleted. */
     @Override
     public boolean dormantMayHoldCompute() {
         return true;
@@ -715,17 +700,13 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         return new PodRef(plot.namespace(), plot.podName());
     }
 
-    private PodRef buildRef(PodPlot plot) {
-        return new PodRef(config.buildNamespace(), plot.podName() + BUILD_SUFFIX);
-    }
-
-    private static PodRef unpackRef(PodPlot plot) {
-        return new PodRef(plot.namespace(), plot.podName() + UNPACK_SUFFIX);
+    private static PodRef plantRef(PodPlot plot) {
+        return new PodRef(plot.namespace(), plot.podName() + PLANT_SUFFIX);
     }
 
     /** Every pod a plot can have. */
-    private List<PodRef> pods(PodPlot plot) {
-        return List.of(buildRef(plot), unpackRef(plot), refOf(plot));
+    private static List<PodRef> pods(PodPlot plot) {
+        return List.of(plantRef(plot), refOf(plot));
     }
 
     private void deletePods(PodPlot plot) throws ApiException, InterruptedException {

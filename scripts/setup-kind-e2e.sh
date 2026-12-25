@@ -62,6 +62,9 @@ if ! kubectl --kubeconfig "$kubeconfig" -n kube-system rollout status deployment
     exit 1
 fi
 
+# What a cluster admin installs for grove namespaces.
+kubectl --kubeconfig "$kubeconfig" apply -f "$root/deploy/kubernetes/grove-admission-policy.yaml"
+
 # A rootless engine gives the node too few user ids for the ranges in BuildKit's /etc/subuid, so such a
 # node gets the same image with ranges that fit in 65536 ids, under the name the build pods ask for.
 # The engine's own copy of that name is left alone.

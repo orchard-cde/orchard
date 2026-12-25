@@ -1,7 +1,8 @@
 #!/bin/sh
 # usage: unpack.sh <remote-user[:group]> <container-user[:group]> [volume-mount-target]...
-# Turns what fetch.sh downloaded into the grove volume at /v: rootfs/, workspace/ owned by the remote
-# user, and mounts/<n> for the n-th target, counting from 0. Prints {"rootDirs":[...]}.
+# Turns the image build.sh left in /out/layout, and /out/workspace.tar, into the grove volume at /v:
+# rootfs/, workspace/ owned by the remote user, and mounts/<n> for the n-th target, counting from 0.
+# Prints {"rootDirs":[...]}.
 # A user given as a number that the image's /etc/passwd does not list is added to it, as docker runs one:
 # in group 0 unless a group is named, with / as its home.
 #
@@ -10,7 +11,7 @@ set -eu
 
 remote_user=$1 container_user=$2
 shift 2
-dir=/tmp/orchard root=/v/rootfs
+out=/out root=/v/rootfs
 
 fail() {
     echo "unpack.sh: $*" >&2
@@ -122,11 +123,8 @@ add_user() {
     mv "$new" "$1"
 }
 
-mkdir -p "$dir/layout"
-tar -xf "$dir/image.tar" -C "$dir/layout"
-rm "$dir/image.tar"
-ref=$(umoci ls --layout "$dir/layout" | head -n 1)
-umoci unpack --image "$dir/layout:$ref" /v/bundle >&2
+ref=$(umoci ls --layout "$out/layout" | head -n 1)
+umoci unpack --image "$out/layout:$ref" /v/bundle >&2
 mv /v/bundle/rootfs "$root"
 rm -rf /v/bundle
 
@@ -140,7 +138,7 @@ owner=$uid:$gid
 user_ids "$container_user"
 
 mkdir /v/workspace
-tar -xf "$dir/workspace.tar" -C /v/workspace
+tar -xf "$out/workspace.tar" -C /v/workspace
 chown -R "$owner" /v/workspace
 
 # Like a new named volume, a mount source starts with what the image has at its target.

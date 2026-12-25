@@ -40,14 +40,13 @@ class UnpackScriptTest {
             container = name;
         }
         sh("""
-            rm -rf /v /fixture /tmp/orchard /tmp/outside /tmp/ws
-            mkdir -p /v /fixture/etc /tmp/orchard /tmp/outside /tmp/ws
+            rm -rf /v /fixture /out /tmp/outside /tmp/ws
+            mkdir -p /v /fixture/etc /out/layout /tmp/outside /tmp/ws
             echo secret >/tmp/outside/secret
             printf 'root:x:0:0::/root:/bin/sh\\ndev:x:1000:1000::/home/dev:/bin/sh\\n' >/fixture/etc/passwd
             printf 'root:x:0:\\ndev:x:1000:\\n' >/fixture/etc/group
             echo hello >/tmp/ws/file
-            tar -cf /tmp/orchard/image.tar -T /dev/null
-            tar -C /tmp/ws -cf /tmp/orchard/workspace.tar .
+            tar -C /tmp/ws -cf /out/workspace.tar .
             """);
     }
 
@@ -182,7 +181,7 @@ class UnpackScriptTest {
             .isEqualTo("/v/rootfs/usr/bin\n/v/rootfs/usr/bin\n/v/rootfs/tmp/outside\n");
     }
 
-    /** Archives the build pod would never write, but which a compromised one could. */
+    /** Archives {@code tar} never writes of a workspace, but which a repository's commands could leave. */
     @Test
     void aHostileWorkspaceArchiveWritesNothingOutsideTheWorkspace() throws Exception {
         List<String> archives = List.of(
@@ -198,7 +197,7 @@ class UnpackScriptTest {
             "cd /tmp/ws && ln -s /tmp/outside/secret a && ln -s ../rootfs/etc/passwd b && tar -cf $a a b");
         for (String archive : archives) {
             freshFixture();
-            sh("a=/tmp/orchard/workspace.tar; " + archive);
+            sh("a=/out/workspace.tar; " + archive);
 
             unpack("dev", "dev");
 

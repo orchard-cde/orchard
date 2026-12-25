@@ -26,7 +26,6 @@ public class KubernetesPrerequisiteExtension implements ExecutionCondition {
     static final String REQUIRE_KUBERNETES_PROPERTY = "orchard.e2e.require-kubernetes";
     static final String OUTPUT_PREFIX = "[kubernetes-prerequisites] ";
     static final String NAMESPACE = "orchard-groves";
-    static final String BUILD_NAMESPACE = NAMESPACE + "-build";
 
     static Path kubeconfig() {
         return Path.of(System.getProperty("orchard.e2e.kubeconfig",

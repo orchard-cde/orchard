@@ -1,27 +1,21 @@
 #!/bin/sh
 # usage: build.sh <workspace> <out> [<config>]
 # Builds the dev container of the workspace, with its own devcontainer.json or with <config>, into
-# <out>/image.tar, an OCI layout, with BuildKit at /shared/buildkitd.sock. <out>/workspace.tar is already
-# there. Prints one JSON line:
-# {"label":string|null,"env":[...],"user":string,"entrypoint":[...],"entrypointAndCmd":[...],"imageSha256":...,"workspaceSha256":...}
+# <out>/layout, an OCI layout, with BuildKit at /shared/buildkitd.sock. Prints one JSON line:
+# {"label":string|null,"env":[...],"user":string,"entrypoint":[...],"entrypointAndCmd":[...]}
 set -eu
 
 workspace=$1 out=$2 config=${3:-}
-mkdir -p "$out/layout"
 # An attestation would make the layout's one tag name two manifests.
 export BUILDX_NO_DEFAULT_ATTESTATIONS=1
 
 docker buildx create --driver remote unix:///shared/buildkitd.sock --use >&2
 devcontainer build --workspace-folder "$workspace" ${config:+--config "$config"} --image-name orchard/grove:latest \
-    --output "type=oci,dest=$out/image.tar" >&2
-
-tar -xf "$out/image.tar" -C "$out/layout"
-image_sha=$(sha256sum <"$out/image.tar")
-workspace_sha=$(sha256sum <"$out/workspace.tar")
+    --output "type=oci,tar=false,dest=$out/layout" >&2
 
 node -e '
 const fs = require("fs");
-const [layout, imageSha256, workspaceSha256] = process.argv.slice(1);
+const [layout] = process.argv.slice(1);
 const read = file => JSON.parse(fs.readFileSync(layout + "/" + file));
 const blob = descriptor => read("blobs/" + descriptor.digest.replace(":", "/"));
 let manifest = read("index.json");
@@ -36,7 +30,5 @@ console.log(JSON.stringify({
     user: config.User || "",
     entrypoint: config.Entrypoint || [],
     entrypointAndCmd: [...(config.Entrypoint || []), ...(config.Cmd || [])],
-    imageSha256,
-    workspaceSha256,
 }));
-' "$out/layout" "${image_sha%% *}" "${workspace_sha%% *}"
+' "$out/layout"

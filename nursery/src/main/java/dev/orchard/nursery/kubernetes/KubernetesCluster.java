@@ -112,6 +112,21 @@ class KubernetesCluster implements AutoCloseable {
             () -> claim(plot), "PersistentVolumeClaim " + plot.namespace() + "/" + plot.podName());
     }
 
+    /** Whether admission refuses {@code manifest} as invalid, asked without creating it. */
+    boolean rejects(V1Pod manifest) throws ApiException {
+        try {
+            config.retry().send(() -> api.createNamespacedPod(manifest.getMetadata().getNamespace(), manifest)
+                .dryRun("All").execute(), true);
+            return false;
+        } catch (ApiException e) {
+            // What a ValidatingAdmissionPolicy answers; a 403 is the server refusing the asking.
+            if (e.getCode() == 422) {
+                return true;
+            }
+            throw e;
+        }
+    }
+
     /** Creates one of the plot's pods and waits until it is Ready. */
     void startPod(PodPlot plot, V1Pod manifest) throws ApiException, InterruptedException {
         PodRef ref = new PodRef(manifest.getMetadata().getNamespace(), manifest.getMetadata().getName());
@@ -177,12 +192,10 @@ class KubernetesCluster implements AutoCloseable {
         } catch (Exception e) {
             for (Throwable cause = e; cause != null; cause = cause.getCause()) {
                 if (cause instanceof ApiException refusal && refusal.getCode() == 403) {
-                    throw new IllegalStateException("Kubernetes refused access: this provider needs namespaces '"
-                        + config.namespace() + "' and '" + config.buildNamespace() + "' with RoleBindings to the "
-                        + "chart's ClusterRoles; install the chart with groves.enabled=true, then add them to "
-                        + "groves.namespaces (name: " + config.namespace() + ", buildNamespace: "
-                        + config.buildNamespace() + ") or bind the roles by hand"
-                        + " (" + describe(refusal) + ")", e);
+                    throw new IllegalStateException("Kubernetes refused access: this provider needs namespace '"
+                        + config.namespace() + "' with RoleBindings to the chart's ClusterRoles; install the chart "
+                        + "with groves.enabled=true, then add it to groves.namespaces (name: " + config.namespace()
+                        + ") or bind the roles by hand (" + describe(refusal) + ")", e);
                 }
             }
             throw e;

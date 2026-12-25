@@ -62,7 +62,6 @@ final class TestProviderConfigs {
             }
             case KUBERNETES -> {
                 config.put("namespace", "orchard-groves");
-                config.put("buildNamespace", "orchard-builds");
                 config.put("builderImage", "ubuntu:26.04");
                 config.put("buildkitImage", "moby/buildkit:v0.35.2-rootless");
                 config.put("pauseImage", "registry.k8s.io/pause:3.9");

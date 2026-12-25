@@ -376,16 +376,12 @@ abstract class ProviderOptions {
         @CommandLine.Option(names = "--namespace", description = "Namespace for grove pods and volumes")
         String namespace;
 
-        @CommandLine.Option(names = "--build-namespace",
-            description = "Namespace for build pods; omitted on add uses <namespace>-build")
-        String buildNamespace;
-
         @CommandLine.Option(names = "--builder-image",
-            description = "Image build and unpack pods start from; omitted on add uses ubuntu:latest")
+            description = "Image plant pods start from; omitted on add uses ubuntu:latest")
         String builderImage;
 
         @CommandLine.Option(names = "--buildkit-image",
-            description = "Rootless BuildKit image of build pods; omitted on add uses moby/buildkit:rootless")
+            description = "Rootless BuildKit image of plant pods; omitted on add uses moby/buildkit:rootless")
         String buildkitImage;
 
         @CommandLine.Option(names = "--pause-image",
@@ -402,8 +398,8 @@ abstract class ProviderOptions {
         Integer setupTimeoutSeconds;
 
         @CommandLine.Option(names = "--build-timeout-seconds",
-            description = "Limit on each build, transfer or lifecycle command, and lifetime of build and unpack "
-                + "pods; omitted on add uses 3600")
+            description = "Limit on each build, unpack or lifecycle command, and lifetime of plant pods; "
+                + "omitted on add uses 3600")
         Integer buildTimeoutSeconds;
 
         @CommandLine.Option(names = "--delete-timeout-seconds",
@@ -439,7 +435,6 @@ abstract class ProviderOptions {
         @Override
         void collect(Fields f) {
             f.required("namespace", namespace);
-            f.nullable("buildNamespace", buildNamespace);
             f.nullable("builderImage", builderImage);
             f.nullable("buildkitImage", buildkitImage);
             f.nullable("pauseImage", pauseImage);

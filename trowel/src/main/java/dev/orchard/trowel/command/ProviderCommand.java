@@ -275,7 +275,6 @@ public class ProviderCommand implements Callable<Integer> {
                        @CommandLine.Mixin KubernetesClearFlags flags) {
             Set<String> cleared = args.cleared(flags.storageClass, "storageClass");
             Map.ofEntries(
-                    Map.entry("buildNamespace", flags.buildNamespace),
                     Map.entry("builderImage", flags.builderImage),
                     Map.entry("buildkitImage", flags.buildkitImage),
                     Map.entry("pauseImage", flags.pauseImage),
@@ -297,9 +296,6 @@ public class ProviderCommand implements Callable<Integer> {
         }
 
         static final class KubernetesClearFlags {
-
-            @CommandLine.Option(names = "--clear-build-namespace", description = "Set buildNamespace to null")
-            boolean buildNamespace;
 
             @CommandLine.Option(names = "--clear-builder-image", description = "Set builderImage to null")
             boolean builderImage;

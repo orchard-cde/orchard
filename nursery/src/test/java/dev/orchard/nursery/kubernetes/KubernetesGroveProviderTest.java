@@ -72,7 +72,6 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 class KubernetesGroveProviderTest {
 
     private static final String NS = "groves";
-    private static final String BUILD_NS = "groves-build";
     private static final String IMAGE = "registry.example.com/builder:test";
     private static final String CLI_VERSION = "0.93.0";
     private static final SeedlingSpec SPEC = new SeedlingSpec("small", 2, 4096, 50, null);
@@ -93,6 +92,8 @@ class KubernetesGroveProviderTest {
     private volatile V1PodStatus kubeletStatus = ready();
     private volatile Predicate<RecordedRequest> refused = request -> false;
     private volatile int refusalCode = 403;
+    /** Whether the namespace's admission lets a privileged pod in. */
+    private volatile boolean admitsPrivileged;
     private volatile Function<RecordedRequest, MockResponse> failures = request -> null;
     private volatile String label = LABEL;
     /** Commands containing this exit 1. */
@@ -119,6 +120,14 @@ class KubernetesGroveProviderTest {
             }
             if (refused.test(request)) {
                 return FakeApiServer.status(refusalCode, "refused");
+            }
+            if (request.getUrl().queryParameter("dryRun") != null) {
+                MockResponse answer = admitsPrivileged
+                    ? new MockResponse.Builder().code(201).addHeader("Content-Type", "application/json")
+                        .body(request.getBody().utf8()).build()
+                    : FakeApiServer.status(422, "ValidatingAdmissionPolicy denied request: privileged is forbidden");
+                // So that the create after it has a fresh connection, which the transport never sends twice.
+                return answer.newBuilder().addHeader("Connection", "close").build();
             }
             if (!request.getMethod().equals("GET")) {
                 String path = request.getUrl().encodedPath().substring("/api/v1/namespaces/".length());
@@ -152,8 +161,7 @@ class KubernetesGroveProviderTest {
         String stdout = "";
         if (exec.command().startsWith("'sh' '/tmp/orchard/build.sh'")) {
             stdout = JsonMapper.shared().writeValueAsString(Map.of("label", label, "env", List.of("PATH=/bin"),
-                "user", "root", "entrypoint", List.of(), "entrypointAndCmd", List.of("sleep", "1"), "imageSha256", "1111",
-                "workspaceSha256", "2222")) + "\n";
+                "user", "root", "entrypoint", List.of(), "entrypointAndCmd", List.of("sleep", "1"))) + "\n";
         } else if (exec.command().startsWith("cat '")) {
             stdout = files.getOrDefault(exec.command().split("'")[1], "");
         } else if (exec.command().startsWith("'sh' '/tmp/orchard/compose.sh'")) {
@@ -198,8 +206,18 @@ class KubernetesGroveProviderTest {
         return unschedulable().phase("Failed");
     }
 
+    @Test
+    void aMissingDevcontainerCliNamesTheBuilderImage() {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        failing = "devcontainer --version";
+
+        assertThatThrownBy(() -> provider.verifyDevcontainerCli(plot, CLI_VERSION))
+            .hasMessageContaining("missing devcontainer CLI — check that the builder image can install packages");
+    }
+
     private KubernetesGroveProvider provider(String storageClass) {
-        return provider(new KubernetesConfig(NS, null, IMAGE, null, null, storageClass, null,
+        return provider(new KubernetesConfig(NS, IMAGE, null, null, storageClass, null,
             null, null, null, null, null, null, null, null));
     }
 
@@ -210,7 +228,7 @@ class KubernetesGroveProviderTest {
 
     /** The defaults, but for the given timeouts in seconds. */
     private KubernetesGroveProvider withTimeouts(Integer ready, Integer setup, Integer build, Integer delete) {
-        return provider(new KubernetesConfig(NS, null, IMAGE, null, null, null, null,
+        return provider(new KubernetesConfig(NS, IMAGE, null, null, null, null,
             ready, setup, build, delete, null, null, null, null));
     }
 
@@ -243,12 +261,8 @@ class KubernetesGroveProviderTest {
         return server.read("pods", plot.podName(), V1Pod.class);
     }
 
-    private V1Pod buildPod(PodPlot plot) {
-        return server.read("pods", plot.podName() + "-build", V1Pod.class);
-    }
-
-    private V1Pod unpackPod(PodPlot plot) {
-        return server.read("pods", plot.podName() + "-unpack", V1Pod.class);
+    private V1Pod plantPod(PodPlot plot) {
+        return server.read("pods", plot.podName() + "-plant", V1Pod.class);
     }
 
     private V1PersistentVolumeClaim pvc(PodPlot plot) {
@@ -263,7 +277,7 @@ class KubernetesGroveProviderTest {
     private void fail(int times, String method, String resource, MockResponse response) {
         AtomicInteger left = new AtomicInteger(times);
         failures = request -> request.getMethod().equals(method) && request.getTarget().contains(resource)
-            && left.getAndDecrement() > 0 ? response : null;
+            && request.getUrl().queryParameter("dryRun") == null && left.getAndDecrement() > 0 ? response : null;
     }
 
     private static MockResponse dropped() {
@@ -272,7 +286,9 @@ class KubernetesGroveProviderTest {
     }
 
     private long count(String method, String resource) {
-        return requests.stream().filter(r -> r.startsWith(method + " ") && r.contains(resource)).count();
+        return requests.stream()
+            .filter(r -> r.startsWith(method + " ") && r.contains(resource) && !r.contains("dryRun"))
+            .count();
     }
 
     private FakeApiServer.Exec exec(String fragment) {
@@ -314,12 +330,9 @@ class KubernetesGroveProviderTest {
         assertThat(grow(provider, plot, seed).state()).isEqualTo(FruitState.RIPE);
         provider.ripenFruit(plot, Fruit.bud(groveId, plot.id(), seed)).join();
 
-        for (String script : List.of("setup-builder.sh", "setup-unpacker.sh")) {
-            assertThat(exec("'sh' '/tmp/orchard/" + script + "'").timeoutSeconds()).as(script).isEqualTo(11);
-        }
+        assertThat(exec("'sh' '/tmp/orchard/setup-builder.sh'").timeoutSeconds()).isEqualTo(11);
         for (String command : List.of("sh '/tmp/orchard/initialize'", "-cf /out/workspace.tar",
-            "'sh' '/tmp/orchard/build.sh'", "'sh' '/tmp/orchard/fetch.sh'", "'sh' '/tmp/orchard/unpack.sh'",
-            "sh /.orchard/on-create")) {
+            "'sh' '/tmp/orchard/build.sh'", "'sh' '/tmp/orchard/unpack.sh'", "sh /.orchard/on-create")) {
             assertThat(exec(command).timeoutSeconds()).as(command).isEqualTo(12);
         }
         assertThat(execs.stream().filter(e -> e.command().startsWith("sh /.orchard/post-start")))
@@ -343,8 +356,8 @@ class KubernetesGroveProviderTest {
     void aDeletedPodIsGivenTheConfiguredTimeToGo() {
         KubernetesGroveProvider provider = withTimeouts(null, null, null, 1);
         PodPlot plot = grown(provider);
-        // The build and unpack pods are gone; the grove pod's delete is accepted and nothing happens.
-        fail(3, "DELETE", "/pods/", FakeApiServer.status(200, "accepted"));
+        // The plant pod is gone; the grove pod's delete is accepted and nothing happens.
+        fail(2, "DELETE", "/pods/", FakeApiServer.status(200, "accepted"));
 
         assertThatThrownBy(() -> provider.dormant(plot).join())
             .hasStackTraceContaining("still exists");
@@ -454,21 +467,40 @@ class KubernetesGroveProviderTest {
     }
 
     @Test
-    void plantSubstrateCreatesTheVolumeAndABuildPodWithItsTools() throws IOException {
+    void plantSubstrateCreatesTheVolumeAndAPlantPodWithItsTools() throws IOException {
         PodPlot plot = planted(provider("fast"));
 
-        String build = plot.podName() + "-build";
+        String plant = plot.podName() + "-plant";
         assertThat(journal).containsExactly(
             "POST " + NS + "/persistentvolumeclaims/" + plot.podName(),
-            "POST " + BUILD_NS + "/pods/" + build,
-            "exec " + build + " mkdir -p /tmp/orchard && cat > '/tmp/orchard/setup-builder.sh'",
-            "exec " + build + " 'sh' '/tmp/orchard/setup-builder.sh' '" + CLI_VERSION + "'",
-            "exec " + build + " mkdir -p '/var/lib/orchard/workspaces/" + plot.id() + "'");
+            "POST " + NS + "/pods/" + plant,
+            "exec " + plant + " mkdir -p /tmp/orchard && cat > '/tmp/orchard/setup-builder.sh'",
+            "exec " + plant + " 'sh' '/tmp/orchard/setup-builder.sh' '" + CLI_VERSION + "'",
+            "exec " + plant + " mkdir -p '/var/lib/orchard/workspaces/" + plot.id() + "'");
         assertThat(execs.getFirst().stdin()).isEqualTo(script("setup-builder.sh"));
-        assertThat(execs.getFirst().namespace()).isEqualTo(BUILD_NS);
+        assertThat(execs.getFirst().namespace()).isEqualTo(NS);
         assertThat(pvc(plot).getSpec().getStorageClassName()).isEqualTo("fast");
         assertThat(pod(plot)).isNull();
         assertThat(plot.providerHandle()).isEqualTo(plot.podName());
+    }
+
+    @Test
+    void nothingIsPlantedWhereAPrivilegedPodWouldBeAdmitted() {
+        admitsPrivileged = true;
+        KubernetesGroveProvider provider = provider();
+
+        assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
+            .hasMessageContaining("'" + NS + "'")
+            .hasMessageContaining("deploy/kubernetes/grove-admission-policy.yaml")
+            .hasMessageContaining("orchard.dev/groves=true");
+        assertThat(journal).isEmpty();
+    }
+
+    @Test
+    void aPlantAsksTheNamespaceForAPrivilegedPodWithoutCreatingIt() {
+        planted(provider());
+
+        assertThat(requests.getFirst()).startsWith("POST /api/v1/namespaces/" + NS + "/pods?").contains("dryRun=All");
     }
 
     @Test
@@ -486,32 +518,23 @@ class KubernetesGroveProviderTest {
         assertThat(fruit.workspaceFolder()).isEqualTo("/workspaces/" + plot.id());
 
         String grove = plot.podName();
-        String build = "exec " + grove + "-build ";
-        String unpack = "exec " + grove + "-unpack ";
+        String plant = "exec " + grove + "-plant ";
         String run = "exec " + grove + " ";
         List<String> expected = List.of(
-            build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/initialize'",
-            build + logged("'/tmp/orchard/initialize'", "/tmp/orchard/initialize.log"),
-            build + pack(plot),
-            build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/build.sh'",
-            build + "'sh' '/tmp/orchard/build.sh' '/var/lib/orchard/workspaces/" + plot.id() + "' '/out'",
-            "POST " + NS + "/pods/" + grove + "-unpack",
-            unpack + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/setup-unpacker.sh'",
-            unpack + "'sh' '/tmp/orchard/setup-unpacker.sh'",
-            build + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/serve.sh'",
-            build + "'sh' '/tmp/orchard/serve.sh' '/out'",
-            unpack + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/fetch.sh'",
-            unpack + "'sh' '/tmp/orchard/fetch.sh' 'http://10.1.2.3:8080' '1111' '2222'",
-            unpack + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/unpack.sh'",
-            unpack + "'sh' '/tmp/orchard/unpack.sh' 'vscode' 'root'",
-            unpack + "cat > '/v/rootfs/.orchard/enter' && chmod 755 '/v/rootfs/.orchard/enter'",
-            unpack + "cat > '/v/rootfs/.orchard/defaults' && chmod 644 '/v/rootfs/.orchard/defaults'",
-            unpack + "cat > '/v/rootfs/.orchard/on-create' && chmod 644 '/v/rootfs/.orchard/on-create'",
-            unpack + "cat > '/v/rootfs/.orchard/update-content' && chmod 644 '/v/rootfs/.orchard/update-content'",
-            unpack + "cat > '/v/rootfs/.orchard/post-create' && chmod 644 '/v/rootfs/.orchard/post-create'",
-            unpack + "cat > '/v/rootfs/.orchard/post-start' && chmod 644 '/v/rootfs/.orchard/post-start'",
-            "DELETE " + BUILD_NS + "/pods/" + grove + "-build",
-            "DELETE " + NS + "/pods/" + grove + "-unpack",
+            plant + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/initialize'",
+            plant + logged("'/tmp/orchard/initialize'", "/tmp/orchard/initialize.log"),
+            plant + pack(plot),
+            plant + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/build.sh'",
+            plant + "'sh' '/tmp/orchard/build.sh' '/var/lib/orchard/workspaces/" + plot.id() + "' '/out'",
+            plant + "mkdir -p /tmp/orchard && cat > '/tmp/orchard/unpack.sh'",
+            plant + "'sh' '/tmp/orchard/unpack.sh' 'vscode' 'root'",
+            plant + "cat > '/v/rootfs/.orchard/enter' && chmod 755 '/v/rootfs/.orchard/enter'",
+            plant + "cat > '/v/rootfs/.orchard/defaults' && chmod 644 '/v/rootfs/.orchard/defaults'",
+            plant + "cat > '/v/rootfs/.orchard/on-create' && chmod 644 '/v/rootfs/.orchard/on-create'",
+            plant + "cat > '/v/rootfs/.orchard/update-content' && chmod 644 '/v/rootfs/.orchard/update-content'",
+            plant + "cat > '/v/rootfs/.orchard/post-create' && chmod 644 '/v/rootfs/.orchard/post-create'",
+            plant + "cat > '/v/rootfs/.orchard/post-start' && chmod 644 '/v/rootfs/.orchard/post-start'",
+            "DELETE " + NS + "/pods/" + grove + "-plant",
             "PUT " + NS + "/persistentvolumeclaims/" + grove,
             "POST " + NS + "/pods/" + grove);
         assertThat(journal).startsWith(expected.toArray(String[]::new));
@@ -521,8 +544,7 @@ class KubernetesGroveProviderTest {
             "/workspaces/" + plot.id());
         assertThat(after.subList(1, 5)).containsExactly(run + hook("on-create"), run + hook("update-content"),
             run + hook("post-create"), run + hook("post-start"));
-        assertThat(buildPod(plot)).isNull();
-        assertThat(unpackPod(plot)).isNull();
+        assertThat(plantPod(plot)).isNull();
         assertThat(pod(plot)).isNotNull();
     }
 
@@ -698,46 +720,22 @@ class KubernetesGroveProviderTest {
             .doesNotContain("privileged", "rootfs/proc");
     }
 
-    @Test
-    void theTokenTravelsOnStandardInputOnly() {
-        grown(provider());
-
-        String token = exec("'sh' '/tmp/orchard/serve.sh'").stdin();
-        assertThat(token).matches("[0-9a-f]{64}");
-        assertThat(exec("'sh' '/tmp/orchard/fetch.sh'").stdin()).isEqualTo(token);
-        assertThat(requests).noneMatch(request -> request.contains(token));
-        assertThat(execs).noneMatch(e -> e.command().contains(token));
-        assertThat(journal).noneMatch(entry -> entry.contains(token));
-        assertThat(server.created("pods").toString()).doesNotContain(token);
-        assertThat(server.created("persistentvolumeclaims").toString()).doesNotContain(token);
-    }
-
-    @Test
-    void everyPlantHasItsOwnToken() {
-        grown(provider());
-        grown(provider());
-
-        assertThat(execs.stream().filter(e -> e.command().startsWith("'sh' '/tmp/orchard/serve.sh'"))
-            .map(FakeApiServer.Exec::stdin).distinct()).hasSize(2);
-    }
-
     private void assertRotsAndLeavesNoPlantPod(Seed seed) {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
         journal.clear();
 
         assertThat(grow(provider, plot, seed).state()).isEqualTo(FruitState.ROTTED);
-        assertThat(buildPod(plot)).isNull();
-        assertThat(unpackPod(plot)).isNull();
-        assertThat(journal).contains("DELETE " + BUILD_NS + "/pods/" + plot.podName() + "-build");
+        assertThat(plantPod(plot)).isNull();
+        assertThat(journal).contains("DELETE " + NS + "/pods/" + plot.podName() + "-plant");
     }
 
     @Test
-    void aFailedBuildDeletesTheBuildPod() {
+    void aFailedBuildDeletesThePlantPodAndStartsNoGrovePod() {
         failing = "'sh' '/tmp/orchard/build.sh'";
 
         assertRotsAndLeavesNoPlantPod(SEED);
-        assertThat(count("POST", "/namespaces/" + NS + "/pods")).isZero();
+        assertThat(count("POST", "/pods")).isEqualTo(1);
     }
 
     @Test
@@ -754,7 +752,7 @@ class KubernetesGroveProviderTest {
     }
 
     @Test
-    void aFailedUnpackDeletesBothPlantPods() {
+    void aFailedUnpackDeletesThePlantPod() {
         failing = "'sh' '/tmp/orchard/unpack.sh'";
 
         assertRotsAndLeavesNoPlantPod(SEED);
@@ -782,13 +780,13 @@ class KubernetesGroveProviderTest {
     }
 
     @Test
-    void anAbandonedPlantLeavesNoBuildPodAndKeepsTheVolume() {
+    void anAbandonedPlantLeavesNoPlantPodAndKeepsTheVolume() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
 
         provider.abandonPlant(plot);
 
-        assertThat(buildPod(plot)).isNull();
+        assertThat(plantPod(plot)).isNull();
         assertThat(pvc(plot)).isNotNull();
     }
 
@@ -797,11 +795,11 @@ class KubernetesGroveProviderTest {
     void anEvictionIsLoggedAsTheReasonAPlantFailed() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
-        String build = plot.podName() + "-build";
+        String plant = plot.podName() + "-plant";
         failing = "'sh' '/tmp/orchard/build.sh'";
         server.shell = exec -> {
             if (exec.command().startsWith(failing)) {
-                server.put("pods", build, buildPod(plot).status(new V1PodStatus().phase("Failed")
+                server.put("pods", plant, plantPod(plot).status(new V1PodStatus().phase("Failed")
                     .reason("Evicted").message("Usage of EmptyDir volume \"out\" exceeds the limit \"100Gi\".")));
             }
             return shell(exec);
@@ -816,7 +814,7 @@ class KubernetesGroveProviderTest {
         }
 
         assertThat(logged.toString(StandardCharsets.UTF_8))
-            .contains(build + " was evicted: Usage of EmptyDir volume \"out\" exceeds the limit");
+            .contains(plant + " was evicted: Usage of EmptyDir volume \"out\" exceeds the limit");
     }
 
     private static final String COMPOSE_CONFIG =
@@ -989,7 +987,7 @@ class KubernetesGroveProviderTest {
         }).build());
 
         assertThat(grow(provider, plot, SEED).state()).isEqualTo(FruitState.ROTTED);
-        assertThat(buildPod(plot)).isNull();
+        assertThat(plantPod(plot)).isNull();
     }
 
     private static DevfileSeed devfileSeed() {
@@ -1038,7 +1036,7 @@ class KubernetesGroveProviderTest {
     }
 
     @Test
-    void theHostIsTheBuildPodUntilTheGrovePodExists() throws Exception {
+    void theHostIsThePlantPodUntilTheGrovePodExists() throws Exception {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
         var host = provider.host(plot);
@@ -1049,7 +1047,7 @@ class KubernetesGroveProviderTest {
         host.executeStreaming("three", line -> { }, 10);
 
         assertThat(List.of(exec("one").pod(), exec("two").pod(), exec("three").pod()))
-            .containsExactly(plot.podName() + "-build", plot.podName(), plot.podName());
+            .containsExactly(plot.podName() + "-plant", plot.podName(), plot.podName());
         assertThat(exec("two").stdin()).isEqualTo("secret");
         assertThat(provider.workspacePath(plot)).isEqualTo(plot.workspacePath().toString());
     }
@@ -1108,7 +1106,7 @@ class KubernetesGroveProviderTest {
     @Test
     void plantBlightsWithClusterReasonWhenThePodCannotStart() {
         kubeletStatus = failed();
-        KubernetesGroveProvider provider = provider();
+        KubernetesGroveProvider provider = provider("fast");
 
         assertThat(provider.plantSubstrate(draft(provider, groveId)).join().state()).isEqualTo(PlotState.BLIGHTED);
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
@@ -1216,16 +1214,13 @@ class KubernetesGroveProviderTest {
 
     /** A stop may arrive while a plant's pods are still there, holding the plot's size. */
     @Test
-    void dormantDeletesThePlantPodsToo() {
+    void dormantDeletesThePlantPodToo() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
-        server.put("pods", plot.podName() + "-unpack",
-            new V1Pod().metadata(new V1ObjectMeta().name(plot.podName() + "-unpack")));
 
         provider.dormant(plot).join();
 
-        assertThat(buildPod(plot)).isNull();
-        assertThat(unpackPod(plot)).isNull();
+        assertThat(plantPod(plot)).isNull();
     }
 
     @Test
@@ -1303,22 +1298,18 @@ class KubernetesGroveProviderTest {
     void uprootDeletesEveryPodAndTheVolume() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = grown(provider);
-        for (String suffix : List.of("-build", "-unpack")) {
-            server.put("pods", plot.podName() + suffix,
-                new V1Pod().metadata(new V1ObjectMeta().name(plot.podName() + suffix)));
-        }
+        server.put("pods", plot.podName() + "-plant",
+            new V1Pod().metadata(new V1ObjectMeta().name(plot.podName() + "-plant")));
         journal.clear();
 
         provider.uproot(plot).join();
 
         assertThat(journal).containsExactlyInAnyOrder(
             "DELETE " + NS + "/pods/" + plot.podName(),
-            "DELETE " + NS + "/pods/" + plot.podName() + "-unpack",
-            "DELETE " + BUILD_NS + "/pods/" + plot.podName() + "-build",
+            "DELETE " + NS + "/pods/" + plot.podName() + "-plant",
             "DELETE " + NS + "/persistentvolumeclaims/" + plot.podName());
         assertThat(pod(plot)).isNull();
-        assertThat(buildPod(plot)).isNull();
-        assertThat(unpackPod(plot)).isNull();
+        assertThat(plantPod(plot)).isNull();
         assertThat(pvc(plot)).isNull();
     }
 
@@ -1343,21 +1334,20 @@ class KubernetesGroveProviderTest {
     }
 
     @Test
-    void forbiddenExecNamesBothNamespaces() {
+    void forbiddenExecNamesTheNamespace() {
         KubernetesGroveProvider provider = provider();
         refused = request -> request.getTarget().contains("/exec?");
 
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
             .hasMessageContaining("RoleBindings to the chart's ClusterRoles")
             .hasMessageContaining("groves.enabled=true")
-            .hasMessageContaining("groves.namespaces (name: " + NS + ", buildNamespace: " + BUILD_NS + ")")
+            .hasMessageContaining("groves.namespaces (name: " + NS + ")")
             .hasMessageContaining("by hand")
-            .hasMessageContaining("'" + BUILD_NS + "'")
             .hasMessageContaining("pods/exec");
     }
 
     @Test
-    void forbiddenNamesBothNamespaces() {
+    void forbiddenNamesTheNamespace() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = draft(provider, groveId);
         refused = request -> true;
@@ -1370,18 +1360,15 @@ class KubernetesGroveProviderTest {
             () -> provider.uproot(plot).join())) {
             assertThatThrownBy(call)
                 .hasMessageContaining("'" + NS + "'")
-                .hasMessageContaining("'" + BUILD_NS + "'")
                 .hasMessageContaining("groves.enabled");
         }
     }
 
     @Test
-    void availableWhenPodsCanBeListedInBothNamespaces() {
+    void availableWhenPodsCanBeListedInTheNamespace() {
         assertThat(provider().isAvailable()).isTrue();
-        for (String namespace : List.of(NS, BUILD_NS)) {
-            refused = request -> request.getTarget().contains("/" + namespace + "/");
-            assertThat(provider().isAvailable()).as(namespace).isFalse();
-        }
+        refused = request -> request.getTarget().contains("/" + NS + "/");
+        assertThat(provider().isAvailable()).isFalse();
     }
 
     @Test

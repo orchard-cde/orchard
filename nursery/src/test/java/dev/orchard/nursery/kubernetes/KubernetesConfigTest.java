@@ -20,7 +20,6 @@ class KubernetesConfigTest {
     private static Map<String, Object> map() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("namespace", "groves");
-        map.put("buildNamespace", "builds");
         map.put("builderImage", "registry.example.com/builder:1");
         map.put("buildkitImage", "registry.example.com/buildkit:1");
         map.put("pauseImage", "registry.example.com/pause:1");
@@ -44,7 +43,7 @@ class KubernetesConfigTest {
     @Test
     void bindsEveryField() {
         assertThat(bind(map())).isEqualTo(new KubernetesConfig(
-            "groves", "builds", "registry.example.com/builder:1", "registry.example.com/buildkit:1",
+            "groves", "registry.example.com/builder:1", "registry.example.com/buildkit:1",
             "registry.example.com/pause:1", "fast", Path.of("/etc/orchard/kubeconfig"), 1, 2, 3, 4, 5, 6, 7, 8));
     }
 
@@ -90,20 +89,18 @@ class KubernetesConfigTest {
     @Test
     void onlyNamespaceIsRequired() {
         assertThat(bind(Map.of("namespace", "groves")))
-            .isEqualTo(new KubernetesConfig("groves", "groves-build", "ubuntu:latest", "moby/buildkit:rootless",
+            .isEqualTo(new KubernetesConfig("groves", "ubuntu:latest", "moby/buildkit:rootless",
                 "registry.k8s.io/pause:3.10.1", null, null, 300, 900, 3600, 120, 600, 5, 100, 8));
     }
 
     @Test
-    void blankBuildNamespaceAndImagesTakeTheDefaults() {
+    void blankImagesTakeTheDefaults() {
         for (String value : new String[] {"", "  ", null}) {
             Map<String, Object> map = map();
-            map.put("buildNamespace", value);
             map.put("builderImage", value);
             map.put("buildkitImage", value);
             map.put("pauseImage", value);
 
-            assertThat(bind(map).buildNamespace()).isEqualTo("groves-build");
             assertThat(bind(map).builderImage()).isEqualTo("ubuntu:latest");
             assertThat(bind(map).buildkitImage()).isEqualTo("moby/buildkit:rootless");
             assertThat(bind(map).pauseImage()).isEqualTo("registry.k8s.io/pause:3.10.1");
@@ -158,22 +155,8 @@ class KubernetesConfigTest {
     }
 
     @Test
-    void namespacesAndKubeconfigRelocate() {
+    void namespaceAndKubeconfigRelocate() {
         assertThat(bind(map()).relocatingFields()).containsOnly(
-            Map.entry("namespace", "groves"), Map.entry("buildNamespace", "builds"),
-            Map.entry("kubeconfig", Path.of("/etc/orchard/kubeconfig")));
-    }
-
-    @Test
-    void aDerivedBuildNamespaceTooLongForKubernetesIsRejected() {
-        assertThat(bind(Map.of("namespace", "a".repeat(57))).buildNamespace()).hasSize(63);
-
-        assertThatThrownBy(() -> bind(Map.of("namespace", "a".repeat(58))))
-            .isInstanceOf(ProviderConfigurationException.class)
-            .hasMessageStartingWith("kubernetes config: ")
-            .hasMessageContaining("buildNamespace")
-            .hasMessageContaining("63");
-        assertThat(bind(Map.of("namespace", "a".repeat(58), "buildNamespace", "builds")).buildNamespace())
-            .isEqualTo("builds");
+            Map.entry("namespace", "groves"), Map.entry("kubeconfig", Path.of("/etc/orchard/kubeconfig")));
     }
 }

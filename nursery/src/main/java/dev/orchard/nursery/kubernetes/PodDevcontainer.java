@@ -391,12 +391,12 @@ record PodDevcontainer(
         return word.toString();
     }
 
-    /** Build flags that ask BuildKit for what the build pod does not give. */
+    /** Build flags that ask BuildKit for what the plant pod does not give. */
     private static final Set<String> BUILD_PERMISSIONS =
         Set.of("--allow", "--security-opt", "--cap-add", "--device", "--network");
 
     /**
-     * {@code build.options} without those that ask for more than the build pod gives, each named in
+     * {@code build.options} without those that ask for more than the plant pod gives, each named in
      * {@code ignored}. A network of {@code default} or {@code none} asks for nothing.
      */
     static List<String> buildOptions(List<String> options, Set<String> ignored) {
