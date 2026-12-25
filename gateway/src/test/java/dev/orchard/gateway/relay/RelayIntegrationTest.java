@@ -104,7 +104,7 @@ class RelayIntegrationTest {
         GatewayProperties properties = gatewayProperties(internalKeyPath, trellisStub);
         KeyAuthenticator keyAuthenticator = buildKeyAuthenticator(properties);
 
-        SeedlingRelay relay = new SeedlingRelay(buildSshClient(), properties, new GatewayCluster(properties));
+        SeedlingRelay relay = new SeedlingRelay(buildSshClient(), properties, new PodRelay(properties));
         relay.start(); // package-private @PostConstruct equivalent; no Spring context here
 
         gateway = buildGateway(keyAuthenticator, relay);

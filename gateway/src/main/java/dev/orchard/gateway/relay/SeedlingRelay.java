@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit;
  * route: a VM route is pumped through the gateway→seedling SSH client (username {@code cultivator},
  * internal key, loaded on the first VM route); a container route runs {@code <runtime> exec} on
  * the gateway host via {@link ContainerExecCommand}; a pod route runs it in the grove's pod via
- * {@link PodExecCommand}, over {@link GatewayCluster}.
+ * {@link PodExecCommand}, built by {@link PodRelay}.
  */
 @Component
 public class SeedlingRelay {
@@ -47,21 +47,20 @@ public class SeedlingRelay {
 
     private final SshClient sshClient;
     private final GatewayProperties properties;
-    private final GatewayCluster cluster;
+    private final PodRelay pods;
     private final ProcessLauncher launcher;
 
     private volatile KeyPair internalKey;
 
     @Autowired
-    public SeedlingRelay(SshClient sshClient, GatewayProperties properties, GatewayCluster cluster) {
-        this(sshClient, properties, cluster, ProcessLauncher.processBuilder());
+    public SeedlingRelay(SshClient sshClient, GatewayProperties properties, PodRelay pods) {
+        this(sshClient, properties, pods, ProcessLauncher.processBuilder());
     }
 
-    SeedlingRelay(SshClient sshClient, GatewayProperties properties, GatewayCluster cluster,
-                  ProcessLauncher launcher) {
+    SeedlingRelay(SshClient sshClient, GatewayProperties properties, PodRelay pods, ProcessLauncher launcher) {
         this.sshClient = sshClient;
         this.properties = properties;
-        this.cluster = cluster;
+        this.pods = pods;
         this.launcher = launcher;
     }
 
@@ -164,7 +163,7 @@ public class SeedlingRelay {
         return switch (route.details()) {
             case Vm _ -> new RelayCommand(this, mode, argument);
             case Container container -> new ContainerExecCommand(route, container, mode, argument, launcher);
-            case Pod pod -> new PodExecCommand(route, pod, mode, argument, cluster::exec);
+            case Pod pod -> pods.command(route, pod, mode, argument);
         };
     }
 }

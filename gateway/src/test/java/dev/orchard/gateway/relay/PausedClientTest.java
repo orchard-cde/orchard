@@ -258,7 +258,7 @@ class PausedClientTest {
         GatewayProperties properties = new GatewayProperties();
         properties.setInternalSshKeyPath(keyFile.toString());
         SshClient client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties, new GatewayCluster(properties));
+        SeedlingRelay relay = new SeedlingRelay(client, properties, new PodRelay(properties));
         relay.start();
         closeables.add(client::stop);
         return relay;

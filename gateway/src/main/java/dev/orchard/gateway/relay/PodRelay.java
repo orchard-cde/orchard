@@ -1,5 +1,7 @@
 package dev.orchard.gateway.relay;
 
+import dev.orchard.core.model.GatewayRoute;
+import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.gateway.config.GatewayProperties;
 import dev.orchard.vine.KubernetesClients;
 import dev.orchard.vine.KubernetesRetry;
@@ -7,22 +9,27 @@ import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import io.kubernetes.client.openapi.ApiClient;
 import jakarta.annotation.PreDestroy;
+import org.apache.sshd.server.command.Command;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 
-/** The cluster as the gateway uses it: exec into its pods. */
+/** Relays sessions of pod routes, over one Kubernetes client that it builds and closes. */
 @Component
-class GatewayCluster {
+class PodRelay {
 
     private final KubernetesRetry retry;
     private ApiClient client;
 
-    GatewayCluster(GatewayProperties properties) {
+    PodRelay(GatewayProperties properties) {
         this.retry = properties.getKubernetes().retry();
     }
 
-    PodExec exec(PodRef pod) {
+    Command command(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String argument) {
+        return new PodExecCommand(route, pod, mode, argument, this::exec);
+    }
+
+    private PodExec exec(PodRef pod) {
         return new PodExec(client(), pod, retry);
     }
 
