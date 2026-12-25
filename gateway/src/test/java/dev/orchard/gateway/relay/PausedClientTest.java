@@ -7,7 +7,6 @@ import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.gateway.api.GatewayRoute;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
-import dev.orchard.vine.PodExec;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
@@ -38,7 +37,6 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -174,13 +172,16 @@ class PausedClientTest {
             return true;
         });
         CommandFactory commands = switch (relayed) {
-            case POD -> (channel, command) -> new PodExecCommand(route, (Pod) route.details(), RelayCommand.Mode.EXEC, command, (pod, argv, stdin, tty) -> podSession()) {
-                @Override
-                public void run() {
-                    super.run();
-                    ended.countDown();
-                }
-            };
+            case POD -> {
+                FakeExecServer cluster = cluster();
+                yield (channel, command) -> new PodExecCommand(route, (Pod) route.details(), RelayCommand.Mode.EXEC, command, cluster.client()) {
+                    @Override
+                    public void run() {
+                        super.run();
+                        ended.countDown();
+                    }
+                };
+            }
             case CONTAINER -> (channel, command) -> new ContainerExecCommand(route, (Container) route.details(), RelayCommand.Mode.EXEC, command, (argv, env) -> finishedProcess()) {
                 @Override
                 public void run() {
@@ -293,37 +294,14 @@ class PausedClientTest {
         };
     }
 
-    private static PodExec.Session podSession() {
-        InputStream stdout = new ByteArrayInputStream(output());
-        CompletableFuture<Integer> exit = CompletableFuture.completedFuture(0);
-        return new PodExec.Session() {
-            @Override
-            public OutputStream stdin() {
-                return OutputStream.nullOutputStream();
-            }
-
-            @Override
-            public InputStream stdout() {
-                return stdout;
-            }
-
-            @Override
-            public InputStream stderr() {
-                return InputStream.nullInputStream();
-            }
-
-            @Override
-            public CompletableFuture<Integer> exitCode() {
-                return exit;
-            }
-
-            @Override
-            public void resize(int columns, int rows) {
-            }
-
-            @Override
-            public void close() {
-            }
+    /** A cluster whose every exec writes {@link #output()} and succeeds. */
+    private FakeExecServer cluster() throws IOException {
+        FakeExecServer cluster = new FakeExecServer(tempDir);
+        closeables.add(cluster);
+        cluster.onOpen = exec -> {
+            exec.out(output());
+            exec.exit(0);
         };
+        return cluster;
     }
 }

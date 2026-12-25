@@ -5,6 +5,7 @@ import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
 import dev.orchard.vine.ContainerExec;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
+import io.kubernetes.client.openapi.ApiClient;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;
 
@@ -53,7 +54,7 @@ public class PodExecCommand extends ContainerExecCommand {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final PodExecOpener opener;
+    private final ApiClient client;
     /** Makes this session's end marker one that the command's output does not hold by chance. */
     private final String nonce;
 
@@ -65,10 +66,10 @@ public class PodExecCommand extends ContainerExecCommand {
 
     private final Pod pod;
 
-    PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command, PodExecOpener opener) {
+    PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command, ApiClient client) {
         super(route, pod, mode, command, null);
         this.pod = pod;
-        this.opener = opener;
+        this.client = client;
         byte[] random = new byte[16];
         RANDOM.nextBytes(random);
         this.nonce = HexFormat.of().formatHex(random);
@@ -86,7 +87,8 @@ public class PodExecCommand extends ContainerExecCommand {
         String term = env.getEnv().get(Environment.ENV_TERM);
         PodExec.Session started;
         try {
-            started = opener.open(new PodRef(pod.namespace(), pod.podName()), argv(term), true, term != null);
+            started = new PodExec(client, new PodRef(pod.namespace(), pod.podName()))
+                    .open(argv(term), true, term != null);
         } catch (IOException | RuntimeException e) {
             log.warn("Pod exec failed to start: {}", e.toString());
             writeError("failed to start the shell: " + e.getMessage());

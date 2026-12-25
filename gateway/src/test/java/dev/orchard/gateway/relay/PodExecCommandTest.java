@@ -2,35 +2,35 @@ package dev.orchard.gateway.relay;
 
 import dev.orchard.gateway.api.RouteConnectionDetails.Pod;
 import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.vine.PodExec;
-import dev.orchard.vine.PodRef;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;
 import org.apache.sshd.server.SignalListener;
 import org.apache.sshd.server.channel.ChannelSession;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.springframework.test.util.ReflectionTestUtils;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -43,78 +43,91 @@ import static org.mockito.Mockito.when;
 class PodExecCommandTest {
 
     private static final String WRAPPER = (String) ReflectionTestUtils.getField(PodExecCommand.class, "WRAPPER");
+    private static final String GROVE_POD = "/api/v1/namespaces/groves/pods/grove-1/exec";
 
-    private final FakeSession session = new FakeSession();
-    private final List<Opened> opened = new CopyOnWriteArrayList<>();
-    private final PodExecOpener opener = (pod, argv, stdin, tty) -> {
-        opened.add(new Opened(pod, argv, stdin, tty));
-        return session;
-    };
+    @TempDir
+    Path home;
 
-    private record Opened(PodRef pod, List<String> argv, boolean stdin, boolean tty) {}
+    private FakeExecServer server;
+
+    @BeforeEach
+    void startServer() throws IOException {
+        server = new FakeExecServer(home);
+    }
+
+    @AfterEach
+    void stopServer() {
+        server.close();
+    }
 
     private static GatewayRoute route() {
         return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1", null, null));
     }
 
     private static List<String> concat(List<String> first, String... rest) {
-        return java.util.stream.Stream.concat(first.stream(), java.util.stream.Stream.of(rest)).toList();
+        return Stream.concat(first.stream(), Stream.of(rest)).toList();
     }
 
-    /** The argv of the last exec opened: the wrapper, that exec's nonce, then {@code exec}. */
+    /** The argv of the last exec: the wrapper, that exec's nonce, then {@code exec}. */
     private List<String> wrapped(String... exec) {
         return concat(List.of("/bin/sh", "-c", WRAPPER, "orchard-exec", nonce()), exec);
     }
 
     private String nonce() {
-        return opened.getLast().argv().get(4);
+        return server.execs.getLast().argv.get(4);
+    }
+
+    /** One exec of the grove's pod was asked for, with stdin. */
+    private void assertOneExec(List<String> argv, boolean tty) {
+        assertThat(server.execs).singleElement().satisfies(exec -> {
+            assertThat(exec.path).isEqualTo(GROVE_POD);
+            assertThat(exec.argv).isEqualTo(argv);
+            assertThat(exec.stdin).isTrue();
+            assertThat(exec.tty).isEqualTo(tty);
+        });
     }
 
     @Test
     void ttyRequestEntersALoginShellWithTheClientsTerm() throws Exception {
+        server.onOpen = exec -> exec.exit(0);
         Run run = start(route(), RelayCommand.Mode.SHELL, null, "",
                 Map.of(Environment.ENV_TERM, "xterm"));
-        session.exit(0);
 
         assertThat(run.awaitExit()).isZero();
-        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"), List.of(
-                "/.orchard/enter", "-e", "TERM=xterm", "/bin/sh", "-l"), true, true));
+        assertOneExec(List.of("/.orchard/enter", "-e", "TERM=xterm", "/bin/sh", "-l"), true);
     }
 
     @Test
     void execCommandReachesShellUnaltered() throws Exception {
-        String command = "echo 'a b' \"$HOME\" $(id); exit 0";
+        String command = "echo 'a b' \"$HOME\" $(id); exit 0 & a+b%20";
+        server.onOpen = exec -> exec.exit(0);
         Run run = start(route(), RelayCommand.Mode.EXEC, command, "", Map.of());
-        session.exit(0);
 
         run.awaitExit();
-        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"),
-                wrapped("/.orchard/enter", "/bin/sh", "-c", command), true, false));
+        assertOneExec(wrapped("/.orchard/enter", "/bin/sh", "-c", command), false);
     }
 
     @Test
     void execWithAPtyHasNoWrapper() throws Exception {
+        server.onOpen = exec -> exec.exit(0);
         Run run = start(route(), RelayCommand.Mode.EXEC, "top", "", Map.of(Environment.ENV_TERM, "vt100"));
-        session.exit(0);
 
         run.awaitExit();
-        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"),
-                List.of("/.orchard/enter", "-e", "TERM=vt100", "/bin/sh", "-c", "top"), true, true));
+        assertOneExec(List.of("/.orchard/enter", "-e", "TERM=vt100", "/bin/sh", "-c", "top"), true);
     }
 
     @Test
     void shellWithoutAPtyIsWrapped() throws Exception {
+        server.onOpen = exec -> exec.exit(0);
         Run run = start(route(), RelayCommand.Mode.SHELL, null, "", Map.of());
-        session.exit(0);
 
         run.awaitExit();
-        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"),
-                wrapped("/.orchard/enter", "/bin/sh", "-l"), true, false));
+        assertOneExec(wrapped("/.orchard/enter", "/bin/sh", "-l"), false);
     }
 
     @Test
     void eachSessionHasItsOwnNonce() throws Exception {
-        session.exit(0);
+        server.onOpen = exec -> exec.exit(0);
         start(route(), RelayCommand.Mode.EXEC, "true", "", Map.of()).awaitExit();
         String first = nonce();
         start(route(), RelayCommand.Mode.EXEC, "true", "", Map.of()).awaitExit();
@@ -122,240 +135,58 @@ class PodExecCommandTest {
         assertThat(first).matches("[0-9a-f]{32}").isNotEqualTo(nonce());
     }
 
-    /** The exit status is left unreported, as the API server does while input is undelivered. */
-    @Test
-    void markersOnBothStreamsEndTheSessionWithoutTheServersStatus() throws Exception {
-        Feed out = new Feed();
-        Feed err = new Feed();
-        Run run = startFed(out, err);
-
-        out.send("out\n" + marker(7));
-        err.send("err\n" + marker(7));
-
-        assertThat(run.awaitExit()).isEqualTo(7);
-        assertThat(run.stdout.toString()).isEqualTo("out\n");
-        assertThat(run.stderr.toString()).isEqualTo("err\n");
-        assertThat(session.closed.await(5, TimeUnit.SECONDS)).isTrue();
-    }
-
-    @Test
-    void oneMarkerDoesNotEndTheSession() throws Exception {
-        Feed out = new Feed();
-        Feed err = new Feed();
-        Run run = startFed(out, err);
-
-        out.send("out\n" + marker(7));
-
-        assertThatThrownBy(() -> run.exit.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
-        err.send("err\n" + marker(7));
-        assertThat(run.awaitExit()).isEqualTo(7);
-    }
-
-    /** Output a background process writes after the command has exited is not the session's. */
-    @Test
-    void whatFollowsTheMarkerIsReadAndDropped() throws Exception {
-        Feed out = new Feed();
-        Feed err = new Feed();
-        Run run = startFed(out, err);
-
-        out.send("out\n" + marker(0) + "late");
-        out.send("later");
-        out.awaitTaken();
-        err.send(marker(0));
-
-        assertThat(run.awaitExit()).isZero();
-        assertThat(run.stdout.toString()).isEqualTo("out\n");
-    }
-
-    @Test
-    void markersSplitAcrossReadsAreStripped() throws Exception {
-        Feed out = new Feed();
-        Feed err = new Feed();
-        Run run = startFed(out, err);
-
-        for (byte b : ("out" + marker(130)).getBytes(StandardCharsets.UTF_8)) {
-            out.send(new byte[] {b});
-        }
-        String marked = "err" + marker(130);
-        err.send(marked.substring(0, 10));
-        err.send(marked.substring(10, marked.length() - 1));
-        err.send(marked.substring(marked.length() - 1));
-
-        assertThat(run.awaitExit()).isEqualTo(130);
-        assertThat(run.stdout.toString()).isEqualTo("out");
-        assertThat(run.stderr.toString()).isEqualTo("err");
-    }
-
-    @Test
-    void binaryOutputThatLooksLikeAMarkerIsDelivered() throws Exception {
-        Feed out = new Feed();
-        Feed err = new Feed();
-        Run run = startFed(out, err);
-        String nonce = nonce();
-        ByteArrayOutputStream data = new ByteArrayOutputStream();
-        for (int b = 0; b < 256; b++) {
-            data.write(b);
-        }
-        for (String lookalike : List.of("\u001e", "\u001eorch", "\u001eorchard-exit:" + "0".repeat(32) + ":1\u001e",
-                "\u001eorchard-exit:" + nonce + ":\u001e", "\u001eorchard-exit:" + nonce + ":1000\u001e",
-                "\u001eorchard-exit:" + nonce + ":1x", "\u001eorchard-exit:" + nonce.substring(1))) {
-            data.writeBytes(lookalike.getBytes(StandardCharsets.UTF_8));
-        }
-
-        out.send(data.toByteArray());
-        out.send(marker(0));
-        err.send("\u001eorchard-");
-        err.send(marker(0));
-
-        assertThat(run.awaitExit()).isZero();
-        assertThat(run.stdout.toByteArray()).isEqualTo(data.toByteArray());
-        assertThat(run.stderr.toString()).isEqualTo("\u001eorchard-");
-    }
-
-    @Test
-    void onlyWhatCouldBeAMarkerIsHeldBack() throws Exception {
-        Feed out = new Feed();
-        Feed err = new Feed();
-        Run run = startFed(out, err);
-
-        out.send("name? ");
-        awaitOutput(run, "name? ");
-        out.send("a\u001eorch");
-        awaitOutput(run, "name? a");
-        out.send("!");
-        awaitOutput(run, "name? a\u001eorch!");
-
-        out.send(marker(0));
-        err.send(marker(0));
-        assertThat(run.awaitExit()).isZero();
-    }
-
-    @Test
-    void aStreamEndingWithoutAMarkerTakesTheServersStatus() throws Exception {
-        Feed out = new Feed();
-        Feed err = new Feed();
-        Run run = startFed(out, err);
-
-        out.send("out\u001eorchard-exit:");
-        out.end();
-        err.send(marker(0));
-        err.end();
-        session.exit(9);
-
-        assertThat(run.awaitExit()).isEqualTo(9);
-        assertThat(run.stdout.toString()).isEqualTo("out\u001eorchard-exit:");
-        assertThat(run.stderr.toString()).isEmpty();
-    }
-
-    @Test
-    void aBrokenStreamDeliversWhatWasHeldAndReportsTheFailure() throws Exception {
-        Feed out = new Feed();
-        Feed err = new Feed();
-        Run run = startFed(out, err);
-
-        out.send("out\u001e");
-        out.fail("Pod exec stream failed: reset");
-        err.fail("Pod exec stream failed: reset");
-        session.exitCode.completeExceptionally(new IOException("Pod exec stream failed: reset"));
-
-        assertThat(run.awaitExit()).isEqualTo(255);
-        assertThat(run.stdout.toString()).isEqualTo("out\u001e");
-        assertThat(run.stderr.toString()).isEqualTo("Pod exec stream failed: reset\n");
-    }
-
-    @Test
-    void aTtySessionPassesEverythingThrough() throws Exception {
-        Feed out = new Feed();
-        session.stdout = out;
-        Run run = start(route(), RelayCommand.Mode.EXEC, "top", "", Map.of(Environment.ENV_TERM, "xterm"));
-        awaitOpened();
-        String output = "\u001eorchard-exit:" + "0".repeat(32) + ":1\u001e\u001e";
-
-        out.send(output);
-        out.end();
-        session.exit(0);
-
-        assertThat(run.awaitExit()).isZero();
-        assertThat(run.stdout.toString()).isEqualTo(output);
-    }
-
-    private Run startFed(Feed out, Feed err) throws Exception {
-        session.stdout = out;
-        session.stderr = err;
-        Run run = start(route(), RelayCommand.Mode.EXEC, "true", null, Map.of());
-        awaitOpened();
-        return run;
-    }
-
-    private String marker(int status) {
-        return "\u001eorchard-exit:" + nonce() + ":" + status + "\u001e";
-    }
-
-    private static void awaitOutput(Run run, String expected) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + 5_000;
-        while (!run.stdout.toString().equals(expected) && System.currentTimeMillis() < deadline) {
-            Thread.sleep(10);
-        }
-        assertThat(run.stdout.toString()).isEqualTo(expected);
-    }
-
     @Test
     void exitCodePropagates() throws Exception {
-        session.stdout = bytes("out\n");
-        session.stderr = bytes("err\n");
+        server.onOpen = exec -> {
+            exec.out("out\n");
+            exec.err("err\n");
+            exec.exit(7);
+        };
         Run run = start(route(), RelayCommand.Mode.EXEC, "exit 7", "", Map.of());
-        session.exit(7);
 
         assertThat(run.awaitExit()).isEqualTo(7);
         assertThat(run.stdout.toString()).isEqualTo("out\n");
         assertThat(run.stderr.toString()).isEqualTo("err\n");
-        assertThat(session.closed.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(server.awaitExec().closed.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test
     void clientEofClosesRemoteStdin() throws Exception {
         Run run = start(route(), RelayCommand.Mode.EXEC, "cat", "line\n", Map.of());
+        FakeExecServer.Exec exec = server.awaitExec();
 
-        assertThat(session.stdinClosed.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(session.stdin.toString()).isEqualTo("line\n");
-        session.exit(0);
+        assertThat(exec.stdinClosed.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(exec.received.toString()).isEqualTo("line\n");
+        exec.exit(0);
         assertThat(run.awaitExit()).isZero();
     }
 
     @Test
     void closingChannelClosesSession() throws Exception {
         Run run = start(route(), RelayCommand.Mode.SHELL, null, null, Map.of(Environment.ENV_TERM, "xterm"));
-        awaitOpened();
+        FakeExecServer.Exec exec = server.awaitExec();
 
         run.command.destroy(run.channel);
 
-        assertThat(session.closed.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(exec.closed.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test
     void closeWhileOpeningStillClosesSession() throws Exception {
-        CountDownLatch opening = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        PodExecCommand command = new PodExecCommand(route(), (Pod) route().details(), RelayCommand.Mode.EXEC, "true", (pod, argv, stdin, tty) -> {
-                    opening.countDown();
-                    boolean waiting = true;
-                    while (waiting) {
-                        try {
-                            release.await();
-                            waiting = false;
-                        } catch (InterruptedException e) {
-                            // destroy interrupts; the opener finishes regardless
-                        }
-                    }
-                    return session;
-                });
-        Run run = Run.start(command, "", Map.of());
-        assertThat(opening.await(5, TimeUnit.SECONDS)).isTrue();
+        CountDownLatch answer = new CountDownLatch(1);
+        server.answer = answer;
+        Run run = start(route(), RelayCommand.Mode.EXEC, "true", "", Map.of());
+        awaitRequest();
 
-        command.destroy(run.channel);
-        release.countDown();
+        run.command.destroy(run.channel);
+        answer.countDown();
 
-        assertThat(session.closed.await(5, TimeUnit.SECONDS)).isTrue();
+        var calls = server.client().getHttpClient().dispatcher();
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (calls.runningCallsCount() > 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(calls.runningCallsCount()).as("open connections").isZero();
     }
 
     @Test
@@ -363,24 +194,36 @@ class PodExecCommandTest {
         Map<String, String> env = new HashMap<>(Map.of(Environment.ENV_TERM, "xterm",
                 Environment.ENV_COLUMNS, "100", Environment.ENV_LINES, "30"));
         Run run = start(route(), RelayCommand.Mode.SHELL, null, null, env);
+        FakeExecServer.Exec exec = server.awaitExec();
         ArgumentCaptor<SignalListener> listener = ArgumentCaptor.forClass(SignalListener.class);
-        awaitSize("100x30");
+        awaitSize(exec, "{\"Width\":100,\"Height\":30}");
         verify(run.environment).addSignalListener(listener.capture(), eq(Signal.WINCH));
 
         env.put(Environment.ENV_COLUMNS, "132");
         env.put(Environment.ENV_LINES, "43");
         listener.getValue().signal(run.channel, Signal.WINCH);
 
-        awaitSize("132x43");
-        session.exit(0);
+        awaitSize(exec, "{\"Width\":132,\"Height\":43}");
+        exec.exit(0);
         run.awaitExit();
     }
 
     @Test
     void remoteExitWhileTheClientIsStillSending() throws Exception {
-        session.stdinFailure = new IOException("Pod exec has ended");
-        Run run = start(route(), RelayCommand.Mode.EXEC, "head -c 1", "x".repeat(100_000), Map.of());
-        session.exit(5);
+        server.onOpen = exec -> exec.exit(5);
+        InputStream endless = new InputStream() {
+            @Override
+            public int read() {
+                return 'x';
+            }
+
+            @Override
+            public int read(byte[] bytes, int offset, int length) {
+                Arrays.fill(bytes, offset, offset + length, (byte) 'x');
+                return length;
+            }
+        };
+        Run run = Run.start(command(route(), RelayCommand.Mode.EXEC, "head -c 1"), endless, Map.of());
 
         assertThat(run.awaitExit()).isEqualTo(5);
         assertThat(run.stderr.toString()).isEmpty();
@@ -388,10 +231,8 @@ class PodExecCommandTest {
 
     @Test
     void openFailureExits255WithMessage() throws Exception {
-        PodExecCommand command = new PodExecCommand(route(), (Pod) route().details(), RelayCommand.Mode.EXEC, "true", (pod, argv, stdin, tty) -> {
-                    throw new IOException("Pod exec could not start in groves/grove-1: HTTP 404");
-                });
-        Run run = Run.start(command, "", Map.of());
+        server.status = 404;
+        Run run = start(route(), RelayCommand.Mode.EXEC, "true", "", Map.of());
 
         assertThat(run.awaitExit()).isEqualTo(255);
         assertThat(run.stderr.toString()).contains("HTTP 404");
@@ -399,17 +240,20 @@ class PodExecCommandTest {
 
     @Test
     void lostStreamExits255WithMessage() throws Exception {
+        server.onOpen = FakeExecServer.Exec::hangUp;
         Run run = start(route(), RelayCommand.Mode.EXEC, "true", "", Map.of());
-        session.exitCode.completeExceptionally(new IOException("Pod exec stream failed: reset"));
 
         assertThat(run.awaitExit()).isEqualTo(255);
-        assertThat(run.stderr.toString()).isEqualTo("Pod exec stream failed: reset\n");
+        assertThat(run.stderr.toString()).isEqualTo("Pod exec closed before reporting an exit status\n");
     }
 
     @Test
     void outputThatCannotBeDeliveredIsNotReportedAsSuccess() throws Exception {
-        session.stdout = bytes("out\n");
-        PodExecCommand command = new PodExecCommand(route(), (Pod) route().details(), RelayCommand.Mode.EXEC, "cat big", opener);
+        server.onOpen = exec -> {
+            exec.out("out\n");
+            exec.exit(0);
+        };
+        PodExecCommand command = command(route(), RelayCommand.Mode.EXEC, "cat big");
         CompletableFuture<Integer> exit = new CompletableFuture<>();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         command.setInputStream(bytes(""));
@@ -423,7 +267,6 @@ class PodExecCommandTest {
         command.setExitCallback((code, message, closeImmediately) -> exit.complete(code));
         Environment environment = mock(Environment.class);
         when(environment.getEnv()).thenReturn(Map.of());
-        session.exit(0);
         command.start(mock(ChannelSession.class), environment);
 
         assertThat(exit.get(5, TimeUnit.SECONDS)).isEqualTo(255);
@@ -433,8 +276,8 @@ class PodExecCommandTest {
     /** A session left open after a failed write would take no more output and never end. */
     @Test
     void aFailedWriteClosesTheSessionWhileTheProcessRuns() throws Exception {
-        session.stderr = bytes("err\n");
-        PodExecCommand command = new PodExecCommand(route(), (Pod) route().details(), RelayCommand.Mode.SHELL, null, opener);
+        server.onOpen = exec -> exec.err("err\n");
+        PodExecCommand command = command(route(), RelayCommand.Mode.SHELL, null);
         CompletableFuture<Integer> exit = new CompletableFuture<>();
         command.setInputStream(new BlockingInputStream());
         command.setOutputStream(new ByteArrayOutputStream());
@@ -446,11 +289,11 @@ class PodExecCommandTest {
         });
         command.setExitCallback((code, message, closeImmediately) -> exit.complete(code));
         Environment environment = mock(Environment.class);
-        when(environment.getEnv()).thenReturn(Map.of(Environment.ENV_TERM, "xterm"));
+        when(environment.getEnv()).thenReturn(Map.of());
         command.start(mock(ChannelSession.class), environment);
 
         assertThat(exit.get(5, TimeUnit.SECONDS)).isEqualTo(255);
-        assertThat(session.closed.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(server.awaitExec().closed.await(5, TimeUnit.SECONDS)).isTrue();
     }
 
     @Test
@@ -459,7 +302,7 @@ class PodExecCommandTest {
 
         assertThat(run.awaitExit()).isEqualTo(1);
         assertThat(run.stderr.toString()).isEqualTo("sftp is not available for container groves\n");
-        assertThat(opened).isEmpty();
+        assertThat(server.execs).isEmpty();
     }
 
     /** The wrapper, run by the local shell with its input left open and unread. */
@@ -481,13 +324,12 @@ class PodExecCommandTest {
     void theRoutesUserAndFolderReachTheEntryScript() throws Exception {
         GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
                 new Pod("groves", "grove-1", "vscode", "/workspaces/p"));
+        server.onOpen = exec -> exec.exit(0);
 
         Run run = start(route, RelayCommand.Mode.EXEC, "id", "", Map.of());
-        session.exit(0);
 
         assertThat(run.awaitExit()).isZero();
-        assertThat(opened).containsExactly(new Opened(new PodRef("groves", "grove-1"), wrapped(
-                "/.orchard/enter", "-u", "vscode", "-w", "/workspaces/p", "/bin/sh", "-c", "id"), true, false));
+        assertOneExec(wrapped("/.orchard/enter", "-u", "vscode", "-w", "/workspaces/p", "/bin/sh", "-c", "id"), false);
     }
 
     @Test
@@ -508,28 +350,197 @@ class PodExecCommandTest {
 
         assertThat(run.awaitExit()).isEqualTo(255);
         assertThat(run.stderr.toString()).isEqualTo("pod route for grove " + route.groveId() + " names no pod\n");
-        assertThat(opened).isEmpty();
+        assertThat(server.execs).isEmpty();
     }
 
+    /** The exit status is left unreported, as the API server does while input is undelivered. */
+    @Test
+    void markersOnBothStreamsEndTheSessionWithoutTheServersStatus() throws Exception {
+        Run run = startOpen();
+        FakeExecServer.Exec exec = server.awaitExec();
+
+        exec.out("out\n" + marker(7));
+        exec.err("err\n" + marker(7));
+
+        assertThat(run.awaitExit()).isEqualTo(7);
+        assertThat(run.stdout.toString()).isEqualTo("out\n");
+        assertThat(run.stderr.toString()).isEqualTo("err\n");
+        assertThat(exec.closed.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void oneMarkerDoesNotEndTheSession() throws Exception {
+        Run run = startOpen();
+        FakeExecServer.Exec exec = server.awaitExec();
+
+        exec.out("out\n" + marker(7));
+
+        assertThatThrownBy(() -> run.exit.get(300, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+        exec.err("err\n" + marker(7));
+        assertThat(run.awaitExit()).isEqualTo(7);
+    }
+
+    /**
+     * Output a background process writes after the command has exited is not the session's. It is
+     * still read: left on the connection it would hold back the other stream's marker.
+     */
+    @Test
+    void whatFollowsTheMarkerIsReadAndDropped() throws Exception {
+        Run run = startOpen();
+        FakeExecServer.Exec exec = server.awaitExec();
+
+        exec.out("out\n" + marker(0) + "late");
+        for (int i = 0; i < 8; i++) {
+            exec.out(new byte[16 * 1024]);
+        }
+        exec.err(marker(0));
+
+        assertThat(run.awaitExit()).isZero();
+        assertThat(run.stdout.toString()).isEqualTo("out\n");
+    }
+
+    @Test
+    void markersSplitAcrossReadsAreStripped() throws Exception {
+        Run run = startOpen();
+        FakeExecServer.Exec exec = server.awaitExec();
+
+        for (byte b : ("out" + marker(130)).getBytes(StandardCharsets.UTF_8)) {
+            exec.out(new byte[] {b});
+        }
+        String marked = "err" + marker(130);
+        exec.err(marked.substring(0, 10));
+        exec.err(marked.substring(10, marked.length() - 1));
+        exec.err(marked.substring(marked.length() - 1));
+
+        assertThat(run.awaitExit()).isEqualTo(130);
+        assertThat(run.stdout.toString()).isEqualTo("out");
+        assertThat(run.stderr.toString()).isEqualTo("err");
+    }
+
+    @Test
+    void binaryOutputThatLooksLikeAMarkerIsDelivered() throws Exception {
+        Run run = startOpen();
+        FakeExecServer.Exec exec = server.awaitExec();
+        String nonce = nonce();
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        for (int b = 0; b < 256; b++) {
+            data.write(b);
+        }
+        for (String lookalike : List.of("\u001e", "\u001eorch", "\u001eorchard-exit:" + "0".repeat(32) + ":1\u001e",
+                "\u001eorchard-exit:" + nonce + ":\u001e", "\u001eorchard-exit:" + nonce + ":1000\u001e",
+                "\u001eorchard-exit:" + nonce + ":1x", "\u001eorchard-exit:" + nonce.substring(1))) {
+            data.writeBytes(lookalike.getBytes(StandardCharsets.UTF_8));
+        }
+
+        exec.out(data.toByteArray());
+        exec.out(marker(0));
+        exec.err("\u001eorchard-");
+        exec.err(marker(0));
+
+        assertThat(run.awaitExit()).isZero();
+        assertThat(run.stdout.toByteArray()).isEqualTo(data.toByteArray());
+        assertThat(run.stderr.toString()).isEqualTo("\u001eorchard-");
+    }
+
+    @Test
+    void onlyWhatCouldBeAMarkerIsHeldBack() throws Exception {
+        Run run = startOpen();
+        FakeExecServer.Exec exec = server.awaitExec();
+
+        exec.out("name? ");
+        awaitOutput(run, "name? ");
+        exec.out("a\u001eorch");
+        awaitOutput(run, "name? a");
+        exec.out("!");
+        awaitOutput(run, "name? a\u001eorch!");
+
+        exec.out(marker(0));
+        exec.err(marker(0));
+        assertThat(run.awaitExit()).isZero();
+    }
+
+    @Test
+    void aStreamEndingWithoutAMarkerTakesTheServersStatus() throws Exception {
+        Run run = startOpen();
+        FakeExecServer.Exec exec = server.awaitExec();
+
+        exec.out("out\u001eorchard-exit:");
+        exec.err(marker(0));
+        exec.exit(9);
+
+        assertThat(run.awaitExit()).isEqualTo(9);
+        assertThat(run.stdout.toString()).isEqualTo("out\u001eorchard-exit:");
+        assertThat(run.stderr.toString()).isEmpty();
+    }
+
+    @Test
+    void aBrokenStreamDeliversWhatWasHeldAndReportsTheFailure() throws Exception {
+        Run run = startOpen();
+        FakeExecServer.Exec exec = server.awaitExec();
+
+        exec.out("out\u001e");
+        awaitOutput(run, "out");
+        server.client().getHttpClient().dispatcher().cancelAll();
+
+        assertThat(run.awaitExit()).isEqualTo(255);
+        assertThat(run.stdout.toString()).isEqualTo("out\u001e");
+        assertThat(run.stderr.toString()).startsWith("Pod exec stream failed: ");
+    }
+
+    @Test
+    void aTtySessionPassesEverythingThrough() throws Exception {
+        Run run = start(route(), RelayCommand.Mode.EXEC, "top", null, Map.of(Environment.ENV_TERM, "xterm"));
+        FakeExecServer.Exec exec = server.awaitExec();
+        String output = "\u001eorchard-exit:" + "0".repeat(32) + ":1\u001e\u001e";
+
+        exec.out(output);
+        exec.exit(0);
+
+        assertThat(run.awaitExit()).isZero();
+        assertThat(run.stdout.toString()).isEqualTo(output);
+    }
+
+    /** A command without a PTY, whose client has sent nothing and not closed. */
+    private Run startOpen() throws IOException {
+        return start(route(), RelayCommand.Mode.EXEC, "true", null, Map.of());
+    }
+
+    private String marker(int status) {
+        return "\u001eorchard-exit:" + nonce() + ":" + status + "\u001e";
+    }
+
+    private static void awaitOutput(Run run, String expected) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (!run.stdout.toString().equals(expected) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+        assertThat(run.stdout.toString()).isEqualTo(expected);
+    }
+
+    private PodExecCommand command(GatewayRoute route, RelayCommand.Mode mode, String command) {
+        return new PodExecCommand(route, (Pod) route.details(), mode, command, server.client());
+    }
+
+    /** A null {@code stdin} is a client that has sent nothing and not closed. */
     private Run start(GatewayRoute route, RelayCommand.Mode mode, String command, String stdin,
                       Map<String, String> env) throws IOException {
-        return Run.start(new PodExecCommand(route, (Pod) route.details(), mode, command, opener), stdin, env);
+        return Run.start(command(route, mode, command), stdin == null ? new BlockingInputStream() : bytes(stdin), env);
     }
 
-    private void awaitOpened() throws InterruptedException {
+    private void awaitRequest() throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5_000;
-        while (opened.isEmpty() && System.currentTimeMillis() < deadline) {
+        while (server.execs.isEmpty() && System.currentTimeMillis() < deadline) {
             Thread.sleep(10);
         }
-        assertThat(opened).isNotEmpty();
+        assertThat(server.execs).isNotEmpty();
     }
 
-    private void awaitSize(String size) throws InterruptedException {
+    private static void awaitSize(FakeExecServer.Exec exec, String size) throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5_000;
-        while (!session.sizes.contains(size) && System.currentTimeMillis() < deadline) {
+        while (!exec.sizes.contains(size) && System.currentTimeMillis() < deadline) {
             Thread.sleep(10);
         }
-        assertThat(session.sizes).contains(size);
+        assertThat(exec.sizes).contains(size);
     }
 
     private static InputStream bytes(String text) {
@@ -539,12 +550,11 @@ class PodExecCommandTest {
     private record Run(PodExecCommand command, ChannelSession channel, Environment environment,
                        ByteArrayOutputStream stdout, ByteArrayOutputStream stderr, CompletableFuture<Integer> exit) {
 
-        /** A null {@code stdin} is a client that has sent nothing and not closed. */
-        static Run start(PodExecCommand command, String stdin, Map<String, String> env) throws IOException {
+        static Run start(PodExecCommand command, InputStream stdin, Map<String, String> env) throws IOException {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ByteArrayOutputStream err = new ByteArrayOutputStream();
             CompletableFuture<Integer> exit = new CompletableFuture<>();
-            command.setInputStream(stdin == null ? new BlockingInputStream() : bytes(stdin));
+            command.setInputStream(stdin);
             command.setOutputStream(out);
             command.setErrorStream(err);
             command.setExitCallback((code, message, closeImmediately) -> exit.complete(code));
@@ -569,142 +579,6 @@ class PodExecCommandTest {
                 throw new IOException(e);
             }
             return -1;
-        }
-    }
-
-    /** An output stream of the pod's, fed by the test: one {@code send} is at most one read. */
-    private static final class Feed extends InputStream {
-        private final BlockingQueue<Object> chunks = new LinkedBlockingQueue<>();
-        private byte[] current = new byte[0];
-        private int position;
-
-        void send(String text) {
-            send(text.getBytes(StandardCharsets.UTF_8));
-        }
-
-        void send(byte[] bytes) {
-            chunks.add(bytes);
-        }
-
-        void end() {
-            chunks.add(new byte[0]);
-        }
-
-        void fail(String message) {
-            chunks.add(new IOException(message));
-        }
-
-        void awaitTaken() throws InterruptedException {
-            long deadline = System.currentTimeMillis() + 5_000;
-            while (!chunks.isEmpty() && System.currentTimeMillis() < deadline) {
-                Thread.sleep(10);
-            }
-            assertThat(chunks).isEmpty();
-        }
-
-        @Override
-        public int read() throws IOException {
-            byte[] single = new byte[1];
-            return read(single, 0, 1) == -1 ? -1 : single[0] & 0xFF;
-        }
-
-        @Override
-        public int read(byte[] bytes, int offset, int length) throws IOException {
-            if (position == current.length) {
-                Object next;
-                try {
-                    next = chunks.take();
-                } catch (InterruptedException e) {
-                    throw new IOException(e);
-                }
-                if (next instanceof IOException failure) {
-                    throw failure;
-                }
-                current = (byte[]) next;
-                position = 0;
-                if (current.length == 0) {
-                    return -1;
-                }
-            }
-            int read = Math.min(length, current.length - position);
-            System.arraycopy(current, position, bytes, offset, read);
-            position += read;
-            return read;
-        }
-
-        @Override
-        public void close() {
-            fail("Stream closed");
-        }
-    }
-
-    private static final class FakeSession implements PodExec.Session {
-        final ByteArrayOutputStream stdin = new ByteArrayOutputStream();
-        final CountDownLatch stdinClosed = new CountDownLatch(1);
-        final CountDownLatch closed = new CountDownLatch(1);
-        final CompletableFuture<Integer> exitCode = new CompletableFuture<>();
-        final List<String> sizes = new CopyOnWriteArrayList<>();
-        volatile InputStream stdout = InputStream.nullInputStream();
-        volatile InputStream stderr = InputStream.nullInputStream();
-        volatile IOException stdinFailure;
-
-        void exit(int code) {
-            exitCode.complete(code);
-        }
-
-        @Override
-        public OutputStream stdin() {
-            return new OutputStream() {
-                @Override
-                public void write(int b) throws IOException {
-                    write(new byte[] {(byte) b}, 0, 1);
-                }
-
-                @Override
-                public void write(byte[] b, int off, int len) throws IOException {
-                    if (stdinFailure != null) {
-                        throw stdinFailure;
-                    }
-                    stdin.write(b, off, len);
-                }
-
-                @Override
-                public void close() {
-                    stdinClosed.countDown();
-                }
-            };
-        }
-
-        @Override
-        public InputStream stdout() {
-            return stdout;
-        }
-
-        @Override
-        public InputStream stderr() {
-            return stderr;
-        }
-
-        @Override
-        public CompletableFuture<Integer> exitCode() {
-            return exitCode;
-        }
-
-        @Override
-        public void resize(int columns, int rows) {
-            sizes.add(columns + "x" + rows);
-        }
-
-        @Override
-        public void close() {
-            exitCode.completeExceptionally(new IOException("closed"));
-            try {
-                stdout.close();
-                stderr.close();
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-            closed.countDown();
         }
     }
 }
