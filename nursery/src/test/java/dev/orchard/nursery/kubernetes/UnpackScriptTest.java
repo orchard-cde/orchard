@@ -14,7 +14,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * {@code unpack.sh} against hostile images and workspaces, in the unpack pod's own base image.
+ * {@code unpack.sh} against hostile images and workspaces, in the base image of the pod that runs it.
  * {@code umoci} is replaced by one that copies {@code /fixture} as the unpacked filesystem.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

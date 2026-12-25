@@ -112,16 +112,16 @@ class KubernetesCluster implements AutoCloseable {
             () -> claim(plot), "PersistentVolumeClaim " + plot.namespace() + "/" + plot.podName());
     }
 
-    /** Whether admission refuses {@code manifest} as invalid, asked without creating it. */
-    boolean rejects(V1Pod manifest) throws ApiException {
+    /** Whether {@code policy} refuses {@code manifest}, asked without creating it. */
+    boolean rejects(V1Pod manifest, String policy) throws ApiException {
         try {
             config.retry().send(() -> api.createNamespacedPod(manifest.getMetadata().getNamespace(), manifest)
                 .dryRun("All").execute(), true);
             return false;
         } catch (ApiException e) {
-            // What a ValidatingAdmissionPolicy answers; a 403 is the server refusing the asking.
+            // What a ValidatingAdmissionPolicy answers, naming itself; a 403 is the server refusing the asking.
             if (e.getCode() == 422) {
-                return true;
+                return describe(e).contains(policy);
             }
             throw e;
         }
@@ -185,13 +185,18 @@ class KubernetesCluster implements AutoCloseable {
         }
     }
 
-    /** Rethrows a 403, however deeply wrapped, naming what grants the missing permission. */
+    /** Rethrows a 403, however deeply wrapped, naming what to change. */
     <T> T explainingRefusals(Callable<T> task) throws Exception {
         try {
             return task.call();
         } catch (Exception e) {
             for (Throwable cause = e; cause != null; cause = cause.getCause()) {
                 if (cause instanceof ApiException refusal && refusal.getCode() == 403) {
+                    if (describe(refusal).contains("violates PodSecurity")) {
+                        throw new IllegalStateException("Namespace '" + config.namespace() + "' enforces a Pod "
+                            + "Security level that refuses grove pods: label it "
+                            + "pod-security.kubernetes.io/enforce=privileged (" + describe(refusal) + ")", e);
+                    }
                     throw new IllegalStateException("Kubernetes refused access: this provider needs namespace '"
                         + config.namespace() + "' with RoleBindings to the chart's ClusterRoles; install the chart "
                         + "with groves.enabled=true, then add it to groves.namespaces (name: " + config.namespace()

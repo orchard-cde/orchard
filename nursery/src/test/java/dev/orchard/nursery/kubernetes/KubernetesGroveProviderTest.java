@@ -125,7 +125,7 @@ class KubernetesGroveProviderTest {
                 MockResponse answer = admitsPrivileged
                     ? new MockResponse.Builder().code(201).addHeader("Content-Type", "application/json")
                         .body(request.getBody().utf8()).build()
-                    : FakeApiServer.status(422, "ValidatingAdmissionPolicy denied request: privileged is forbidden");
+                    : FakeApiServer.status(422, "ValidatingAdmissionPolicy 'orchard-grove-baseline' denied request: privileged is forbidden");
                 // So that the create after it has a fresh connection, which the transport never sends twice.
                 return answer.newBuilder().addHeader("Connection", "close").build();
             }
@@ -493,6 +493,30 @@ class KubernetesGroveProviderTest {
             .hasMessageContaining("'" + NS + "'")
             .hasMessageContaining("deploy/kubernetes/grove-admission-policy.yaml")
             .hasMessageContaining("orchard.org/groves=true");
+        assertThat(journal).isEmpty();
+    }
+
+    @Test
+    void nothingIsPlantedWhereOnlyAnotherRuleRefusesThePrivilegedPod() {
+        refused = request -> request.getUrl().queryParameter("dryRun") != null;
+        refusalCode = 422;
+        KubernetesGroveProvider provider = provider();
+
+        assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
+            .hasMessageContaining("orchard-grove-baseline does not guard namespace '" + NS + "'");
+        assertThat(journal).isEmpty();
+    }
+
+    @Test
+    void aNamespaceThatEnforcesAStricterPodSecurityLevelIsNamedAsSuch() {
+        failures = request -> request.getUrl().queryParameter("dryRun") != null
+            ? FakeApiServer.status(403, "pods \"p\" is forbidden: violates PodSecurity \"baseline:latest\"")
+            : null;
+        KubernetesGroveProvider provider = provider();
+
+        assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
+            .hasMessageContaining("pod-security.kubernetes.io/enforce=privileged")
+            .hasMessageNotContaining("RoleBindings");
         assertThat(journal).isEmpty();
     }
 

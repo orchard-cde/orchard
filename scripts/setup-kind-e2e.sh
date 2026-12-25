@@ -66,7 +66,7 @@ fi
 kubectl --kubeconfig "$kubeconfig" apply -f "$root/deploy/kubernetes/grove-admission-policy.yaml"
 
 # A rootless engine gives the node too few user ids for the ranges in BuildKit's /etc/subuid, so such a
-# node gets the same image with ranges that fit in 65536 ids, under the name the build pods ask for.
+# node gets the same image with ranges that fit in 65536 ids, under the name the plant pods ask for.
 # The engine's own copy of that name is left alone.
 # shellcheck disable=SC2016 # awk's fields, not the shell's
 if ! "$engine" exec "$cluster-control-plane" \

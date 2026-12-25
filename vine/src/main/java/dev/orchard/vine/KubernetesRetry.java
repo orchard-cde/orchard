@@ -24,6 +24,13 @@ public record KubernetesRetry(int retries, Duration firstDelay, Duration timeout
     public static final KubernetesRetry DEFAULT =
         new KubernetesRetry(5, Duration.ofMillis(100), Duration.ofSeconds(8));
 
+    public KubernetesRetry {
+        if (retries < 0 || !firstDelay.isPositive() || !timeout.isPositive()) {
+            throw new IllegalArgumentException("Kubernetes API retries must not be negative, and their delay and "
+                + "timeout must be positive: retries " + retries + ", delay " + firstDelay + ", timeout " + timeout);
+        }
+    }
+
     /** A call to the API server. */
     @FunctionalInterface
     public interface Call<T, E extends Exception> {

@@ -71,6 +71,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final String SCRIPTS = "/tmp/orchard";
     private static final String INSTALLED = "/v/rootfs/.orchard/";
     private static final String ADMISSION_POLICY = "deploy/kubernetes/grove-admission-policy.yaml";
+    private static final String ADMISSION_POLICY_NAME = "orchard-grove-baseline";
     /** The largest devcontainer.json that is parsed. */
     private static final int MAX_CONFIG_BYTES = 1 << 20;
 
@@ -128,9 +129,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     @Override
     protected PodRef launch(PodPlot plot) throws Exception {
         return cluster.explainingRefusals(() -> {
-            if (!cluster.rejects(GrovePodSpec.privilegedPod(plot, config))) {
-                throw new IllegalStateException("Namespace '" + plot.namespace() + "' admits privileged pods, so "
-                    + "nothing is planted in it: have a cluster admin apply " + ADMISSION_POLICY
+            if (!cluster.rejects(GrovePodSpec.privilegedPod(plot, config), ADMISSION_POLICY_NAME)) {
+                throw new IllegalStateException("Admission policy " + ADMISSION_POLICY_NAME + " does not guard "
+                    + "namespace '" + plot.namespace() + "', so nothing is planted in it: have a cluster admin apply "
+                    + ADMISSION_POLICY
                     + " and label the namespace orchard.org/groves=true");
             }
             cluster.createClaim(plot, GrovePodSpec.claim(plot, config.storageClass()));
