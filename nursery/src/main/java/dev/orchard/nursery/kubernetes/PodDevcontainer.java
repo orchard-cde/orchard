@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
@@ -96,15 +97,6 @@ record PodDevcontainer(
     static PodDevcontainer resolve(String metadataLabelJson, ImageConfig image, DevcontainerSeed seed,
                                    String devcontainerId, String defaultWorkspaceFolder) {
         Set<String> ignored = new LinkedHashSet<>();
-        if (Boolean.TRUE.equals(seed.privileged())) {
-            ignored.add(named("privileged", null));
-        }
-        if (!seed.capAdd().isEmpty()) {
-            ignored.add(named("capAdd", null));
-        }
-        if (!seed.securityOpt().isEmpty()) {
-            ignored.add(named("securityOpt", null));
-        }
         List<Entry> entries = entries(metadataLabelJson);
         entries.forEach(entry -> check(entry, ignored));
 
@@ -137,10 +129,6 @@ record PodDevcontainer(
 
         Function<String, String> inContainer =
             value -> substitute(value, devcontainerId, defaultWorkspaceFolder, folder, env);
-        for (String mount : seed.mounts()) {
-            unlessUnsupported(ignored, () ->
-                requireMountType(mount(mountFields(inContainer.apply(mount), null), null).type(), null));
-        }
 
         String containerUser = image.user() == null || image.user().isBlank() ? "root" : image.user();
         String remoteUser = null;
@@ -159,18 +147,16 @@ record PodDevcontainer(
                 overrideCommand = config.overrideCommand();
             }
             init |= Boolean.TRUE.equals(config.init());
-            // The raw node, not the parsed config: a null value unsets the variable.
-            entry.json().path("remoteEnv").properties().forEach(variable -> {
-                String name = variable.getKey();
+            config.remoteEnv().forEach((name, value) -> {
                 if (!isName("remoteEnv", name, entry.feature(), ignored)) {
                     return;
                 }
-                if (variable.getValue().isNull()) {
+                if (value == null) {
                     remoteEnv.remove(name);
                     unsetEnv.add(name);
                 } else {
                     unlessUnsupported(ignored, () -> {
-                        remoteEnv.put(name, shellWord(variable.getValue().asString(), env, inContainer));
+                        remoteEnv.put(name, shellWord(value, env, inContainer));
                         unsetEnv.remove(name);
                     });
                 }
@@ -179,10 +165,10 @@ record PodDevcontainer(
             if (!entrypoint.isBlank()) {
                 entrypoints.add(inContainer.apply(entrypoint));
             }
-            addHook(lifecycle, Hook.ON_CREATE, entry.json().path("onCreateCommand"), inContainer);
-            addHook(lifecycle, Hook.UPDATE_CONTENT, entry.json().path("updateContentCommand"), inContainer);
-            addHook(lifecycle, Hook.POST_CREATE, entry.json().path("postCreateCommand"), inContainer);
-            addHook(lifecycle, Hook.POST_START, entry.json().path("postStartCommand"), inContainer);
+            addHook(lifecycle, Hook.ON_CREATE, config.onCreateCommand(), inContainer);
+            addHook(lifecycle, Hook.UPDATE_CONTENT, config.updateContentCommand(), inContainer);
+            addHook(lifecycle, Hook.POST_CREATE, config.postCreateCommand(), inContainer);
+            addHook(lifecycle, Hook.POST_START, config.postStartCommand(), inContainer);
             JsonNode declared = entry.json().path("mounts");
             // Not an array was reported by check; iterating it would read an object's values as mounts.
             for (JsonNode node : declared.isArray() ? declared : List.<JsonNode>of()) {
@@ -251,22 +237,30 @@ record PodDevcontainer(
             Stream.concat(entrypoint.stream(), Stream.of("sleep", "infinity")).toList(), List.copyOf(ignored));
     }
 
-    /**
-     * A parsed lifecycle command as shell lines, those of a parallel command in no order. The parsed form
-     * keeps a string as one element, which is for the shell; more elements were an array, an argv.
-     */
+    /** A lifecycle command as shell lines, those of a parallel command in no order. */
     static List<String> commandLines(LifecycleCommand command) {
-        if (command == null) {
-            return List.of();
-        }
-        List<List<String>> steps = switch (command) {
-            case LifecycleCommand.Sequential sequential -> List.of(sequential.args());
-            case LifecycleCommand.Parallel parallel -> List.copyOf(parallel.steps().values());
+        return commandLines(command, Function.identity());
+    }
+
+    private static List<String> commandLines(LifecycleCommand command, Function<String, String> substitution) {
+        return switch (command) {
+            case null -> List.of();
+            case LifecycleCommand.Sequential(var args, var array) ->
+                commandLine(args, array, substitution).stream().toList();
+            case LifecycleCommand.Parallel(var steps, var arrays) -> steps.entrySet().stream()
+                .flatMap(step -> commandLine(step.getValue(), arrays.contains(step.getKey()), substitution).stream())
+                .toList();
         };
-        return steps.stream()
-            .filter(step -> !step.isEmpty())
-            .map(step -> step.size() == 1 ? step.getFirst() : ShellQuote.join(step))
-            .toList();
+    }
+
+    /** A string is for the shell; an array is an argv, which the shell must not re-split. */
+    private static Optional<String> commandLine(List<String> args, boolean array,
+                                                Function<String, String> substitution) {
+        if (args.isEmpty()) {
+            return Optional.empty();
+        }
+        List<String> substituted = args.stream().map(substitution).toList();
+        return Optional.of(array || args.size() > 1 ? ShellQuote.join(substituted) : substituted.getFirst());
     }
 
     private static List<Entry> entries(String label) {
@@ -293,7 +287,8 @@ record PodDevcontainer(
 
     /**
      * Names what a pod cannot give, reading the raw JSON: the parser reads a wrong shape as empty,
-     * which would pass without a word.
+     * which would pass without a word. The label carries all of these that devcontainer.json asks for,
+     * so the seed is not asked again.
      */
     private static void check(Entry entry, Set<String> ignored) {
         JsonNode privileged = entry.json().path("privileged");
@@ -333,23 +328,13 @@ record PodDevcontainer(
         return substituted.isBlank() ? previous : substituted;
     }
 
-    private static void addHook(Map<Hook, List<List<String>>> lifecycle, Hook hook, JsonNode command,
+    private static void addHook(Map<Hook, List<List<String>>> lifecycle, Hook hook, LifecycleCommand command,
                                 Function<String, String> substitution) {
-        List<String> commands = new ArrayList<>();
-        // The object form holds one command per property; a string or an array is one command.
-        for (JsonNode step : command.isObject() ? command : List.of(command)) {
-            if (step.isString()) {
-                commands.add(substitution.apply(step.asString()));
-            } else if (step.isArray()) {
-                // An argv, which the shell must not re-split.
-                commands.add(ShellQuote.join(step.valueStream()
-                    .map(argument -> substitution.apply(argument.asString()))
-                    .toList()));
-            }
-        }
-        commands.removeIf(String::isBlank);
+        List<String> commands = commandLines(command, substitution).stream()
+            .filter(line -> !line.isBlank())
+            .toList();
         if (!commands.isEmpty()) {
-            lifecycle.computeIfAbsent(hook, key -> new ArrayList<>()).add(List.copyOf(commands));
+            lifecycle.computeIfAbsent(hook, key -> new ArrayList<>()).add(commands);
         }
     }
 

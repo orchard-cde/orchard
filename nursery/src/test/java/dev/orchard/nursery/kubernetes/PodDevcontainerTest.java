@@ -157,13 +157,11 @@ class PodDevcontainerTest {
         assertEquals(List.of("/c"), targets(resolved));
     }
 
-    /** The label's last entry repeats devcontainer.json, which must not be reported twice. */
     @Test
     void namesEachThingOnce() {
-        String bind = "type=bind,source=/,target=/h";
-        List<String> ignored = ignored(
-            "[{\"privileged\":true,\"mounts\":[\"" + bind + "\"]}]",
-            seed().privileged(true).mounts(List.of(bind)).build());
+        String entry = "{\"privileged\":true,\"mounts\":[\"type=bind,source=/,target=/h\"]}";
+
+        List<String> ignored = ignored("[" + entry + "," + entry + "]", seed().build());
 
         assertEquals(List.of("privileged", "mounts (type bind)"), ignored);
     }
@@ -333,17 +331,6 @@ class PodDevcontainerTest {
         PodDevcontainer resolved = resolve("[{\"mounts\":[\"target=/a\",\"target=/b\"]},{\"mounts\":[\"target=/a\"]}]");
 
         assertEquals(List.of("/b", "/a"), targets(resolved));
-    }
-
-    @Test
-    void checksTheSeedAsWellAsTheLabel() {
-        Map<String, DevcontainerSeed> seeds = Map.of(
-            "privileged", seed().privileged(true).build(),
-            "capAdd", seed().capAdd(List.of("SYS_ADMIN")).build(),
-            "securityOpt", seed().securityOpt(List.of("seccomp=unconfined")).build(),
-            "mounts", seed().mounts(List.of("type=bind,source=/,target=/h")).build());
-
-        seeds.forEach((property, seed) -> assertTrue(ignored("[]", seed).getFirst().startsWith(property), property));
     }
 
     @ParameterizedTest
