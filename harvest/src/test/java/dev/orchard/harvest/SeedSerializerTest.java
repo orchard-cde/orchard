@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -65,9 +64,9 @@ class SeedSerializerTest {
             .isEqualTo(new LifecycleCommand.Sequential(List.of("npm install")));
     }
 
-    /** Seeds stored before commands recorded which were arrays. */
+    /** The shape 0.8.0 stored. */
     @Test
-    void deserialize_commandsStoredWithoutTheArrayMarkers() {
+    void deserialize_storedCommands() {
         DevcontainerSeed seed = (DevcontainerSeed) serializer.deserialize("""
             {"@type":"devcontainer",
              "onCreateCommand":{"@type":"sequential","args":["npm install"]},
@@ -76,25 +75,6 @@ class SeedSerializerTest {
         assertThat(seed.onCreateCommand()).isEqualTo(new LifecycleCommand.Sequential(List.of("npm install")));
         assertThat(seed.postStartCommand())
             .isEqualTo(new LifecycleCommand.Parallel(Map.of("server", List.of("npm", "start"))));
-    }
-
-    /** The markers are written only where a command needs one, so other seeds are stored as they were. */
-    @Test
-    void roundTrip_marksOnlyOneElementArrays() {
-        DevcontainerSeed marked = DevcontainerSeed.devcontainer()
-            .onCreateCommand(new LifecycleCommand.Sequential(List.of("/opt/My Tool/setup"), true))
-            .postStartCommand(new LifecycleCommand.Parallel(Map.of("t", List.of("a b")), Set.of("t")))
-            .build();
-        String plain = serializer.serialize(DevcontainerSeed.devcontainer()
-            .onCreateCommand(new LifecycleCommand.Sequential(List.of("npm install")))
-            .postStartCommand(new LifecycleCommand.Parallel(Map.of("t", List.of("a"))))
-            .build());
-
-        DevcontainerSeed read = (DevcontainerSeed) serializer.deserialize(serializer.serialize(marked));
-
-        assertThat(read.onCreateCommand()).isEqualTo(marked.onCreateCommand());
-        assertThat(read.postStartCommand()).isEqualTo(marked.postStartCommand());
-        assertThat(plain).doesNotContain("\"array\"", "\"arrays\"");
     }
 
     @Test

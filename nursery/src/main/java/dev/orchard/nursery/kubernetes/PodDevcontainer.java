@@ -245,22 +245,20 @@ record PodDevcontainer(
     private static List<String> commandLines(LifecycleCommand command, Function<String, String> substitution) {
         return switch (command) {
             case null -> List.of();
-            case LifecycleCommand.Sequential(var args, var array) ->
-                commandLine(args, array, substitution).stream().toList();
-            case LifecycleCommand.Parallel(var steps, var arrays) -> steps.entrySet().stream()
-                .flatMap(step -> commandLine(step.getValue(), arrays.contains(step.getKey()), substitution).stream())
+            case LifecycleCommand.Sequential(var args) -> commandLine(args, substitution).stream().toList();
+            case LifecycleCommand.Parallel(var steps) -> steps.values().stream()
+                .flatMap(args -> commandLine(args, substitution).stream())
                 .toList();
         };
     }
 
-    /** A string is for the shell; an array is an argv, which the shell must not re-split. */
-    private static Optional<String> commandLine(List<String> args, boolean array,
-                                                Function<String, String> substitution) {
+    /** One element is for the shell; several are an argv, which the shell must not re-split. */
+    private static Optional<String> commandLine(List<String> args, Function<String, String> substitution) {
         if (args.isEmpty()) {
             return Optional.empty();
         }
         List<String> substituted = args.stream().map(substitution).toList();
-        return Optional.of(array || args.size() > 1 ? ShellQuote.join(substituted) : substituted.getFirst());
+        return Optional.of(args.size() > 1 ? ShellQuote.join(substituted) : substituted.getFirst());
     }
 
     private static List<Entry> entries(String label) {

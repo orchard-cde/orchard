@@ -1,20 +1,18 @@
 package dev.orchard.core.model;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * A devcontainer lifecycle hook. The {@code @type} discriminator lets the sealed
  * hierarchy round-trip through JSON; without it a command serializes as a bare
  * record and fails to deserialize against this abstract type.
  *
- * <p>A step written as a string is one element, a shell line; one written as an array is its elements, an
- * argv. Only a one-element array looks like a string here, so it is marked.
+ * <p>A step of one element is a shell line; of several, an argv. The parser quotes the element of a
+ * one-element array, so that the shell takes it for one word.
  */
 @JsonTypeInfo(
     use = JsonTypeInfo.Id.NAME,
@@ -25,30 +23,6 @@ import java.util.Set;
     @JsonSubTypes.Type(value = LifecycleCommand.Parallel.class, name = "parallel")
 })
 public sealed interface LifecycleCommand permits LifecycleCommand.Sequential, LifecycleCommand.Parallel {
-
-    /** {@code array}: {@code args} was written as a one-element array. */
-    record Sequential(List<String> args, @JsonInclude(JsonInclude.Include.NON_DEFAULT) Boolean array)
-            implements LifecycleCommand {
-
-        public Sequential {
-            array = Boolean.TRUE.equals(array);
-        }
-
-        public Sequential(List<String> args) {
-            this(args, false);
-        }
-    }
-
-    /** {@code arrays} names the steps written as one-element arrays. */
-    record Parallel(Map<String, List<String>> steps,
-                    @JsonInclude(JsonInclude.Include.NON_EMPTY) Set<String> arrays) implements LifecycleCommand {
-
-        public Parallel {
-            arrays = arrays == null ? Set.of() : arrays;
-        }
-
-        public Parallel(Map<String, List<String>> steps) {
-            this(steps, Set.of());
-        }
-    }
+    record Sequential(List<String> args) implements LifecycleCommand {}
+    record Parallel(Map<String, List<String>> steps) implements LifecycleCommand {}
 }
