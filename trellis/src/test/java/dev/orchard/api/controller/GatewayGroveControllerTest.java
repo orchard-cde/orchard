@@ -72,9 +72,8 @@ class GatewayGroveControllerTest {
             .andExpect(jsonPath("$.engineUrl").value("unix:///run/podman/podman.sock"));
     }
 
-    /** The literals are what origin/main's trellis emits, which older gateways read. */
     @Test
-    void resolveGrove_vmAndContainerRoutesKeepTheirWireBytes() throws Exception {
+    void resolveGrove_vmAndContainerRoutesCarryOnlyTheirOwnFields() throws Exception {
         UUID groveId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         UUID cultivatorId = UUID.fromString("22222222-2222-2222-2222-222222222222");
         String head = "{\"groveId\":\"11111111-1111-1111-1111-111111111111\","
@@ -83,17 +82,16 @@ class GatewayGroveControllerTest {
         assertWireBytes(new GatewayGroveResponse(groveId, cultivatorId, "FLOURISHING",
                 new Vm("127.0.0.1", 22)),
             head + """
-                "kind":"vm","host":"127.0.0.1","sshPort":22,"runtime":null,"containerId":null,"user":null,\
-                "workspaceFolder":null,"engineUrl":null}""");
+                "kind":"vm","host":"127.0.0.1","sshPort":22}""");
         assertWireBytes(new GatewayGroveResponse(groveId, cultivatorId, "FLOURISHING",
                 new Container(ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app", "unix:///run/podman/podman.sock")),
             head + """
-                "kind":"container","host":null,"sshPort":null,"runtime":"PODMAN","containerId":"c0ffee",\
+                "kind":"container","runtime":"PODMAN","containerId":"c0ffee",\
                 "user":"vscode","workspaceFolder":"/workspaces/app","engineUrl":"unix:///run/podman/podman.sock"}""");
         assertWireBytes(new GatewayGroveResponse(groveId, cultivatorId, "FLOURISHING",
                 new Container(ContainerRuntime.DOCKER, "c0ffee", null, null, null)),
             head + """
-                "kind":"container","host":null,"sshPort":null,"runtime":"DOCKER","containerId":"c0ffee",\
+                "kind":"container","runtime":"DOCKER","containerId":"c0ffee",\
                 "user":null,"workspaceFolder":null,"engineUrl":null}""");
     }
 

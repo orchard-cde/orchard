@@ -23,7 +23,7 @@ public sealed interface RouteConnectionDetails {
 
         @Override
         public Map<String, Object> fields() {
-            Map<String, Object> fields = legacyFields();
+            Map<String, Object> fields = new LinkedHashMap<>();
             fields.put("host", host);
             fields.put("sshPort", sshPort);
             return fields;
@@ -44,7 +44,7 @@ public sealed interface RouteConnectionDetails {
 
         @Override
         public Map<String, Object> fields() {
-            Map<String, Object> fields = legacyFields();
+            Map<String, Object> fields = new LinkedHashMap<>();
             fields.put("runtime", runtime);
             fields.put("containerId", containerId);
             fields.put("user", user);
@@ -72,18 +72,5 @@ public sealed interface RouteConnectionDetails {
             fields.put("workspaceFolder", workspaceFolder);
             return fields;
         }
-    }
-
-    /**
-     * Every field of a VM or container route, null and in wire order: both kinds send the other's as
-     * null, and gateways already deployed were built against those bytes. A new kind needs none of it.
-     */
-    private static Map<String, Object> legacyFields() {
-        Map<String, Object> fields = new LinkedHashMap<>();
-        for (String name : new String[] {
-                "host", "sshPort", "runtime", "containerId", "user", "workspaceFolder", "engineUrl"}) {
-            fields.put(name, null);
-        }
-        return fields;
     }
 }

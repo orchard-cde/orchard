@@ -169,6 +169,22 @@ class TrellisApiClientTest {
     }
 
     @Test
+    void route_needsOnlyTheFieldsOfItsOwnKind() {
+        GatewayRoute vm = new JsonMapper().readValue("""
+                {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING","kind":"vm",
+                 "host":"10.0.5.9","sshPort":22}
+                """.formatted(UUID.randomUUID(), UUID.randomUUID()), GatewayRoute.class);
+        GatewayRoute container = new JsonMapper().readValue("""
+                {"groveId":"%s","cultivatorId":"%s","state":"FLOURISHING","kind":"container",
+                 "runtime":"DOCKER","containerId":"c0ffee"}
+                """.formatted(UUID.randomUUID(), UUID.randomUUID()), GatewayRoute.class);
+
+        assertThat(vm.details()).isEqualTo(new Vm("10.0.5.9", 22));
+        assertThat(container.details())
+                .isEqualTo(new Container(ContainerRuntime.DOCKER, "c0ffee", null, null, null));
+    }
+
+    @Test
     void route_withoutAKindIsAVmRoute() {
         GatewayRoute route = new JsonMapper().readValue("""
                 {"groveId":"%s","host":"10.0.5.9","sshPort":22}
