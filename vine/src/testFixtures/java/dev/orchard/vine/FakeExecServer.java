@@ -1,6 +1,5 @@
-package dev.orchard.gateway.relay;
+package dev.orchard.vine;
 
-import dev.orchard.vine.KubernetesClients;
 import io.kubernetes.client.openapi.ApiClient;
 import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
@@ -27,9 +26,10 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
-/** A Kubernetes API server that serves only pod exec, over {@code v5.channel.k8s.io}. */
-final class FakeExecServer implements AutoCloseable {
+/** A Kubernetes API server's pod exec, over {@code v5.channel.k8s.io}. */
+public final class FakeExecServer implements AutoCloseable {
 
     private static final int STDIN = 0;
     private static final int STDOUT = 1;
@@ -39,17 +39,19 @@ final class FakeExecServer implements AutoCloseable {
     private static final int CLOSE_STREAM = 255;
 
     /** One exec request, and the server's end of its connection. */
-    static final class Exec {
+    public static final class Exec {
         /** The pod's path, such as {@code /api/v1/namespaces/groves/pods/grove-1/exec}. */
-        final String path;
-        final List<String> argv = new ArrayList<>();
-        final boolean stdin;
-        final boolean tty;
-        final ByteArrayOutputStream received = new ByteArrayOutputStream();
-        final CountDownLatch stdinClosed = new CountDownLatch(1);
+        public final String path;
+        public final List<String> argv = new ArrayList<>();
+        public final boolean stdin;
+        public final boolean tty;
+        public final ByteArrayOutputStream received = new ByteArrayOutputStream();
+        /** Every message the client sent, its channel byte first. */
+        public final List<byte[]> frames = new CopyOnWriteArrayList<>();
+        public final CountDownLatch stdinClosed = new CountDownLatch(1);
         /** Counted down once the client has closed or dropped the connection. */
-        final CountDownLatch closed = new CountDownLatch(1);
-        final List<String> sizes = new CopyOnWriteArrayList<>();
+        public final CountDownLatch closed = new CountDownLatch(1);
+        public final List<String> sizes = new CopyOnWriteArrayList<>();
         private final CompletableFuture<WebSocket> socket = new CompletableFuture<>();
 
         private Exec(String target) {
@@ -68,28 +70,41 @@ final class FakeExecServer implements AutoCloseable {
             tty = hasTty;
         }
 
-        void out(String text) {
+        public void out(String text) {
             out(text.getBytes(StandardCharsets.UTF_8));
         }
 
-        void out(byte[] bytes) {
+        public void out(byte[] bytes) {
             send(STDOUT, bytes);
         }
 
-        void err(String text) {
+        public void err(String text) {
             send(STDERR, text.getBytes(StandardCharsets.UTF_8));
         }
 
-        void exit(int code) {
-            send(STATUS, (code == 0 ? "{\"status\":\"Success\"}"
+        public void exit(int code) {
+            status(code == 0 ? "{\"status\":\"Success\"}"
                     : "{\"status\":\"Failure\",\"reason\":\"NonZeroExitCode\",\"details\":{\"causes\":"
-                        + "[{\"reason\":\"ExitCode\",\"message\":\"" + code + "\"}]}}")
-                    .getBytes(StandardCharsets.UTF_8));
+                        + "[{\"reason\":\"ExitCode\",\"message\":\"" + code + "\"}]}}");
+        }
+
+        /** Sends {@code json} as the exec's status. */
+        public void status(String json) {
+            send(STATUS, json.getBytes(StandardCharsets.UTF_8));
         }
 
         /** Closes the connection without a status. */
-        void hangUp() {
-            socket().close(1011, "gone");
+        public void hangUp() {
+            close(1011, "gone");
+        }
+
+        public void close(int code, String reason) {
+            socket().close(code, reason);
+        }
+
+        /** The bytes sent but not yet on the wire. */
+        public long queueSize() {
+            return socket().queueSize();
         }
 
         private void send(int channel, byte[] body) {
@@ -109,54 +124,64 @@ final class FakeExecServer implements AutoCloseable {
                 throw new IllegalStateException("The exec was never connected", e);
             }
         }
-
-        private void take(byte[] frame) {
-            int channel = frame[0] & 0xFF;
-            if (channel == STDIN) {
-                received.write(frame, 1, frame.length - 1);
-            } else if (channel == RESIZE) {
-                sizes.add(new String(frame, 1, frame.length - 1, StandardCharsets.UTF_8));
-            } else if (channel == CLOSE_STREAM && frame.length == 2 && frame[1] == STDIN) {
-                stdinClosed.countDown();
-            }
-        }
     }
 
-    final List<Exec> execs = new CopyOnWriteArrayList<>();
+    public final List<Exec> execs = new CopyOnWriteArrayList<>();
     /** What the server does once an exec is connected. */
-    volatile Consumer<Exec> onOpen = exec -> { };
+    public volatile Consumer<Exec> onOpen = exec -> { };
+    /** What the server does on each message of standard input, on the connection's reading thread. */
+    public volatile Consumer<Exec> onStdin = exec -> { };
+    /** What the server does once the client has closed standard input. */
+    public volatile Consumer<Exec> onStdinClosed = exec -> { };
+    /** The subprotocol the upgrade answers with. */
+    public volatile String protocol = "v5.channel.k8s.io";
     /** Anything but 101 refuses the upgrade with that status. */
-    volatile int status = 101;
+    public volatile int status = 101;
     /** The upgrade is answered once this is counted down. */
-    volatile CountDownLatch answer = new CountDownLatch(0);
+    public volatile CountDownLatch answer = new CountDownLatch(0);
 
     private final MockWebServer server = new MockWebServer();
-    private final ApiClient client;
+    private ApiClient client;
 
-    FakeExecServer(Path directory) throws IOException {
+    /** Not yet serving: see {@link #start}. */
+    public FakeExecServer() {
+    }
+
+    /** Starts serving execs, with a {@link #client} whose pings are off. */
+    public FakeExecServer(Path directory) throws IOException {
+        start(this::exec);
+        client = KubernetesClients.create(kubeconfig(directory), Duration.ZERO);
+    }
+
+    /** Starts serving; {@code dispatch} answers each request, with {@link #exec} for one that is an exec. */
+    public void start(Function<RecordedRequest, MockResponse> dispatch) throws IOException {
         server.setDispatcher(new Dispatcher() {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
-                return respond(request);
+                return dispatch.apply(request);
             }
         });
         server.start();
-        client = KubernetesClients.create(Files.writeString(directory.resolve("kubeconfig"), """
+    }
+
+    /** Writes a kubeconfig for this server into {@code directory}. */
+    public Path kubeconfig(Path directory) throws IOException {
+        return Files.writeString(directory.resolve("kubeconfig"), """
                 apiVersion: v1
                 kind: Config
                 current-context: c
                 contexts: [{name: c, context: {cluster: c, user: u}}]
                 clusters: [{name: c, cluster: {server: "http://%s:%d"}}]
                 users: [{name: u, user: {}}]
-                """.formatted(server.getHostName(), server.getPort())), Duration.ZERO);
+                """.formatted(server.getHostName(), server.getPort()));
     }
 
-    ApiClient client() {
+    public ApiClient client() {
         return client;
     }
 
     /** The exec requested last, once the server has connected it. */
-    Exec awaitExec() throws InterruptedException {
+    public Exec awaitExec() throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5_000;
         while (execs.isEmpty() && System.currentTimeMillis() < deadline) {
             Thread.sleep(10);
@@ -166,7 +191,7 @@ final class FakeExecServer implements AutoCloseable {
         return exec;
     }
 
-    private MockResponse respond(RecordedRequest request) {
+    public MockResponse exec(RecordedRequest request) {
         Exec exec = new Exec(request.getTarget());
         execs.add(exec);
         try {
@@ -188,7 +213,7 @@ final class FakeExecServer implements AutoCloseable {
 
                     @Override
                     public void onMessage(WebSocket socket, ByteString message) {
-                        exec.take(message.toByteArray());
+                        take(exec, message.toByteArray());
                     }
 
                     @Override
@@ -202,13 +227,29 @@ final class FakeExecServer implements AutoCloseable {
                         exec.closed.countDown();
                     }
                 })
-                .addHeader("Sec-WebSocket-Protocol", "v5.channel.k8s.io")
+                .addHeader("Sec-WebSocket-Protocol", protocol)
                 .build();
+    }
+
+    private void take(Exec exec, byte[] frame) {
+        exec.frames.add(frame);
+        int channel = frame[0] & 0xFF;
+        if (channel == STDIN && frame.length > 1) {
+            exec.received.write(frame, 1, frame.length - 1);
+            onStdin.accept(exec);
+        } else if (channel == RESIZE) {
+            exec.sizes.add(new String(frame, 1, frame.length - 1, StandardCharsets.UTF_8));
+        } else if (channel == CLOSE_STREAM && frame.length == 2 && frame[1] == STDIN) {
+            exec.stdinClosed.countDown();
+            onStdinClosed.accept(exec);
+        }
     }
 
     @Override
     public void close() {
-        KubernetesClients.close(client);
+        if (client != null) {
+            KubernetesClients.close(client);
+        }
         server.close();
     }
 }

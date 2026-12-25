@@ -2,6 +2,7 @@ package dev.orchard.gateway.relay;
 
 import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.vine.FakeExecServer;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;
 import org.apache.sshd.server.SignalListener;

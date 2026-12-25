@@ -1,26 +1,19 @@
 package dev.orchard.vine;
 
+import dev.orchard.vine.FakeExecServer.Exec;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
-import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
-import mockwebserver3.MockWebServer;
 import mockwebserver3.RecordedRequest;
-import okhttp3.Response;
-import okhttp3.WebSocket;
-import okhttp3.WebSocketListener;
-import okio.ByteString;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -46,14 +39,11 @@ class PodCommandRunnerTest {
     private static final int STATUS = 3;
 
     private final List<String> execPaths = new CopyOnWriteArrayList<>();
-    private final ByteArrayOutputStream received = new ByteArrayOutputStream();
-    private Consumer<WebSocket> onOpen = socket -> exit(socket, 0);
-    private Consumer<WebSocket> onStdin = socket -> { };
+    private Consumer<Exec> onOpen = socket -> exit(socket, 0);
+    private Consumer<Exec> onStdin = socket -> { };
     private int execStatus = 101;
     private String refusalType = "text/plain";
-    private String negotiated = "v5.channel.k8s.io";
-    private final List<byte[]> frames = new CopyOnWriteArrayList<>();
-    private Consumer<WebSocket> onStdinClosed = socket -> { };
+    private Consumer<Exec> onStdinClosed = socket -> { };
 
     private int throttled;
     private int throttleCode = 429;
@@ -61,29 +51,20 @@ class PodCommandRunnerTest {
     @TempDir
     Path home;
 
-    private MockWebServer server;
+    private FakeExecServer server;
     private ApiClient client;
     private PodExec exec;
     private PodCommandRunner runner;
 
     @BeforeEach
     void start() throws IOException {
-        server = new MockWebServer();
-        server.setDispatcher(new Dispatcher() {
-            @Override
-            public MockResponse dispatch(RecordedRequest request) {
-                return respond(request);
-            }
-        });
-        server.start();
-        client = KubernetesClients.create(Files.writeString(home.resolve("kubeconfig"), """
-            apiVersion: v1
-            kind: Config
-            current-context: c
-            contexts: [{name: c, context: {cluster: c, user: u}}]
-            clusters: [{name: c, cluster: {server: "http://%s:%d"}}]
-            users: [{name: u, user: {}}]
-            """.formatted(server.getHostName(), server.getPort())));
+        server = new FakeExecServer();
+        // Each test sets its own behaviour after this.
+        server.onOpen = socket -> onOpen.accept(socket);
+        server.onStdin = socket -> onStdin.accept(socket);
+        server.onStdinClosed = socket -> onStdinClosed.accept(socket);
+        server.start(this::respond);
+        client = KubernetesClients.create(server.kubeconfig(home));
         exec = new PodExec(client, new PodRef("ns", "grove"));
         runner = new PodCommandRunner(exec);
     }
@@ -103,48 +84,28 @@ class PodCommandRunnerTest {
             return new MockResponse.Builder().code(execStatus)
                 .addHeader("Content-Type", refusalType).body("forbidden").build();
         }
-        return new MockResponse.Builder()
-            .webSocketUpgrade(new WebSocketListener() {
-                @Override
-                public void onOpen(WebSocket socket, Response response) {
-                    onOpen.accept(socket);
-                }
-
-                @Override
-                public void onMessage(WebSocket socket, ByteString message) {
-                    byte[] frame = message.toByteArray();
-                    frames.add(frame);
-                    if (frame.length == 2 && frame[0] == (byte) 255 && frame[1] == 0) {
-                        onStdinClosed.accept(socket);
-                    }
-                    if (frame.length > 1 && frame[0] == 0) {
-                        received.write(frame, 1, frame.length - 1);
-                        onStdin.accept(socket);
-                    }
-                }
-
-                @Override
-                public void onClosing(WebSocket socket, int code, String reason) {
-                    socket.close(1000, null);
-                }
-            })
-            .addHeader("Sec-WebSocket-Protocol", negotiated)
-            .build();
+        return server.exec(request);
     }
 
-    private static void frame(WebSocket socket, int channel, String text) {
-        byte[] body = text.getBytes(StandardCharsets.UTF_8);
-        byte[] bytes = new byte[body.length + 1];
-        bytes[0] = (byte) channel;
-        System.arraycopy(body, 0, bytes, 1, body.length);
-        socket.send(ByteString.of(bytes));
+    private static void frame(Exec socket, int channel, String text) {
+        switch (channel) {
+            case STDOUT -> socket.out(text);
+            case STDERR -> socket.err(text);
+            default -> socket.status(text);
+        }
     }
 
-    private static void exit(WebSocket socket, int code) {
-        frame(socket, STATUS, code == 0
-            ? "{\"status\":\"Success\"}"
-            : "{\"status\":\"Failure\",\"reason\":\"NonZeroExitCode\",\"details\":{\"causes\":"
-                + "[{\"reason\":\"ExitCode\",\"message\":\"" + code + "\"}]}}");
+    private static void exit(Exec socket, int code) {
+        socket.exit(code);
+    }
+
+    /** What the client sent on the first exec. */
+    private String received() {
+        return server.execs.getFirst().received.toString(StandardCharsets.UTF_8);
+    }
+
+    private List<byte[]> frames() {
+        return server.execs.getFirst().frames;
     }
 
     private List<String> requestedArgv() {
@@ -178,7 +139,7 @@ class PodCommandRunnerTest {
     void stdinIsLengthPrefixedAndNotInArgv() throws Exception {
         onOpen = socket -> { };
         onStdin = socket -> {
-            if (received.size() >= 4) {
+            if (socket.received.size() >= 4) {
                 exit(socket, 0);
             }
         };
@@ -188,7 +149,7 @@ class PodCommandRunnerTest {
         assertThat(requestedArgv()).isEqualTo(wrapped(10,
             "head -c 4 | { /bin/sh -c 'cat > f'; status=$?; cat >/dev/null; exit $status; }"));
         assertThat(String.join(" ", requestedArgv())).doesNotContain("tok");
-        assertThat(received.toString(StandardCharsets.UTF_8)).isEqualTo("tok\n");
+        assertThat(received()).isEqualTo("tok\n");
     }
 
     @Test
@@ -218,7 +179,7 @@ class PodCommandRunnerTest {
     private static final int MEBIBYTE = 1 << 20;
 
     /** Sends {@code bytes} of output with no newline, no faster than it is taken, then {@code then}. */
-    private static void pour(WebSocket socket, int bytes, Runnable then) {
+    private static void pour(Exec socket, int bytes, Runnable then) {
         Thread.ofVirtual().start(() -> {
             for (int sent = 0; sent < bytes; sent += MEBIBYTE) {
                 while (socket.queueSize() > 4 * MEBIBYTE) {
@@ -465,7 +426,7 @@ class PodCommandRunnerTest {
     void closingStdinTellsTheServer() throws Exception {
         onOpen = socket -> { };
         onStdinClosed = socket -> {
-            frame(socket, STDOUT, received.toString(StandardCharsets.UTF_8));
+            frame(socket, STDOUT, socket.received.toString(StandardCharsets.UTF_8));
             exit(socket, 0);
         };
 
@@ -480,7 +441,7 @@ class PodCommandRunnerTest {
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("closed");
         }
-        assertThat(frames).filteredOn(frame -> frame[0] == (byte) 255).hasSize(1);
+        assertThat(frames()).filteredOn(frame -> frame[0] == (byte) 255).hasSize(1);
     }
 
     @Test
@@ -504,8 +465,8 @@ class PodCommandRunnerTest {
             session.exitCode().get(10, TimeUnit.SECONDS);
         }
 
-        assertThat(received.toByteArray()).isEqualTo(input);
-        assertThat(frames).allSatisfy(frame -> assertThat(frame.length).isLessThanOrEqualTo(32 * 1024 + 1));
+        assertThat(server.execs.getFirst().received.toByteArray()).isEqualTo(input);
+        assertThat(frames()).allSatisfy(frame -> assertThat(frame.length).isLessThanOrEqualTo(32 * 1024 + 1));
     }
 
     @Test
@@ -515,13 +476,14 @@ class PodCommandRunnerTest {
         try (PodExec.Session session = exec.open(List.of("sh"), true, true)) {
             session.resize(132, 43);
             long deadline = System.currentTimeMillis() + 5_000;
-            while (frames.isEmpty() && System.currentTimeMillis() < deadline) {
+            while (frames().isEmpty() && System.currentTimeMillis() < deadline) {
                 Thread.sleep(10);
             }
         }
 
-        assertThat(frames.getFirst()[0]).isEqualTo((byte) 4);
-        assertThat(new String(frames.getFirst(), 1, frames.getFirst().length - 1, StandardCharsets.UTF_8))
+        byte[] sent = frames().getFirst();
+        assertThat(sent[0]).isEqualTo((byte) 4);
+        assertThat(new String(sent, 1, sent.length - 1, StandardCharsets.UTF_8))
             .isEqualTo("{\"Width\":132,\"Height\":43}");
     }
 
@@ -563,7 +525,7 @@ class PodCommandRunnerTest {
 
     @Test
     void serverThatDoesNotNegotiateV5IsRefused() {
-        negotiated = "v4.channel.k8s.io";
+        server.protocol = "v4.channel.k8s.io";
 
         assertThatThrownBy(() -> exec.open(List.of("true"), true, false))
             .isInstanceOf(IOException.class)
@@ -677,7 +639,7 @@ class PodCommandRunnerTest {
             written.get(30, TimeUnit.SECONDS);
             assertThat(session.exitCode().get(30, TimeUnit.SECONDS)).isZero();
         }
-        assertThat(received.size()).isEqualTo(input.length);
+        assertThat(server.execs.getFirst().received.size()).isEqualTo(input.length);
     }
 
     /** The read timeout bounds REST calls, not a session that is merely quiet. */

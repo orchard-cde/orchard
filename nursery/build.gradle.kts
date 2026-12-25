@@ -28,7 +28,7 @@ dependencies {
     implementation("tools.jackson.core:jackson-databind")
     runtimeOnly("software.amazon.awssdk:sts") // for default credential chain (web-identity tokens)
 
-    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.0")
+    testImplementation(testFixtures(project(":vine")))
     testRuntimeOnly("org.slf4j:slf4j-simple")
 
     // Cloud provider SDK dependencies will be added when implementations are ready:

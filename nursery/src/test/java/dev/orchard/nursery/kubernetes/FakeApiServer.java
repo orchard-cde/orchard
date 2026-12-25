@@ -3,22 +3,15 @@ package dev.orchard.nursery.kubernetes;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import dev.orchard.vine.FakeExecServer;
 import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.models.V1PodStatus;
-import okhttp3.Response;
-import okhttp3.WebSocket;
-import okhttp3.WebSocketListener;
-import okio.ByteString;
-import mockwebserver3.Dispatcher;
 import mockwebserver3.MockResponse;
-import mockwebserver3.MockWebServer;
 import mockwebserver3.RecordedRequest;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -52,7 +45,7 @@ final class FakeApiServer implements AutoCloseable {
     /** What the pods' processes do; every exec succeeds silently by default. */
     volatile Function<Exec, Result> shell = exec -> new Result(0, "");
 
-    private final MockWebServer server = new MockWebServer();
+    private final FakeExecServer server = new FakeExecServer();
     /** Keyed by {@code <resource>/<name>}. */
     private final Map<String, JsonObject> objects = new LinkedHashMap<>();
     /** The body of the latest create of each resource, as it arrived. */
@@ -60,25 +53,26 @@ final class FakeApiServer implements AutoCloseable {
 
     /** {@code first} may answer a request itself; null leaves it to this server. */
     void start(Function<RecordedRequest, MockResponse> first) throws IOException {
-        server.setDispatcher(new Dispatcher() {
-            @Override
-            public MockResponse dispatch(RecordedRequest request) {
-                MockResponse answer = first.apply(request);
-                return answer != null ? answer : handle(request);
+        // A command that is fed runs once all of its input has arrived.
+        server.onOpen = exec -> {
+            if (!fed(exec).matches()) {
+                run(exec);
             }
+        };
+        server.onStdin = exec -> {
+            Matcher fed = fed(exec);
+            if (fed.matches() && exec.received.size() == Integer.parseInt(fed.group(1))) {
+                run(exec);
+            }
+        };
+        server.start(request -> {
+            MockResponse answer = first.apply(request);
+            return answer != null ? answer : handle(request);
         });
-        server.start();
     }
 
     Path kubeconfig(Path directory) throws IOException {
-        return Files.writeString(directory.resolve("kubeconfig"), """
-            apiVersion: v1
-            kind: Config
-            current-context: c
-            contexts: [{name: c, context: {cluster: c, user: u}}]
-            clusters: [{name: c, cluster: {server: "http://%s:%d"}}]
-            users: [{name: u, user: {}}]
-            """.formatted(server.getHostName(), server.getPort()));
+        return server.kubeconfig(directory);
     }
 
     @Override
@@ -100,7 +94,7 @@ final class FakeApiServer implements AutoCloseable {
         String[] path = request.getUrl().encodedPath().split("/");
         String resource = path[5];
         if (path.length > 7 && path[7].equals("exec")) {
-            return exec(path[4], path[6], request.getTarget());
+            return exists("pods/" + path[6]) ? server.exec(request) : status(404, "no pod " + path[6]);
         }
         String key = resource + "/" + (path.length > 6 ? path[6] : "");
         switch (request.getMethod()) {
@@ -147,67 +141,23 @@ final class FakeApiServer implements AutoCloseable {
         }
     }
 
-    private MockResponse exec(String namespace, String pod, String target) {
-        if (!objects.containsKey("pods/" + pod)) {
-            return status(404, "no pod " + pod);
-        }
-        String argument = null;
-        for (String parameter : target.substring(target.indexOf('?') + 1).split("&")) {
-            if (parameter.startsWith("command=")) {
-                argument = URLDecoder.decode(parameter.substring("command=".length()), StandardCharsets.UTF_8);
-            }
-        }
-        // The command is the last argument of the runner's watchdog.
-        Matcher fed = FED.matcher(argument);
-        boolean reads = fed.matches();
-        String command = reads ? fed.group(2).replace("'\\''", "'") : argument;
-        int length = reads ? Integer.parseInt(fed.group(1)) : 0;
-        ByteArrayOutputStream stdin = new ByteArrayOutputStream();
-        return new MockResponse.Builder()
-            .webSocketUpgrade(new WebSocketListener() {
-                @Override
-                public void onOpen(WebSocket socket, Response response) {
-                    if (length == 0) {
-                        run(socket);
-                    }
-                }
-
-                @Override
-                public void onMessage(WebSocket socket, ByteString message) {
-                    byte[] frame = message.toByteArray();
-                    if (frame.length > 1 && frame[0] == 0) {
-                        stdin.write(frame, 1, frame.length - 1);
-                        if (stdin.size() == length) {
-                            run(socket);
-                        }
-                    }
-                }
-
-                @Override
-                public void onClosing(WebSocket socket, int code, String reason) {
-                    socket.close(1000, null);
-                }
-
-                private void run(WebSocket socket) {
-                    Result result = shell.apply(
-                        new Exec(namespace, pod, command, stdin.toString(StandardCharsets.UTF_8)));
-                    send(socket, 1, result.stdout());
-                    send(socket, 3, result.exitCode() == 0
-                        ? "{\"status\":\"Success\"}"
-                        : "{\"status\":\"Failure\",\"reason\":\"NonZeroExitCode\",\"details\":{\"causes\":"
-                            + "[{\"reason\":\"ExitCode\",\"message\":\"" + result.exitCode() + "\"}]}}");
-                }
-            })
-            .addHeader("Sec-WebSocket-Protocol", "v5.channel.k8s.io")
-            .build();
+    private synchronized boolean exists(String key) {
+        return objects.containsKey(key);
     }
 
-    private static void send(WebSocket socket, int channel, String text) {
-        byte[] body = text.getBytes(StandardCharsets.UTF_8);
-        byte[] frame = new byte[body.length + 1];
-        frame[0] = (byte) channel;
-        System.arraycopy(body, 0, frame, 1, body.length);
-        socket.send(ByteString.of(frame));
+    /** The command is the last argument of the runner's watchdog. */
+    private static Matcher fed(FakeExecServer.Exec exec) {
+        return FED.matcher(exec.argv.getLast());
+    }
+
+    private void run(FakeExecServer.Exec exec) {
+        String[] path = exec.path.split("/");
+        Matcher fed = fed(exec);
+        String command = fed.matches() ? fed.group(2).replace("'\\''", "'") : exec.argv.getLast();
+        Result result = shell.apply(
+            new Exec(path[4], path[6], command, exec.received.toString(StandardCharsets.UTF_8)));
+        exec.out(result.stdout());
+        exec.exit(result.exitCode());
     }
 
     private JsonObject list(String resource, String fieldSelector) {

@@ -1,5 +1,6 @@
 plugins {
     `java-library`
+    `java-test-fixtures`
 }
 
 dependencies {
@@ -14,7 +15,8 @@ dependencies {
     // RetryTemplate, for Kubernetes API calls.
     implementation("org.springframework:spring-core")
 
-    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.0")
+    // FakeExecServer, for the tests of every module that execs into pods.
+    testFixturesApi("com.squareup.okhttp3:mockwebserver3:5.5.0")
     testImplementation("org.springframework:spring-test")
     testRuntimeOnly("org.slf4j:slf4j-simple")
 }

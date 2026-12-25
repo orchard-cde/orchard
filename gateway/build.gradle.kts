@@ -17,7 +17,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.security:spring-security-oauth2-jose")
-    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.0")
+    testImplementation(testFixtures(project(":vine")))
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
 }
 
