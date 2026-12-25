@@ -15,7 +15,7 @@ import org.slf4j.LoggerFactory;
 /**
  * A {@link CommandRunner} that runs each command as a child process: feeds its stdin, drains its
  * stdout and stderr, enforces the timeout, and turns the outcome into a result or an
- * {@link IOException}. Subclasses say how to build the process and what messages call it.
+ * {@link IOException}. Subclasses say how to start the process and what messages call it.
  *
  * <p>Each pipe has its own virtual thread. Reading stdout or stderr only after the child exits
  * deadlocks any child that writes more than the OS pipe buffer, and writing stdin from the caller's
@@ -36,8 +36,26 @@ public abstract class ProcessCommandRunner implements CommandRunner {
         this.label = label;
     }
 
-    /** The process that runs {@code command}; stdin, stdout and stderr are left as pipes. */
-    protected abstract ProcessBuilder process(String command);
+    /**
+     * Starts the process that runs {@code command}; stdin, stdout and stderr are left as pipes.
+     * {@code stdin} is what will be written to it, or {@code null}.
+     */
+    protected abstract Process start(String command, byte[] stdin, long timeoutSeconds) throws IOException;
+
+    /** The stdout of a command whose whole output is returned. */
+    protected InputStream bufferedStdout(Process process) {
+        return process.getInputStream();
+    }
+
+    /** Reads stderr to its end into {@code sink}, which keeps the start of a long one. */
+    protected void drainStderr(InputStream in, StringBuffer sink) {
+        drain("stderr", in, sink, STDERR_CAPTURE_CAP_BYTES);
+    }
+
+    /** The outcome of an exited process. */
+    protected int exitValue(Process process, String command) throws IOException {
+        return process.exitValue();
+    }
 
     @Override
     public String execute(String command) throws IOException, InterruptedException {
@@ -56,15 +74,16 @@ public abstract class ProcessCommandRunner implements CommandRunner {
 
     private String run(String command, byte[] stdin, long timeoutSeconds) throws IOException, InterruptedException {
         log.debug("Executing {}: {}", label, command);
-        Process process = process(command).start();
+        Process process = start(command, stdin, timeoutSeconds);
         Feed feed = stdin == null ? null : new Feed(process, stdin);
         StringBuffer stdout = new StringBuffer();
         StringBuffer stderr = new StringBuffer();
-        Thread stdoutReader = drainer("stdout", process.getInputStream(), stdout, Integer.MAX_VALUE);
-        Thread stderrReader = drainer("stderr", process.getErrorStream(), stderr, STDERR_CAPTURE_CAP_BYTES);
+        Thread stdoutReader = reader("stdout",
+            () -> drain("stdout", bufferedStdout(process), stdout, Integer.MAX_VALUE));
+        Thread stderrReader = reader("stderr", () -> drainStderr(process.getErrorStream(), stderr));
 
         awaitExit(process, timeoutSeconds, command, stdoutReader, stderrReader);
-        int exitCode = process.exitValue();
+        int exitCode = exitValue(process, command);
         if (feed != null) {
             feed.check(exitCode, command);
         }
@@ -79,9 +98,9 @@ public abstract class ProcessCommandRunner implements CommandRunner {
     public void executeStreaming(String command, Consumer<String> lineConsumer, long timeoutSeconds)
         throws IOException, InterruptedException {
         log.debug("Streaming {}: {}", label, command);
-        Process process = process(command).start();
+        Process process = start(command, null, timeoutSeconds);
         AtomicReference<Throwable> consumerFailure = new AtomicReference<>();
-        Thread stdoutReader = Thread.ofVirtual().name("exec-stdout").start(() -> {
+        Thread stdoutReader = reader("stdout", () -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
@@ -98,13 +117,13 @@ public abstract class ProcessCommandRunner implements CommandRunner {
             }
         });
         StringBuffer stderr = new StringBuffer();
-        Thread stderrReader = drainer("stderr", process.getErrorStream(), stderr, STDERR_CAPTURE_CAP_BYTES);
+        Thread stderrReader = reader("stderr", () -> drainStderr(process.getErrorStream(), stderr));
 
         awaitExit(process, timeoutSeconds, command, stdoutReader, stderrReader);
         if (consumerFailure.get() != null) {
             throw new IOException("Streaming line consumer failed", consumerFailure.get());
         }
-        int exitCode = process.exitValue();
+        int exitCode = exitValue(process, command);
         if (exitCode != 0) {
             throw failure(exitCode, command, stderr);
         }
@@ -119,13 +138,13 @@ public abstract class ProcessCommandRunner implements CommandRunner {
     private static final class Feed {
 
         private final Thread thread;
-        private final AtomicReference<IOException> failure = new AtomicReference<>();
+        private final AtomicReference<Exception> failure = new AtomicReference<>();
 
         Feed(Process process, byte[] stdin) {
             thread = Thread.ofVirtual().name("exec-stdin").start(() -> {
                 try (OutputStream out = process.getOutputStream()) {
                     out.write(stdin);
-                } catch (IOException e) {
+                } catch (IOException | RuntimeException e) {
                     failure.set(e);
                 }
             });
@@ -134,24 +153,27 @@ public abstract class ProcessCommandRunner implements CommandRunner {
         void check(int exitCode, String command) throws IOException, InterruptedException {
             thread.join(GRACE_MS);
             if (exitCode == 0 && failure.get() != null) {
-                throw new IOException("stdin feed failed (child exited 0 without consuming its input): " + command);
+                throw new IOException("stdin feed failed (child exited 0 without consuming its input): " + command,
+                    failure.get());
             }
         }
     }
 
-    private Thread drainer(String name, InputStream in, StringBuffer sink, int capBytes) {
-        return Thread.ofVirtual().name("exec-" + name).start(() -> {
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(in))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (sink.length() < capBytes) {
-                        sink.append(line).append("\n");
-                    }
+    private static Thread reader(String name, Runnable read) {
+        return Thread.ofVirtual().name("exec-" + name).start(read);
+    }
+
+    private void drain(String name, InputStream in, StringBuffer sink, int capBytes) {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(in))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (sink.length() < capBytes) {
+                    sink.append(line).append("\n");
                 }
-            } catch (IOException e) {
-                log.warn("{} {} reader hit IO error: {}", label, name, e.getMessage());
             }
-        });
+        } catch (IOException e) {
+            log.warn("{} {} reader hit IO error: {}", label, name, e.getMessage());
+        }
     }
 
     /**

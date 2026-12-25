@@ -1,5 +1,6 @@
 package dev.orchard.vine;
 
+import java.io.IOException;
 import java.util.Map;
 
 /**
@@ -21,9 +22,9 @@ public final class LocalCommandRunner extends ProcessCommandRunner {
     }
 
     @Override
-    protected ProcessBuilder process(String command) {
+    protected Process start(String command, byte[] stdin, long timeoutSeconds) throws IOException {
         ProcessBuilder builder = new ProcessBuilder("/bin/sh", "-c", command);
         builder.environment().putAll(extraEnv);
-        return builder;
+        return builder.start();
     }
 }

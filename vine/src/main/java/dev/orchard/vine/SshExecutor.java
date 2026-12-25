@@ -1,5 +1,6 @@
 package dev.orchard.vine;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
@@ -36,8 +37,8 @@ class SshExecutor extends ProcessCommandRunner {
     }
 
     @Override
-    protected ProcessBuilder process(String command) {
-        return new ProcessBuilder(buildSshCommand(command));
+    protected Process start(String command, byte[] stdin, long timeoutSeconds) throws IOException {
+        return new ProcessBuilder(buildSshCommand(command)).start();
     }
 
     /**
