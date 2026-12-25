@@ -1,19 +1,15 @@
 package dev.orchard.core.model;
 
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
 /**
- * A container substrate that is a Kubernetes pod. It has no container runtime; a stored plot that
- * names one is read without it.
+ * A container substrate that is a Kubernetes pod. It has no container runtime.
  *
  * @param workspacePath a path inside the pod
  */
-@JsonIgnoreProperties("runtime")
 public record PodPlot(
     UUID id,
     UUID groveId,

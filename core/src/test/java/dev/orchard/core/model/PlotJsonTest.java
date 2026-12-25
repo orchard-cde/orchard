@@ -2,7 +2,6 @@ package dev.orchard.core.model;
 
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import org.junit.jupiter.api.Test;
-import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -43,24 +42,6 @@ class PlotJsonTest {
         assertThat(MAPPER.readValue(stored, Plot.class)).isEqualTo(new EngineContainerPlot(ID, GROVE_ID,
             PROVIDER_ID, "h-1", PlotState.ROOTED, PLANTED, READY, Path.of("/srv/plots/a/a"),
             ContainerRuntime.PODMAN, new ContainerSpec(2, 2048), "vscode"));
-    }
-
-    @Test
-    void storedPodRowWithARuntimeStillLoads() {
-        String stored = """
-            {"@type":"pod","id":"11111111-1111-1111-1111-111111111111",\
-            "groveId":"22222222-2222-2222-2222-222222222222",\
-            "providerId":"33333333-3333-3333-3333-333333333333","providerHandle":"h-1","state":"DORMANT",\
-            "plantedAt":"2026-12-01T10:00:00Z","readyAt":"2026-12-01T10:01:00Z",\
-            "workspacePath":"file:///var/lib/orchard/workspaces/11111111-1111-1111-1111-111111111111",\
-            "runtime":"DOCKER","spec":{"cpuCores":2,"memoryMb":2048},"remoteUser":"vscode",\
-            "namespace":"orchard","podName":"grove-1","diskGb":20}""";
-        ObjectMapper strict = JsonMapper.builder()
-            .changeDefaultVisibility(vc -> vc.withFieldVisibility(JsonAutoDetect.Visibility.ANY))
-            .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-            .build();
-
-        assertThat(strict.readValue(stored, Plot.class)).isEqualTo(podPlot());
     }
 
     @Test
