@@ -11,8 +11,13 @@ import org.apache.sshd.server.Signal;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -22,24 +27,35 @@ import java.util.concurrent.ExecutionException;
  * a TTY that follows the client's window size. There is no time limit, no sftp subsystem and no
  * port forwarding.
  *
+ * <p>The API server reports no exit status while input is undelivered, so without a PTY the gateway
+ * does not wait for it: the command runs under a wrapper that writes an end marker, carrying its
+ * status, after the command's output on stdout and on stderr. The session ends once both markers
+ * have arrived, dropping whatever input is unread. What a process the command left in the
+ * background writes after that is not delivered. A stream that ends without a marker (the wrapper
+ * was killed, the exec failed) leaves the status to the API server. With a PTY the status always
+ * comes from the API server.
+ *
  * <p>Closing the channel drops the exec connection; a process in the pod that does not notice keeps
  * running.
  */
 public class PodExecCommand extends ContainerExecCommand {
 
-    /**
-     * Runs {@code "$@"}, then takes whatever input it left unread, until the client pauses or ends
-     * it. The API server reports no exit status while input is undelivered, so a command that exits
-     * early would otherwise hang its session.
-     */
-    private static final String DRAIN = """
+    /** Runs the arguments after the first, then marks the end of both streams with the first. */
+    private static final String WRAPPER = """
+        nonce=$1
+        shift
         "$@"
         status=$?
-        while [ "$(timeout 0.2 head -c 1048576 | wc -c)" -gt 0 ]; do :; done
+        printf '\\036orchard-exit:%s:%d\\036' "$nonce" "$status"
+        printf '\\036orchard-exit:%s:%d\\036' "$nonce" "$status" >&2
         exit "$status"
         """;
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     private final PodExecOpener opener;
+    /** Makes this session's end marker one that the command's output does not hold by chance. */
+    private final String nonce;
 
     private final Object lock = new Object();
     private PodExec.Session session;
@@ -53,6 +69,9 @@ public class PodExecCommand extends ContainerExecCommand {
         super(route, pod, mode, command, null);
         this.pod = pod;
         this.opener = opener;
+        byte[] random = new byte[16];
+        RANDOM.nextBytes(random);
+        this.nonce = HexFormat.of().formatHex(random);
     }
 
     @Override
@@ -94,15 +113,25 @@ public class PodExecCommand extends ContainerExecCommand {
             resize(started, env);
         }
         Thread.ofVirtual().name("pod-exec-in").start(() -> forwardInput(getInputStream(), started.stdin()));
+        CompletableFuture<Integer> outMarked = new CompletableFuture<>();
+        CompletableFuture<Integer> errMarked = new CompletableFuture<>();
         Thread outPump = Thread.ofVirtual().name("pod-exec-out")
-                .start(() -> copy(started, started.stdout(), getOutputStream()));
+                .start(() -> copy(started, started.stdout(), getOutputStream(), tty, outMarked));
         Thread errPump = Thread.ofVirtual().name("pod-exec-err")
-                .start(() -> copy(started, started.stderr(), getErrorStream()));
+                .start(() -> copy(started, started.stderr(), getErrorStream(), tty, errMarked));
 
         int exit;
         String failure = null;
         try {
-            exit = started.exitCode().get();
+            Integer out = outMarked.get();
+            Integer err = errMarked.get();
+            if (out != null && err != null) {
+                exit = out;
+                // Everything before the markers has been written; this also ends the pumps.
+                started.close();
+            } else {
+                exit = started.exitCode().get();
+            }
         } catch (ExecutionException e) {
             exit = 255;
             failure = e.getCause().getMessage();
@@ -138,7 +167,7 @@ public class PodExecCommand extends ContainerExecCommand {
     protected List<String> argv(String term) {
         List<String> argv = new ArrayList<>();
         if (term == null) {
-            argv.addAll(List.of("/bin/sh", "-c", DRAIN, "orchard-exec"));
+            argv.addAll(List.of("/bin/sh", "-c", WRAPPER, "orchard-exec", nonce));
         }
         argv.addAll(execArgv(term, term != null, false));
         return argv;
@@ -172,24 +201,52 @@ public class PodExecCommand extends ContainerExecCommand {
         }
     }
 
-    /** A client that cannot be written to ends the session: left open, it would go silent. */
-    private void copy(PodExec.Session started, InputStream remote, OutputStream client) {
+    /**
+     * Copies one output stream to the client. Without a PTY, completes {@code marked} with the
+     * status in the stream's end marker once all that came before it is written, and goes on
+     * reading, since both streams share the connection. Completes it with null when the stream ends
+     * without a marker.
+     */
+    private void copy(PodExec.Session started, InputStream remote, OutputStream client, boolean tty,
+                      CompletableFuture<Integer> marked) {
+        EndMarker marker = tty ? null : new EndMarker(nonce);
         byte[] buffer = new byte[8192];
         try (remote) {
             int n;
             while ((n = remote.read(buffer)) >= 0) {
-                try {
-                    client.write(buffer, 0, n);
-                    client.flush();
-                } catch (IOException e) {
-                    lost = e.getMessage();
-                    started.close();
+                byte[] output = marker == null ? Arrays.copyOf(buffer, n) : marker.take(buffer, n);
+                if (!send(started, client, output)) {
                     return;
+                }
+                if (marker != null && marker.status != null) {
+                    marked.complete(marker.status);
                 }
             }
         } catch (IOException e) {
             // the exec connection failed or was closed, which the exit status reports
             log.debug("Stopped reading output: {}", e.toString());
+        } finally {
+            if (marker != null && lost == null) {
+                // the start of a marker that never came: it was output
+                send(started, client, marker.held);
+            }
+            marked.complete(null);
+        }
+    }
+
+    /** A client that cannot be written to ends the session: left open, it would go silent. */
+    private boolean send(PodExec.Session started, OutputStream client, byte[] output) {
+        if (output.length == 0) {
+            return true;
+        }
+        try {
+            client.write(output);
+            client.flush();
+            return true;
+        } catch (IOException e) {
+            lost = e.getMessage();
+            started.close();
+            return false;
         }
     }
 
@@ -198,6 +255,74 @@ public class PodExecCommand extends ContainerExecCommand {
             out.close();
         } catch (IOException e) {
             log.debug("Could not close a channel stream: {}", e.toString());
+        }
+    }
+
+    /**
+     * Finds the wrapper's end marker, {@code RS orchard-exit:<nonce>:<status> RS}, in one stream,
+     * holding back only bytes that may be the start of it.
+     */
+    private static final class EndMarker {
+
+        private static final byte RS = 0x1e;
+        private static final int NONE = -1;
+        private static final int PARTIAL = -2;
+
+        private final byte[] head;
+        /** Bytes that may be the start of the marker; no output once it has been found. */
+        private byte[] held = new byte[0];
+        /** The status the marker carried; null until it has been found. */
+        private Integer status;
+
+        EndMarker(String nonce) {
+            head = ("\u001eorchard-exit:" + nonce + ":").getBytes(StandardCharsets.US_ASCII);
+        }
+
+        /** Takes the next bytes of the stream and returns those now known to be output. */
+        byte[] take(byte[] bytes, int length) {
+            if (status != null) {
+                return new byte[0];
+            }
+            byte[] data = Arrays.copyOf(held, held.length + length);
+            System.arraycopy(bytes, 0, data, held.length, length);
+            held = new byte[0];
+            for (int at = 0; at < data.length; at++) {
+                int found = data[at] == RS ? markerAt(data, at) : NONE;
+                if (found == NONE) {
+                    continue;
+                }
+                if (found == PARTIAL) {
+                    held = Arrays.copyOfRange(data, at, data.length);
+                } else {
+                    status = found;
+                }
+                return Arrays.copyOf(data, at);
+            }
+            return data;
+        }
+
+        /** The marker's status, {@link #NONE}, or {@link #PARTIAL} when {@code data} ends inside it. */
+        private int markerAt(byte[] data, int at) {
+            int i = at;
+            for (byte expected : head) {
+                if (i == data.length) {
+                    return PARTIAL;
+                }
+                if (data[i++] != expected) {
+                    return NONE;
+                }
+            }
+            int value = 0;
+            for (int digits = 0; i < data.length; digits++, i++) {
+                if (data[i] == RS) {
+                    return digits > 0 ? value : NONE;
+                }
+                if (digits == 3 || data[i] < '0' || data[i] > '9') {
+                    return NONE;
+                }
+                value = value * 10 + data[i] - '0';
+            }
+            return PARTIAL;
         }
     }
 }

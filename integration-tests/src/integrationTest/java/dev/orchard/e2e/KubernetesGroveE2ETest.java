@@ -44,6 +44,7 @@ import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.models.V1PersistentVolumeClaim;
 import io.kubernetes.client.openapi.models.V1Pod;
+import org.assertj.core.api.SoftAssertions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -77,6 +78,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -344,6 +346,7 @@ class KubernetesGroveE2ETest {
         GroveClient.assertGatewaySshConfig(restTemplate, gatewayAddress, groveId);
         Ssh ssh = registerSshKey(groves, groveId);
         assertSshWorks(ssh, fruit);
+        assertSshWithoutAPty(ssh);
         assertUserAndFolderComeFromTheRoute(ssh, provider, plot, fruit, groveId);
 
         String marker = "marker-" + UUID.randomUUID();
@@ -444,6 +447,40 @@ class KubernetesGroveE2ETest {
         assertThat(shell.out()).as("interactive shell (%s)", shell)
             .contains("/dev/pts/", "answer-42", "user-" + fruit.remoteUser());
         assertThat(shell.exit()).as("interactive shell: exit code (%s)", shell).isEqualTo(5);
+    }
+
+    /**
+     * Without a PTY the session ends when the command does, whatever input it left unread, with all
+     * the command's output intact.
+     */
+    private void assertSshWithoutAPty(Ssh ssh) throws Exception {
+        // Ends in the start of the gateway's end-of-output marker, which must not be taken for one.
+        byte[] binary = new byte[4 << 20];
+        new Random().nextBytes(binary);
+        byte[] tail = "\u001eorchard-exit:".getBytes(StandardCharsets.UTF_8);
+        System.arraycopy(tail, 0, binary, binary.length - tail.length, tail.length);
+        Path input = Files.write(scratch.resolve("binary-input"), binary);
+
+        SoftAssertions.assertSoftly(softly -> {
+            try {
+                Bytes echoed = ssh.pipe("tee /tmp/orchard-binary; cat /tmp/orchard-binary >&2", input);
+                softly.assertThat(echoed.exit()).as("binary: exit code").isZero();
+                softly.assertThat(echoed.out()).as("binary: stdout").isEqualTo(binary);
+                softly.assertThat(echoed.err()).as("binary: stderr").isEqualTo(binary);
+
+                softly.assertThat(ssh.pipe("exit 4", input).exit())
+                    .as("exit with input left unread (-1: the session did not end)").isEqualTo(4);
+
+                Bytes background = ssh.pipe("(sleep 5; echo late) & echo now", null);
+                softly.assertThat(new String(background.out(), StandardCharsets.UTF_8))
+                    .as("output of a process left in the background").isEqualTo("now\n");
+
+                softly.assertThat(ssh.endlessInput("exit 4"))
+                    .as("yes | ssh exit 4 (-1: the session did not end)").isEqualTo(4);
+            } catch (Exception e) {
+                throw new AssertionError(e);
+            }
+        });
     }
 
     /** With other defaults in the pod's entry script, SSH still lands where the route says. */
@@ -683,7 +720,48 @@ class KubernetesGroveE2ETest {
 
     private record Result(int exit, String out, String err) {}
 
+    /** An exit code of -1 is an ssh that was still running after {@link #SSH_TIMEOUT}. */
+    private record Bytes(int exit, byte[] out, byte[] err) {}
+
     private record Ssh(List<String> prefix, String alias) {
+
+        /** Runs {@code command} with the file {@code stdin}, or with no input when it is null. */
+        Bytes pipe(String command, Path stdin) throws Exception {
+            Path out = Files.createTempFile(scratch, "ssh", ".out");
+            Path err = Files.createTempFile(scratch, "ssh", ".err");
+            ProcessBuilder ssh = command(command).redirectOutput(out.toFile()).redirectError(err.toFile());
+            ssh.redirectInput(stdin == null ? Path.of("/dev/null").toFile() : stdin.toFile());
+            int exit = await(ssh.start());
+            return new Bytes(exit, Files.readAllBytes(out), Files.readAllBytes(err));
+        }
+
+        /** {@code yes | ssh <grove> command}: input that never ends. */
+        int endlessInput(String command) throws Exception {
+            List<Process> pipeline = ProcessBuilder.startPipeline(List.of(
+                new ProcessBuilder("yes").redirectError(ProcessBuilder.Redirect.DISCARD),
+                command(command).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)));
+            try {
+                return await(pipeline.getLast());
+            } finally {
+                pipeline.getFirst().destroyForcibly();
+            }
+        }
+
+        private ProcessBuilder command(String command) {
+            List<String> argv = new ArrayList<>(prefix);
+            argv.add(alias);
+            argv.add(command);
+            return new ProcessBuilder(argv);
+        }
+
+        private static int await(Process process) throws InterruptedException {
+            if (process.waitFor(SSH_TIMEOUT.toSeconds(), TimeUnit.SECONDS)) {
+                return process.exitValue();
+            }
+            process.destroyForcibly().waitFor();
+            return -1;
+        }
 
         /** Runs {@code command}; {@code stdin} is sent and closed. */
         Result run(String command, String stdin) throws Exception {

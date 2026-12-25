@@ -318,7 +318,7 @@ Limits:
 - No sftp and no port forwarding.
 - A command passed as `ssh <grove> '...'` is part of the exec request's URL, so it appears in the Kubernetes API server's audit log. Do not put secrets in it.
 - Disconnecting drops the exec connection but does not kill processes: one that does not notice keeps running in the grove.
-- Without a PTY, a command that exits while the client is still sending input without pause never returns. `yes | ssh <grove> 'exit 4'` hangs until interrupted.
+- Without a PTY, the session ends as soon as the command does, and input the command did not read is dropped. Output that a process left in the background writes after that is not delivered: in `ssh <grove> '(sleep 5; echo late) & echo now'`, only `now` arrives. To keep that output, redirect it to a file in the grove, or `wait` for the process.
 
 ## Connecting to a Grove
 
