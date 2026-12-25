@@ -245,7 +245,37 @@ class ProviderCommandTest {
         assertThat(exit).isZero();
         assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
             + "{\"namespace\":\"groves\",\"buildNamespace\":null,\"builderImage\":null,"
-            + "\"storageClass\":null,\"kubeconfig\":null}}");
+            + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
+            + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
+            + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null}}");
+    }
+
+    @Test
+    void add_kubernetes_sendsImagesAndTimeouts() {
+        int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves",
+            "--buildkit-image", "buildkit:1", "--pause-image", "pause:1", "--ready-timeout-seconds", "1",
+            "--setup-timeout-seconds", "2", "--build-timeout-seconds", "3", "--delete-timeout-seconds", "4",
+            "--close-drain-timeout-seconds", "5");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains("\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\"",
+            "\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\",\"buildTimeoutSeconds\":\"3\","
+                + "\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\"");
+    }
+
+    @Test
+    void edit_kubernetes_clearsImagesAndTimeouts() {
+        storedKubernetes();
+
+        int exit = run("edit", "kubernetes", "lab", "--clear-buildkit-image", "--clear-pause-image",
+            "--clear-ready-timeout-seconds", "--clear-setup-timeout-seconds", "--clear-build-timeout-seconds",
+            "--clear-delete-timeout-seconds", "--clear-close-drain-timeout-seconds", "--clear-kubeconfig");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains("\"builderImage\":\"builder:1\"", "\"storageClass\":\"fast\"",
+            "\"kubeconfig\":null", "\"buildkitImage\":null", "\"pauseImage\":null",
+            "\"readyTimeoutSeconds\":null", "\"setupTimeoutSeconds\":null", "\"buildTimeoutSeconds\":null",
+            "\"deleteTimeoutSeconds\":null", "\"closeDrainTimeoutSeconds\":null");
     }
 
     @Test
@@ -256,13 +286,18 @@ class ProviderCommandTest {
         assertThat(exit).isZero();
         assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
             + "{\"namespace\":\"groves\",\"buildNamespace\":\"builds\",\"builderImage\":\"builder:1\","
-            + "\"storageClass\":null,\"kubeconfig\":null}}");
+            + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
+            + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
+            + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null}}");
     }
 
     private void storedKubernetes() {
         listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"kubernetes\",\"name\":\"lab\",\"isDefault\":false,"
             + "\"config\":{\"namespace\":\"groves\",\"buildNamespace\":\"builds\",\"builderImage\":\"builder:1\","
-            + "\"storageClass\":\"fast\",\"kubeconfig\":\"/k\"}," + STAMPS + "}]";
+            + "\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\",\"storageClass\":\"fast\","
+            + "\"kubeconfig\":\"/k\",\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\","
+            + "\"buildTimeoutSeconds\":\"3\",\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\"},"
+            + STAMPS + "}]";
     }
 
     @Test
@@ -274,7 +309,9 @@ class ProviderCommandTest {
         assertThat(exit).isZero();
         assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
             + "{\"namespace\":\"groves\",\"buildNamespace\":\"builds\",\"builderImage\":\"builder:2\","
-            + "\"storageClass\":null,\"kubeconfig\":\"/k\"}}");
+            + "\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\",\"storageClass\":null,"
+            + "\"kubeconfig\":\"/k\",\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\","
+            + "\"buildTimeoutSeconds\":\"3\",\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\"}}");
     }
 
     @Test
@@ -286,7 +323,9 @@ class ProviderCommandTest {
         assertThat(exit).isZero();
         assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
             + "{\"namespace\":\"groves\",\"buildNamespace\":null,\"builderImage\":null,"
-            + "\"storageClass\":\"fast\",\"kubeconfig\":\"/k\"}}");
+            + "\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\",\"storageClass\":\"fast\","
+            + "\"kubeconfig\":\"/k\",\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\","
+            + "\"buildTimeoutSeconds\":\"3\",\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\"}}");
     }
 
     @Test

@@ -199,13 +199,23 @@ class KubernetesGroveProviderTest {
     }
 
     private KubernetesGroveProvider provider(String storageClass) {
-        return new KubernetesGroveProvider(providerId, "k8s",
-            new KubernetesConfig(NS, null, IMAGE, storageClass, null),
+        return provider(new KubernetesConfig(NS, null, IMAGE, null, null, storageClass, null,
+            null, null, null, null, null));
+    }
+
+    private KubernetesGroveProvider provider(KubernetesConfig config) {
+        return new KubernetesGroveProvider(providerId, "k8s", config,
             new DevcontainerCliConfig(CLI_VERSION, 0, 0), new FruitGrower(), client);
     }
 
+    /** The defaults, but for the given timeouts in seconds. */
+    private KubernetesGroveProvider withTimeouts(Integer ready, Integer setup, Integer build, Integer delete) {
+        return provider(new KubernetesConfig(NS, null, IMAGE, null, null, null, null,
+            ready, setup, build, delete, null));
+    }
+
     private KubernetesGroveProvider provider() {
-        return provider(null);
+        return provider((String) null);
     }
 
     private static PodPlot draft(KubernetesGroveProvider provider, UUID groveId) {
@@ -283,6 +293,61 @@ class KubernetesGroveProviderTest {
 
     private static String inPod(String command) {
         return ContainerExec.inPod().shell(command).commandLine();
+    }
+
+    @Test
+    void aPodIsGivenTheConfiguredTimeToBecomeReady() {
+        kubeletStatus = null;
+        KubernetesGroveProvider provider = withTimeouts(1, null, null, null);
+
+        // With the default of five minutes the class's timeout ends this test.
+        assertThat(provider.plantSubstrate(draft(provider, groveId)).join().state()).isEqualTo(PlotState.BLIGHTED);
+    }
+
+    @Test
+    void execsAreGivenTheConfiguredSetupAndBuildTimeouts() {
+        KubernetesGroveProvider provider = withTimeouts(null, 11, 12, null);
+        PodPlot plot = planted(provider);
+        DevcontainerSeed seed = DevcontainerSeed.builder().image("alpine")
+            .initializeCommand(new LifecycleCommand.Sequential(List.of("touch", "ready"))).build();
+
+        assertThat(grow(provider, plot, seed).state()).isEqualTo(FruitState.RIPE);
+        provider.ripenFruit(plot, Fruit.bud(groveId, plot.id(), seed)).join();
+
+        for (String script : List.of("setup-builder.sh", "setup-unpacker.sh")) {
+            assertThat(exec("'sh' '/tmp/orchard/" + script + "'").timeoutSeconds()).as(script).isEqualTo(11);
+        }
+        for (String command : List.of("sh '/tmp/orchard/initialize'", "-cf /out/workspace.tar",
+            "'sh' '/tmp/orchard/build.sh'", "'sh' '/tmp/orchard/fetch.sh'", "'sh' '/tmp/orchard/unpack.sh'",
+            "sh /.orchard/on-create")) {
+            assertThat(exec(command).timeoutSeconds()).as(command).isEqualTo(12);
+        }
+        assertThat(execs.stream().filter(e -> e.command().startsWith("sh /.orchard/post-start")))
+            .hasSize(2)
+            .allSatisfy(e -> assertThat(e.timeoutSeconds()).isEqualTo(12));
+    }
+
+    @Test
+    void readingAComposeProjectIsGivenTheConfiguredSetupTimeout() {
+        KubernetesGroveProvider provider = withTimeouts(null, 11, null, null);
+        PodPlot plot = planted(provider);
+        files.put(plot.workspacePath() + "/.devcontainer/devcontainer.json", COMPOSE_CONFIG);
+        composed = "compose rejects the project";
+
+        grow(provider, plot, composeSeed());
+
+        assertThat(exec("'sh' '/tmp/orchard/compose.sh'").timeoutSeconds()).isEqualTo(11);
+    }
+
+    @Test
+    void aDeletedPodIsGivenTheConfiguredTimeToGo() {
+        KubernetesGroveProvider provider = withTimeouts(null, null, null, 1);
+        PodPlot plot = grown(provider);
+        // The build and unpack pods are gone; the grove pod's delete is accepted and nothing happens.
+        fail(3, "DELETE", "/pods/", FakeApiServer.status(200, "accepted"));
+
+        assertThatThrownBy(() -> provider.dormant(plot).join())
+            .hasStackTraceContaining("still exists");
     }
 
     @Test

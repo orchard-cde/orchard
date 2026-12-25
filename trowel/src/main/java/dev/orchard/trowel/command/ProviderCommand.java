@@ -272,21 +272,66 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Command(name = "kubernetes", description = "Edit a kubernetes instance")
         int kubernetes(@CommandLine.Mixin(name = "options") ProviderOptions.Kubernetes options,
                        @CommandLine.Mixin EditArgs args,
-                       @CommandLine.Option(names = "--clear-build-namespace", description = "Set buildNamespace to null") boolean clearBuildNamespace,
-                       @CommandLine.Option(names = "--clear-builder-image", description = "Set builderImage to null") boolean clearBuilderImage,
-                       @CommandLine.Option(names = "--clear-storage-class", description = "Set storageClass to null") boolean clearStorageClass,
-                       @CommandLine.Option(names = "--clear-kubeconfig", description = "Set kubeconfig to null") boolean clearKubeconfig) {
-            Set<String> cleared = args.cleared(clearStorageClass, "storageClass");
-            if (clearBuildNamespace) {
-                cleared.add("buildNamespace");
-            }
-            if (clearBuilderImage) {
-                cleared.add("builderImage");
-            }
-            if (clearKubeconfig) {
-                cleared.add("kubeconfig");
-            }
+                       @CommandLine.Mixin KubernetesClearFlags flags) {
+            Set<String> cleared = args.cleared(flags.storageClass, "storageClass");
+            Map.of(
+                    "buildNamespace", flags.buildNamespace,
+                    "builderImage", flags.builderImage,
+                    "buildkitImage", flags.buildkitImage,
+                    "pauseImage", flags.pauseImage,
+                    "kubeconfig", flags.kubeconfig,
+                    "readyTimeoutSeconds", flags.readyTimeoutSeconds,
+                    "setupTimeoutSeconds", flags.setupTimeoutSeconds,
+                    "buildTimeoutSeconds", flags.buildTimeoutSeconds,
+                    "deleteTimeoutSeconds", flags.deleteTimeoutSeconds,
+                    "closeDrainTimeoutSeconds", flags.closeDrainTimeoutSeconds)
+                .forEach((field, clear) -> {
+                    if (clear) {
+                        cleared.add(field);
+                    }
+                });
             return update(options, args, cleared);
+        }
+
+        static final class KubernetesClearFlags {
+
+            @CommandLine.Option(names = "--clear-build-namespace", description = "Set buildNamespace to null")
+            boolean buildNamespace;
+
+            @CommandLine.Option(names = "--clear-builder-image", description = "Set builderImage to null")
+            boolean builderImage;
+
+            @CommandLine.Option(names = "--clear-buildkit-image", description = "Set buildkitImage to null")
+            boolean buildkitImage;
+
+            @CommandLine.Option(names = "--clear-pause-image", description = "Set pauseImage to null")
+            boolean pauseImage;
+
+            @CommandLine.Option(names = "--clear-storage-class", description = "Set storageClass to null")
+            boolean storageClass;
+
+            @CommandLine.Option(names = "--clear-kubeconfig", description = "Set kubeconfig to null")
+            boolean kubeconfig;
+
+            @CommandLine.Option(names = "--clear-ready-timeout-seconds",
+                description = "Set readyTimeoutSeconds to null")
+            boolean readyTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-setup-timeout-seconds",
+                description = "Set setupTimeoutSeconds to null")
+            boolean setupTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-build-timeout-seconds",
+                description = "Set buildTimeoutSeconds to null")
+            boolean buildTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-delete-timeout-seconds",
+                description = "Set deleteTimeoutSeconds to null")
+            boolean deleteTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-close-drain-timeout-seconds",
+                description = "Set closeDrainTimeoutSeconds to null")
+            boolean closeDrainTimeoutSeconds;
         }
 
         private int update(ProviderOptions options, EditArgs args, Set<String> cleared) {

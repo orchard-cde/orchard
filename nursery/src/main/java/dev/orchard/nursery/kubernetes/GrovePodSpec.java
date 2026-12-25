@@ -37,12 +37,8 @@ final class GrovePodSpec {
     static final String WORKSPACE_ROOT = "/var/lib/orchard/workspaces";
 
     private static final String VOLUME = "grove";
-    private static final String BUILDKIT_IMAGE = "moby/buildkit:v0.35.2-rootless";
     private static final String BUILDKIT_SOCKET = "unix:///shared/buildkitd.sock";
-    private static final String PAUSE_IMAGE = "registry.k8s.io/pause:3.10.1";
     private static final String ENTER = "/.orchard/enter";
-    /** Covers a plant that fails before the provider can delete its pods. */
-    private static final long PLANT_DEADLINE_SECONDS = 3600;
     /** A sleeper ignores SIGTERM. Not zero, which would let the volume's next pod start beside it. */
     private static final long SLEEPER_GRACE_SECONDS = 1;
     /**
@@ -84,7 +80,7 @@ final class GrovePodSpec {
         int outGb = 2 * plot.diskGb();
         V1Container buildkit = new V1Container()
             .name("buildkitd")
-            .image(BUILDKIT_IMAGE)
+            .image(config.buildkitImage())
             .restartPolicy("Always")
             .args(List.of("--addr", BUILDKIT_SOCKET, "--oci-worker-no-process-sandbox"))
             .securityContext(new V1SecurityContext()
@@ -114,7 +110,8 @@ final class GrovePodSpec {
                 new V1VolumeMount().name("shared").mountPath("/shared"),
                 new V1VolumeMount().name("out").mountPath("/out")));
         return pod(plot, "-build", config.buildNamespace(), "build", new V1PodSpec()
-            .activeDeadlineSeconds(PLANT_DEADLINE_SECONDS)
+            // Ends a pod whose plant fails before the provider can delete it.
+            .activeDeadlineSeconds((long) config.buildTimeoutSeconds())
             .terminationGracePeriodSeconds(SLEEPER_GRACE_SECONDS)
             .initContainers(List.of(buildkit))
             .containers(List.of(builder))
@@ -133,7 +130,7 @@ final class GrovePodSpec {
             .resources(diskBounded(resources(plot), 3 * plot.diskGb() + UNPACKER_TOOLS_GB))
             .volumeMounts(List.of(new V1VolumeMount().name(VOLUME).mountPath("/v")));
         return pod(plot, "-unpack", plot.namespace(), "unpack", new V1PodSpec()
-            .activeDeadlineSeconds(PLANT_DEADLINE_SECONDS)
+            .activeDeadlineSeconds((long) config.buildTimeoutSeconds())
             .terminationGracePeriodSeconds(SLEEPER_GRACE_SECONDS)
             .containers(List.of(unpacker))
             .volumes(List.of(groveVolume(plot))));
@@ -144,7 +141,8 @@ final class GrovePodSpec {
      *
      * @param rootDirs the filesystem's top-level directories
      */
-    static V1Pod grovePod(PodPlot plot, PodDevcontainer devcontainer, List<String> rootDirs) {
+    static V1Pod grovePod(PodPlot plot, KubernetesConfig config, PodDevcontainer devcontainer,
+                          List<String> rootDirs) {
         // Keyed by path, since Kubernetes refuses two mounts at one: the later replaces the earlier.
         Map<String, V1VolumeMount> mounts = new LinkedHashMap<>();
         Map<String, V1Volume> memory = new LinkedHashMap<>();
@@ -175,7 +173,7 @@ final class GrovePodSpec {
 
         V1Container grove = new V1Container()
             .name("grove")
-            .image(PAUSE_IMAGE)
+            .image(config.pauseImage())
             // The pause image's own user is 65535; enter switches from root to the wanted one.
             .securityContext(new V1SecurityContext()
                 .runAsUser(0L)

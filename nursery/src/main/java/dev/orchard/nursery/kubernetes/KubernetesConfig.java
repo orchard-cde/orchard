@@ -11,15 +11,35 @@ import java.util.Map;
 /**
  * Configuration for the Kubernetes provider.
  *
- * @param namespace      where grove pods and volumes are created
- * @param buildNamespace where build pods are created; blank for {@code <namespace>-build}
- * @param builderImage   the image build pods start from; blank for {@code ubuntu:26.04}
- * @param storageClass   the volumes' StorageClass; null for the cluster default
- * @param kubeconfig     a kubeconfig file; null for the in-cluster ServiceAccount, then the environment's
+ * <p>The default images are floating tags, so what they name changes without a change here.
+ *
+ * @param namespace                where grove pods and volumes are created
+ * @param buildNamespace           where build pods are created; blank for {@code <namespace>-build}
+ * @param builderImage             the image build and unpack pods start from; blank for {@code ubuntu:latest}
+ * @param buildkitImage            the build pod's rootless BuildKit; blank for {@code moby/buildkit:rootless}
+ * @param pauseImage               the grove pod's image, shadowed by the volume; blank for
+ *                                 {@code registry.k8s.io/pause:3.10.1}
+ * @param storageClass             the volumes' StorageClass; null for the cluster default
+ * @param kubeconfig               a kubeconfig file; null for the in-cluster ServiceAccount, then the environment's
+ * @param readyTimeoutSeconds      for each pod to become Ready; null for 300
+ * @param setupTimeoutSeconds      for installing a plant pod's tools, and for reading a compose project;
+ *                                 null for 900
+ * @param buildTimeoutSeconds      for each build, transfer or lifecycle command, and how long the build and
+ *                                 unpack pods may live; null for 3600
+ * @param deleteTimeoutSeconds     for a deleted pod or claim to be gone; null for 120
+ * @param closeDrainTimeoutSeconds for work in flight when the provider is closed; null for 600
  */
-public record KubernetesConfig(String namespace, String buildNamespace, String builderImage, String storageClass,
-                               Path kubeconfig)
+public record KubernetesConfig(String namespace, String buildNamespace, String builderImage, String buildkitImage,
+                               String pauseImage, String storageClass, Path kubeconfig, Integer readyTimeoutSeconds,
+                               Integer setupTimeoutSeconds, Integer buildTimeoutSeconds,
+                               Integer deleteTimeoutSeconds, Integer closeDrainTimeoutSeconds)
     implements ProviderConfiguration<KubernetesGroveProvider> {
+
+    static final String DEFAULT_BUILDER_IMAGE = "ubuntu:latest";
+    /** {@code scripts/setup-kind-e2e.sh} reads this line. */
+    static final String DEFAULT_BUILDKIT_IMAGE = "moby/buildkit:rootless";
+    /** Versioned: the image's {@code latest} tag is an old, single-architecture one. */
+    static final String DEFAULT_PAUSE_IMAGE = "registry.k8s.io/pause:3.10.1";
 
     public KubernetesConfig {
         if (namespace == null || namespace.isBlank()) {
@@ -32,15 +52,35 @@ public record KubernetesConfig(String namespace, String buildNamespace, String b
             throw new ProviderConfigurationException(ProviderType.KUBERNETES.id(), "'buildNamespace' "
                 + buildNamespace + " is longer than the 63 characters Kubernetes allows: set a shorter one");
         }
-        if (builderImage == null || builderImage.isBlank()) {
-            builderImage = "ubuntu:26.04";
-        }
+        builderImage = orDefault(builderImage, DEFAULT_BUILDER_IMAGE);
+        buildkitImage = orDefault(buildkitImage, DEFAULT_BUILDKIT_IMAGE);
+        pauseImage = orDefault(pauseImage, DEFAULT_PAUSE_IMAGE);
         if (storageClass != null && storageClass.isBlank()) {
             storageClass = null;
         }
         if (kubeconfig != null && kubeconfig.toString().isBlank()) {
             kubeconfig = null;
         }
+        readyTimeoutSeconds = seconds("readyTimeoutSeconds", readyTimeoutSeconds, 300);
+        setupTimeoutSeconds = seconds("setupTimeoutSeconds", setupTimeoutSeconds, 900);
+        buildTimeoutSeconds = seconds("buildTimeoutSeconds", buildTimeoutSeconds, 3600);
+        deleteTimeoutSeconds = seconds("deleteTimeoutSeconds", deleteTimeoutSeconds, 120);
+        closeDrainTimeoutSeconds = seconds("closeDrainTimeoutSeconds", closeDrainTimeoutSeconds, 600);
+    }
+
+    private static String orDefault(String image, String fallback) {
+        return image == null || image.isBlank() ? fallback : image;
+    }
+
+    private static int seconds(String field, Integer value, int fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        if (value <= 0) {
+            throw new ProviderConfigurationException(ProviderType.KUBERNETES.id(),
+                "'" + field + "' must be a positive number of seconds, was " + value);
+        }
+        return value;
     }
 
     @Override

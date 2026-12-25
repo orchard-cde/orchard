@@ -35,7 +35,8 @@ class GrovePodSpecTest {
     private static final PodPlot PLOT = new PodPlot(PLOT_ID, UUID.randomUUID(), UUID.randomUUID(), null,
         PlotState.GERMINATING, Instant.now(), null, Path.of(WORKSPACE), new ContainerSpec(2, 2048), null,
         "groves", "grove-" + PLOT_ID, 20);
-    private static final KubernetesConfig CONFIG = new KubernetesConfig("groves", null, "builder:1", null, null);
+    private static final KubernetesConfig CONFIG = new KubernetesConfig("groves", null, "builder:1", "buildkit:1",
+        "pause:1", null, null, null, null, 1234, null, null);
 
     private static PodDevcontainer devcontainer(String label, ImageConfig image, DevcontainerSeed seed) {
         return PodDevcontainer.resolve(label, image, seed, PLOT_ID.toString(), "/workspaces/" + PLOT_ID);
@@ -58,7 +59,7 @@ class GrovePodSpecTest {
 
     private static List<V1Pod> allPods() {
         return List.of(GrovePodSpec.buildPod(PLOT, CONFIG), GrovePodSpec.unpackPod(PLOT, CONFIG),
-            GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr")));
+            GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[]"), List.of("usr")));
     }
 
     @Test
@@ -77,7 +78,7 @@ class GrovePodSpecTest {
     @Test
     void theBuildPodAsksForLittleAndMayUseThePlotsSize() {
         V1Pod pod = GrovePodSpec.buildPod(PLOT, CONFIG);
-        var size = only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources();
+        var size = only(GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[]"), List.of("usr"))).getResources();
         var buildkit = pod.getSpec().getInitContainers().getFirst().getResources();
         var builder = only(pod).getResources();
 
@@ -111,7 +112,7 @@ class GrovePodSpecTest {
         assertThat(only(unpack).getResources().getRequests())
             .containsEntry("ephemeral-storage", new Quantity("0"));
         // The grove's filesystem is its volume; evicting it would lose the pod.
-        assertThat(only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources().getLimits())
+        assertThat(only(GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[]"), List.of("usr"))).getResources().getLimits())
             .doesNotContainKey("ephemeral-storage");
     }
 
@@ -133,7 +134,7 @@ class GrovePodSpecTest {
     @Test
     void theUnpackPodAsksForWhatTheGrovePodWill() {
         var unpack = only(GrovePodSpec.unpackPod(PLOT, CONFIG)).getResources();
-        var grove = only(GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"))).getResources();
+        var grove = only(GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[]"), List.of("usr"))).getResources();
 
         assertThat(unpack.getRequests()).containsAllEntriesOf(grove.getRequests());
         assertThat(unpack.getLimits()).containsAllEntriesOf(grove.getLimits());
@@ -146,11 +147,11 @@ class GrovePodSpecTest {
         assertThat(pod.getMetadata().getName()).isEqualTo("grove-" + PLOT_ID + "-build");
         assertThat(pod.getMetadata().getNamespace()).isEqualTo("groves-build");
         assertThat(pod.getMetadata().getLabels()).isEqualTo(labels("build"));
-        assertThat(pod.getSpec().getActiveDeadlineSeconds()).isEqualTo(3600);
+        assertThat(pod.getSpec().getActiveDeadlineSeconds()).isEqualTo(1234);
 
         V1Container buildkit = pod.getSpec().getInitContainers().getFirst();
         assertThat(buildkit.getName()).isEqualTo("buildkitd");
-        assertThat(buildkit.getImage()).isEqualTo("moby/buildkit:v0.35.2-rootless");
+        assertThat(buildkit.getImage()).isEqualTo("buildkit:1");
         assertThat(buildkit.getRestartPolicy()).isEqualTo("Always");
         assertThat(buildkit.getCommand()).isEmpty();
         assertThat(buildkit.getArgs()).containsExactly("--addr", "unix:///shared/buildkitd.sock",
@@ -196,7 +197,7 @@ class GrovePodSpecTest {
         assertThat(pod.getMetadata().getName()).isEqualTo("grove-" + PLOT_ID + "-unpack");
         assertThat(pod.getMetadata().getNamespace()).isEqualTo("groves");
         assertThat(pod.getMetadata().getLabels()).isEqualTo(labels("unpack"));
-        assertThat(pod.getSpec().getActiveDeadlineSeconds()).isEqualTo(3600);
+        assertThat(pod.getSpec().getActiveDeadlineSeconds()).isEqualTo(1234);
         V1Container unpacker = only(pod);
         assertThat(unpacker.getImage()).isEqualTo("builder:1");
         assertThat(unpacker.getCommand()).containsExactly("sleep", "infinity");
@@ -210,7 +211,7 @@ class GrovePodSpecTest {
 
     @Test
     void theGrovePodIsThePauseImageWithOnlyAUserAndTheDefaultSeccompProfileSet() {
-        V1Pod pod = GrovePodSpec.grovePod(PLOT, devcontainer("[]"), List.of("usr"));
+        V1Pod pod = GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[]"), List.of("usr"));
 
         assertThat(pod.getMetadata().getName()).isEqualTo("grove-" + PLOT_ID);
         assertThat(pod.getMetadata().getNamespace()).isEqualTo("groves");
@@ -220,7 +221,7 @@ class GrovePodSpecTest {
         assertThat(pod.getSpec().getSecurityContext()).isNull();
         V1Container grove = only(pod);
         assertThat(grove.getName()).isEqualTo("grove");
-        assertThat(grove.getImage()).startsWith("registry.k8s.io/pause:");
+        assertThat(grove.getImage()).isEqualTo("pause:1");
         assertThat(grove.getSecurityContext()).isEqualTo(new V1SecurityContext().runAsUser(0L).runAsGroup(0L)
             .seccompProfile(new V1SeccompProfile().type("RuntimeDefault")));
         assertThat(grove.getResources().getLimits())
@@ -233,7 +234,7 @@ class GrovePodSpecTest {
         String label = "[{\"mounts\":[\"src=a,dst=/var/lib/tool\",\"src=b,dst=/opt/ro,readonly\","
             + "\"type=tmpfs,dst=/scratch\"]}]";
 
-        V1Pod pod = GrovePodSpec.grovePod(PLOT, devcontainer(label),
+        V1Pod pod = GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer(label),
             List.of("bin", "dev", "etc", "proc", "sys", "usr", ".orchard"));
 
         assertThat(only(pod).getVolumeMounts())
@@ -269,7 +270,7 @@ class GrovePodSpecTest {
             "[{\"mounts\":[\"src=a,dst=/home/\",\"type=tmpfs,dst=/dev/shm\"]}]",
             new ImageConfig(List.of(), "", List.of()), seed);
 
-        V1Pod pod = GrovePodSpec.grovePod(PLOT, devcontainer, List.of("home"));
+        V1Pod pod = GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer, List.of("home"));
 
         assertThat(only(pod).getVolumeMounts())
             .extracting(V1VolumeMount::getMountPath, V1VolumeMount::getName, V1VolumeMount::getSubPath)
@@ -282,7 +283,7 @@ class GrovePodSpecTest {
 
     @Test
     void theCommandRunsFeatureEntrypointsAndStaysUp() {
-        V1Container grove = only(GrovePodSpec.grovePod(PLOT,
+        V1Container grove = only(GrovePodSpec.grovePod(PLOT, CONFIG,
             devcontainer("[{\"entrypoint\":\"/init-a\"},{\"entrypoint\":\"/init-b\"}]"), List.of()));
 
         assertThat(grove.getCommand()).containsExactly("/bin/sh", "-c", """
@@ -300,7 +301,7 @@ class GrovePodSpecTest {
 
     @Test
     void theImagesCommandFollowsWhenItIsNotOverridden() {
-        V1Container grove = only(GrovePodSpec.grovePod(PLOT, devcontainer("[{\"overrideCommand\":false}]"),
+        V1Container grove = only(GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[{\"overrideCommand\":false}]"),
             List.of()));
 
         assertThat(grove.getCommand()).startsWith("/bin/sh", "-c").endsWith("-", "/entry", "arg").hasSize(6);
@@ -309,7 +310,7 @@ class GrovePodSpecTest {
     @ParameterizedTest
     @ValueSource(strings = {"vscode", "1000", "root:docker", "0:5"})
     void aNonRootContainerUserIsSwitchedToByEnter(String user) {
-        V1Container grove = only(GrovePodSpec.grovePod(PLOT,
+        V1Container grove = only(GrovePodSpec.grovePod(PLOT, CONFIG,
             devcontainer("[{\"containerUser\":\"" + user + "\"}]"), List.of()));
 
         assertThat(grove.getCommand()).startsWith("/.orchard/enter", "-u", user, "/bin/sh", "-c");
@@ -318,7 +319,7 @@ class GrovePodSpecTest {
     @ParameterizedTest
     @ValueSource(strings = {"root", "0", "root:root", "0:0", "root:0"})
     void aRootContainerUserNeedsNoSwitch(String user) {
-        V1Container grove = only(GrovePodSpec.grovePod(PLOT,
+        V1Container grove = only(GrovePodSpec.grovePod(PLOT, CONFIG,
             devcontainer("[{\"containerUser\":\"" + user + "\"}]"), List.of()));
 
         assertThat(grove.getCommand()).startsWith("/bin/sh", "-c");
@@ -331,7 +332,7 @@ class GrovePodSpecTest {
             new ImageConfig(List.of("A=x", "B=$(A) $$ $A"), "", List.of("echo", "$(A)")),
             DevcontainerSeed.devcontainer().build());
 
-        V1Container grove = only(GrovePodSpec.grovePod(PLOT, devcontainer, List.of()));
+        V1Container grove = only(GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer, List.of()));
 
         assertThat(grove.getEnv()).extracting(V1EnvVar::getName, V1EnvVar::getValue)
             .containsExactly(tuple("A", "x"), tuple("B", "$$(A) $$$$ $$A"));
@@ -340,7 +341,7 @@ class GrovePodSpecTest {
 
     @Test
     void initSharesTheProcessNamespace() {
-        V1Pod pod = GrovePodSpec.grovePod(PLOT, devcontainer("[{\"init\":true}]"), List.of());
+        V1Pod pod = GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[{\"init\":true}]"), List.of());
 
         assertThat(pod.getSpec().getShareProcessNamespace()).isTrue();
     }
@@ -349,7 +350,7 @@ class GrovePodSpecTest {
     @ParameterizedTest
     @ValueSource(strings = {"exit 1", "set -e; false", "exec /nonexistent", ". /nonexistent", "false"})
     void aFailingEntrypointDoesNotStopTheGrove(String entrypoint) throws Exception {
-        List<String> command = only(GrovePodSpec.grovePod(PLOT,
+        List<String> command = only(GrovePodSpec.grovePod(PLOT, CONFIG,
             devcontainer("[{\"entrypoint\":\"" + entrypoint + "\"},{\"entrypoint\":\"echo second\"}]"),
             List.of("usr"))).getCommand();
         // The script as Kubernetes hands it to the shell, with a command that ends in place of the loop.

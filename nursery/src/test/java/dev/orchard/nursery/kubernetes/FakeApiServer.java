@@ -30,7 +30,7 @@ import java.util.regex.Pattern;
 final class FakeApiServer implements AutoCloseable {
 
     /** One exec: the pod, the command line {@code PodCommandRunner} was given, and its standard input. */
-    record Exec(String namespace, String pod, String command, String stdin) {
+    record Exec(String namespace, String pod, String command, String stdin, long timeoutSeconds) {
     }
 
     /** How that command ends. */
@@ -155,7 +155,8 @@ final class FakeApiServer implements AutoCloseable {
         Matcher fed = fed(exec);
         String command = fed.matches() ? fed.group(2).replace("'\\''", "'") : exec.argv.getLast();
         Result result = shell.apply(
-            new Exec(path[4], path[6], command, exec.received.toString(StandardCharsets.UTF_8)));
+            new Exec(path[4], path[6], command, exec.received.toString(StandardCharsets.UTF_8),
+                Long.parseLong(exec.argv.get(exec.argv.size() - 2))));
         exec.out(result.stdout());
         exec.exit(result.exitCode());
     }

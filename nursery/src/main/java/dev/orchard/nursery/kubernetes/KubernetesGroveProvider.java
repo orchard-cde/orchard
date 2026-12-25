@@ -94,15 +94,9 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final List<PodDevcontainer.Hook> PLANT_HOOKS = List.of(PodDevcontainer.Hook.ON_CREATE,
         PodDevcontainer.Hook.UPDATE_CONTENT, PodDevcontainer.Hook.POST_CREATE);
 
-    private static final Duration READY_TIMEOUT = Duration.ofMinutes(5);
-    private static final Duration DELETE_TIMEOUT = Duration.ofSeconds(120);
     private static final Duration POLL_INTERVAL = Duration.ofSeconds(1);
-    private static final Duration CLOSE_DRAIN_LIMIT = Duration.ofMinutes(10);
 
     private static final long FILE_TIMEOUT_SECONDS = 60;
-    private static final long SETUP_TIMEOUT_SECONDS = 900;
-    /** Builds, transfers and lifecycle commands; the build and unpack pods live no longer than this. */
-    private static final long LONG_TIMEOUT_SECONDS = 3600;
 
     private final KubernetesConfig config;
     private final DevcontainerCliConfig devcontainerCli;
@@ -167,7 +161,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
                 GrovePodSpec.claim(plot, config.storageClass())).execute(), false);
             startPod(plot, GrovePodSpec.buildPod(plot, config));
             CommandRunner builder = runner(buildRef(plot));
-            runScript(builder, "setup-builder.sh", null, SETUP_TIMEOUT_SECONDS, devcontainerCli.version());
+            runScript(builder, "setup-builder.sh", null, config.setupTimeoutSeconds(), devcontainerCli.version());
             builder.execute("mkdir -p " + ShellQuote.quote(workspacePathFor(plot)));
             return refOf(plot);
         });
@@ -284,7 +278,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         deletePod(buildRef(plot));
         deletePod(unpackRef(plot));
 
-        V1Pod grovePod = GrovePodSpec.grovePod(plot, devcontainer, rootDirs);
+        V1Pod grovePod = GrovePodSpec.grovePod(plot, config, devcontainer, rootDirs);
         recordPod(plot, grovePod);
         startPod(plot, grovePod);
 
@@ -292,10 +286,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         trustWorkspace(grove, devcontainer.workspaceFolder());
         for (var hook : PLANT_HOOKS) {
             if (!devcontainer.hooks(hook).isEmpty()) {
-                grove.execute(runHook(hook), LONG_TIMEOUT_SECONDS);
+                grove.execute(runHook(hook), config.buildTimeoutSeconds());
             }
         }
-        grove.execute(runHook(PodDevcontainer.Hook.POST_START), LONG_TIMEOUT_SECONDS);
+        grove.execute(runHook(PodDevcontainer.Hook.POST_START), config.buildTimeoutSeconds());
         return fruit.withContainerDetails(plot.namespace() + "/" + plot.podName(), List.of())
             .withRemoteEnv(devcontainer.workspaceFolder(), remoteUser)
             .withState(FruitState.RIPE);
@@ -309,9 +303,9 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
      * Packs the workspace as the grove gets it. Run after {@code initializeCommand}, and before the build,
      * whose config may be rewritten in place. Links are packed as links.
      */
-    private static void pack(CommandRunner builder, String workspace) throws IOException, InterruptedException {
+    private void pack(CommandRunner builder, String workspace) throws IOException, InterruptedException {
         builder.execute("mkdir -p /out && tar -C " + ShellQuote.quote(workspace) + " -cf /out/workspace.tar .",
-            LONG_TIMEOUT_SECONDS);
+            config.buildTimeoutSeconds());
     }
 
     /** Builds with {@code config}, or with the one the CLI finds in {@code workspace}. */
@@ -319,7 +313,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             throws IOException, InterruptedException {
         List<String> arguments = new ArrayList<>(List.of(workspace, "/out"));
         arguments.addAll(List.of(config));
-        return JsonMapper.shared().readValue(runScript(builder, "build.sh", null, LONG_TIMEOUT_SECONDS,
+        return JsonMapper.shared().readValue(runScript(builder, "build.sh", null, this.config.buildTimeoutSeconds(),
             arguments.toArray(String[]::new)), Build.class);
     }
 
@@ -454,7 +448,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         List<String> arguments = new ArrayList<>(List.of(seed.service()));
         seed.dockerComposeFiles().forEach(file -> arguments.add(
             directory.resolve(file.replace("${localWorkspaceFolder}", workspace)).normalize().toString()));
-        String output = runScript(builder, "compose.sh", null, SETUP_TIMEOUT_SECONDS,
+        String output = runScript(builder, "compose.sh", null, config.setupTimeoutSeconds(),
             arguments.toArray(String[]::new));
         if (!output.startsWith("{")) {
             log.warn("Compose rejects the project of plot {}; growing the default image: {}", plot.id(),
@@ -483,7 +477,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         PodDevcontainer.commandLines(command)
             .forEach(line -> script.append("(\n").append(line).append("\n) || exit\n"));
         String path = upload(builder, "initialize", script.toString().getBytes(StandardCharsets.UTF_8));
-        builder.execute(logged(path, ShellQuote.quote(SCRIPTS + "/initialize.log")), LONG_TIMEOUT_SECONDS);
+        builder.execute(logged(path, ShellQuote.quote(SCRIPTS + "/initialize.log")), config.buildTimeoutSeconds());
     }
 
     /** The command that runs a hook's script, written to the volume at plant. */
@@ -507,7 +501,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             throws ApiException, IOException, InterruptedException {
         startPod(plot, GrovePodSpec.unpackPod(plot, config));
         CommandRunner unpacker = runner(unpackRef(plot));
-        runScript(unpacker, "setup-unpacker.sh", null, SETUP_TIMEOUT_SECONDS);
+        runScript(unpacker, "setup-unpacker.sh", null, config.setupTimeoutSeconds());
 
         byte[] secret = new byte[TOKEN_BYTES];
         random.nextBytes(secret);
@@ -515,13 +509,13 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         runScript(builder, "serve.sh", token, FILE_TIMEOUT_SECONDS, "/out");
         String address = read(buildRef(plot)).getStatus().getPodIP();
         String host = address.contains(":") ? "[" + address + "]" : address;
-        runScript(unpacker, "fetch.sh", token, LONG_TIMEOUT_SECONDS, "http://" + host + ":" + ARCHIVE_PORT,
+        runScript(unpacker, "fetch.sh", token, config.buildTimeoutSeconds(), "http://" + host + ":" + ARCHIVE_PORT,
             build.imageSha256(), build.workspaceSha256());
 
         List<String> arguments = new ArrayList<>(List.of(devcontainer.remoteUser(), devcontainer.containerUser()));
         devcontainer.volumeMounts().forEach(mount -> arguments.add(mount.target()));
         Unpacked unpacked = JsonMapper.shared().readValue(runScript(unpacker, "unpack.sh", null,
-            LONG_TIMEOUT_SECONDS, arguments.toArray(String[]::new)), Unpacked.class);
+            config.buildTimeoutSeconds(), arguments.toArray(String[]::new)), Unpacked.class);
 
         write(unpacker, INSTALLED + "enter", "755", script("enter.sh"));
         write(unpacker, INSTALLED + "defaults", "644", defaults(devcontainer).getBytes(StandardCharsets.UTF_8));
@@ -693,7 +687,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         PodPlot pod = narrow(plot);
         return CompletableFuture.supplyAsync(() -> {
             try {
-                runner(refOf(pod)).execute(runHook(PodDevcontainer.Hook.POST_START), LONG_TIMEOUT_SECONDS);
+                runner(refOf(pod)).execute(runHook(PodDevcontainer.Hook.POST_START), config.buildTimeoutSeconds());
             } catch (IOException e) {
                 log.warn("Post-start commands of fruit {} failed", fruit.id(), e);
             } catch (InterruptedException e) {
@@ -745,7 +739,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     @Override
     public void close() {
-        closeAfterDrain(() -> KubernetesClients.close(client), CLOSE_DRAIN_LIMIT);
+        closeAfterDrain(() -> KubernetesClients.close(client),
+            Duration.ofSeconds(config.closeDrainTimeoutSeconds()));
     }
 
     private <T> CompletableFuture<T> async(Callable<T> task) {
@@ -858,7 +853,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private void startPod(PodPlot plot, V1Pod manifest) throws ApiException, InterruptedException {
         PodRef ref = new PodRef(manifest.getMetadata().getNamespace(), manifest.getMetadata().getName());
         KubernetesRetry.send(() -> api.createNamespacedPod(ref.namespace(), manifest).execute(), false);
-        long deadline = System.nanoTime() + READY_TIMEOUT.toNanos();
+        Duration timeout = Duration.ofSeconds(config.readyTimeoutSeconds());
+        long deadline = System.nanoTime() + timeout.toNanos();
         while (true) {
             V1Pod pod = read(ref);
             if (pod != null && isReady(pod)) {
@@ -877,7 +873,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     private String notReady(PodPlot plot, PodRef ref, boolean mountsVolume, V1Pod pod, boolean finished) {
         StringBuilder message = new StringBuilder("Pod ").append(ref.namespace()).append('/').append(ref.name())
-            .append(finished ? " ended before becoming ready" : " was not ready after " + READY_TIMEOUT);
+            .append(finished ? " ended before becoming ready"
+                : " was not ready after " + Duration.ofSeconds(config.readyTimeoutSeconds()));
         podReasons(pod).forEach(reason -> message.append("; ").append(reason));
         if (!mountsVolume) {
             return message.toString();
@@ -980,11 +977,11 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private void delete(Call<?> delete, Call<?> read, String description)
             throws ApiException, InterruptedException {
         orNull(delete);
-        long deadline = System.nanoTime() + DELETE_TIMEOUT.toNanos();
+        Duration timeout = Duration.ofSeconds(config.deleteTimeoutSeconds());
+        long deadline = System.nanoTime() + timeout.toNanos();
         while (read.execute() != null) {
             if (System.nanoTime() >= deadline) {
-                throw new IllegalStateException(
-                    description + " still exists " + DELETE_TIMEOUT + " after it was deleted");
+                throw new IllegalStateException(description + " still exists " + timeout + " after it was deleted");
             }
             Thread.sleep(POLL_INTERVAL);
         }

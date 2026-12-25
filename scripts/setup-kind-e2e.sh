@@ -68,8 +68,10 @@ fi
 # shellcheck disable=SC2016 # awk's fields, not the shell's
 if ! "$engine" exec "$cluster-control-plane" \
         awk '$1 <= 100000 && $1 + $3 >= 165536 { ok = 1 } END { exit !ok }' /proc/self/uid_map; then
-    buildkit=docker.io/$(sed -n 's/.*BUILDKIT_IMAGE = "\(.*\)";.*/\1/p' \
-        "$root/nursery/src/main/java/dev/orchard/nursery/kubernetes/GrovePodSpec.java")
+    # The provider's default image. The node keeps the retagged copy because Kubernetes pulls a tag other
+    # than 'latest' only when the node lacks it; a 'latest' or untagged default would replace it.
+    buildkit=docker.io/$(sed -n 's/.*DEFAULT_BUILDKIT_IMAGE = "\(.*\)";.*/\1/p' \
+        "$root/nursery/src/main/java/dev/orchard/nursery/kubernetes/KubernetesConfig.java")
     cat >"$work/Containerfile" <<EOF
 FROM $buildkit
 USER 0
@@ -77,7 +79,8 @@ RUN printf 'user:1:999\\nuser:1001:64536\\n' | tee /etc/subuid >/etc/subgid
 USER 1000
 EOF
     narrowed=localhost/orchard-buildkit-e2e:latest
-    "$engine" build -t "$narrowed" -f "$work/Containerfile" "$work"
+    # The default tag floats, and the engine's copy of it may be old.
+    "$engine" build --pull -t "$narrowed" -f "$work/Containerfile" "$work"
     "$engine" save -o "$work/buildkit.tar" "$narrowed"
     kind_cmd load image-archive "$work/buildkit.tar" --name "$cluster"
     "$engine" exec "$cluster-control-plane" ctr --namespace k8s.io images tag --force "$narrowed" "$buildkit"

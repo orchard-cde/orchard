@@ -381,8 +381,39 @@ abstract class ProviderOptions {
         String buildNamespace;
 
         @CommandLine.Option(names = "--builder-image",
-            description = "Image build pods start from; omitted on add uses ubuntu:26.04")
+            description = "Image build and unpack pods start from; omitted on add uses ubuntu:latest")
         String builderImage;
+
+        @CommandLine.Option(names = "--buildkit-image",
+            description = "Rootless BuildKit image of build pods; omitted on add uses moby/buildkit:rootless")
+        String buildkitImage;
+
+        @CommandLine.Option(names = "--pause-image",
+            description = "Image of grove pods; omitted on add uses registry.k8s.io/pause:3.10.1")
+        String pauseImage;
+
+        @CommandLine.Option(names = "--ready-timeout-seconds",
+            description = "Wait for a pod to become Ready; omitted on add uses 300")
+        Integer readyTimeoutSeconds;
+
+        @CommandLine.Option(names = "--setup-timeout-seconds",
+            description = "Limit on installing a plant pod's tools and reading a compose project; "
+                + "omitted on add uses 900")
+        Integer setupTimeoutSeconds;
+
+        @CommandLine.Option(names = "--build-timeout-seconds",
+            description = "Limit on each build, transfer or lifecycle command, and lifetime of build and unpack "
+                + "pods; omitted on add uses 3600")
+        Integer buildTimeoutSeconds;
+
+        @CommandLine.Option(names = "--delete-timeout-seconds",
+            description = "Wait for a deleted pod or volume claim to be gone; omitted on add uses 120")
+        Integer deleteTimeoutSeconds;
+
+        @CommandLine.Option(names = "--close-drain-timeout-seconds",
+            description = "Wait for work in flight before a replaced or removed instance's connections are "
+                + "released; omitted on add uses 600")
+        Integer closeDrainTimeoutSeconds;
 
         @CommandLine.Option(names = "--storage-class",
             description = "StorageClass of grove volumes; omitted on add uses the cluster default")
@@ -398,8 +429,15 @@ abstract class ProviderOptions {
             f.required("namespace", namespace);
             f.nullable("buildNamespace", buildNamespace);
             f.nullable("builderImage", builderImage);
+            f.nullable("buildkitImage", buildkitImage);
+            f.nullable("pauseImage", pauseImage);
             f.nullable("storageClass", storageClass);
             f.nullable("kubeconfig", kubeconfig);
+            f.nullable("readyTimeoutSeconds", readyTimeoutSeconds);
+            f.nullable("setupTimeoutSeconds", setupTimeoutSeconds);
+            f.nullable("buildTimeoutSeconds", buildTimeoutSeconds);
+            f.nullable("deleteTimeoutSeconds", deleteTimeoutSeconds);
+            f.nullable("closeDrainTimeoutSeconds", closeDrainTimeoutSeconds);
         }
     }
 }
