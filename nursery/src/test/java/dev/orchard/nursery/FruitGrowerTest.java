@@ -181,7 +181,7 @@ class FruitGrowerTest {
             .name("post-attach-seed")
             .image("mcr.microsoft.com/devcontainers/base:ubuntu")
             .waitFor(WaitFor.POST_ATTACH_COMMAND)
-            .postAttachCommand(new LifecycleCommand.Sequential(List.of("echo", "hi")))
+            .postAttachCommand(new LifecycleCommand.Sequential(List.of("echo hi")))
             .build();
         Fruit fruit = buddedFruit(seed);
 
@@ -311,7 +311,7 @@ class FruitGrowerTest {
     }
 
 
-    private static final LifecycleCommand POST_START = new LifecycleCommand.Sequential(List.of("echo", "up"));
+    private static final LifecycleCommand POST_START = new LifecycleCommand.Sequential(List.of("echo up"));
 
     private static FruitGrower plainGrower() {
         return new FruitGrower(mock(DevcontainerCli.class), false, mock(ApplicationEventPublisher.class));
@@ -867,13 +867,26 @@ class FruitGrowerTest {
     void inContainer_commandWithSingleQuote_staysOneArgument() throws Exception {
         var runner = new RecordingRunner();
         var seed = Seed.devcontainer().name("n").image("img")
-            .postStartCommand(new LifecycleCommand.Sequential(List.of("echo", "'hi';", "touch", "/tmp/x")))
+            .postStartCommand(new LifecycleCommand.Sequential(List.of("echo 'hi'; touch /tmp/x")))
             .build();
 
         plainGrower().ripen(target(runner, "/h/ws", ContainerRuntime.DOCKER), runningFruit(seed)).join();
 
         assertThat(runner.commands).contains(
             "'docker' 'exec' 'cid1' '/bin/sh' '-c' 'echo '\\''hi'\\''; touch /tmp/x'");
+    }
+
+    @Test
+    void inContainer_argvCommand_isNotResplitByTheShell() throws Exception {
+        var runner = new RecordingRunner();
+        var seed = Seed.devcontainer().name("n").image("img")
+            .postStartCommand(new LifecycleCommand.Sequential(List.of("touch", "a b")))
+            .build();
+
+        plainGrower().ripen(target(runner, "/h/ws", ContainerRuntime.DOCKER), runningFruit(seed)).join();
+
+        assertThat(runner.commands).contains(
+            "'docker' 'exec' 'cid1' '/bin/sh' '-c' ''\\''touch'\\'' '\\''a b'\\'''");
     }
 
     private static ExecTarget atWorkspace(String workspacePath) {

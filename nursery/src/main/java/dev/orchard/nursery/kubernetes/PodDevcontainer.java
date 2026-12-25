@@ -1,10 +1,10 @@
 package dev.orchard.nursery.kubernetes;
 
+import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.DevfileSeed;
 import dev.orchard.core.model.LifecycleCommand;
 import dev.orchard.harvest.DevcontainerParser;
-import dev.orchard.vine.ShellQuote;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -18,7 +18,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
@@ -226,7 +225,7 @@ record PodDevcontainer(
         }
         String user = image.user() == null || image.user().isBlank() ? "root" : image.user();
         Map<Hook, List<List<String>>> lifecycle = new EnumMap<>(Hook.class);
-        List<String> postStart = commandLines(seed.postStartCommand());
+        List<String> postStart = seed.postStartCommand() == null ? List.of() : seed.postStartCommand().shellLines();
         if (!postStart.isEmpty()) {
             lifecycle.put(Hook.POST_START, List.of(postStart));
         }
@@ -234,32 +233,6 @@ record PodDevcontainer(
             DEVFILE_WORKSPACE, List.of(), entrypoint.isEmpty(), false, Collections.unmodifiableMap(lifecycle),
             List.of(), List.of(), null,
             Stream.concat(entrypoint.stream(), Stream.of("sleep", "infinity")).toList(), List.copyOf(ignored));
-    }
-
-    /** A lifecycle command as shell lines, those of a parallel command in no order. */
-    static List<String> commandLines(LifecycleCommand command) {
-        return commandLines(command, Function.identity());
-    }
-
-    private static List<String> commandLines(LifecycleCommand command, Function<String, String> substitution) {
-        return switch (command) {
-            case null -> List.of();
-            case LifecycleCommand.Sequential(var args, var array) ->
-                commandLine(args, array, substitution).stream().toList();
-            case LifecycleCommand.Parallel(var steps, var arrays) -> steps.entrySet().stream()
-                .flatMap(step -> commandLine(step.getValue(), arrays.contains(step.getKey()), substitution).stream())
-                .toList();
-        };
-    }
-
-    /** A string is for the shell; an array is an argv, which the shell must not re-split. */
-    private static Optional<String> commandLine(List<String> args, boolean array,
-                                                Function<String, String> substitution) {
-        if (args.isEmpty()) {
-            return Optional.empty();
-        }
-        List<String> substituted = args.stream().map(substitution).toList();
-        return Optional.of(array || args.size() > 1 ? ShellQuote.join(substituted) : substituted.getFirst());
     }
 
     private static List<Entry> entries(String label) {
@@ -315,7 +288,10 @@ record PodDevcontainer(
 
     private static void addHook(Map<Hook, List<List<String>>> lifecycle, Hook hook, LifecycleCommand command,
                                 Function<String, String> substitution) {
-        List<String> commands = commandLines(command, substitution).stream()
+        if (command == null) {
+            return;
+        }
+        List<String> commands = command.shellLines(substitution).stream()
             .filter(line -> !line.isBlank())
             .toList();
         if (!commands.isEmpty()) {

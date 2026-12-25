@@ -2,8 +2,8 @@ package dev.orchard.api.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import dev.orchard.core.ShellQuote;
 import dev.orchard.vine.LocalCommandRunner;
-import dev.orchard.vine.ShellQuote;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;

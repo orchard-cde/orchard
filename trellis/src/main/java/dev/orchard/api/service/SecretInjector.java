@@ -1,6 +1,7 @@
 package dev.orchard.api.service;
 
 import dev.orchard.api.service.GroveFileInstaller.Target;
+import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.Fruit;
@@ -11,7 +12,6 @@ import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.trellis.config.KnotholeConfig.KnotholeProperties;
 import dev.orchard.vine.ExecTarget;
-import dev.orchard.vine.ShellQuote;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;

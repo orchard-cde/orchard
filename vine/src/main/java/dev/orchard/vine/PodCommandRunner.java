@@ -1,5 +1,6 @@
 package dev.orchard.vine;
 
+import dev.orchard.core.ShellQuote;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

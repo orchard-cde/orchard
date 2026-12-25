@@ -1,8 +1,8 @@
 package dev.orchard.api.service;
 
+import dev.orchard.core.ShellQuote;
 import dev.orchard.trellis.config.KnotholeConfig.KnotholeProperties;
 import dev.orchard.vine.ExecTarget;
-import dev.orchard.vine.ShellQuote;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;

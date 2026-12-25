@@ -7,13 +7,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import dev.orchard.api.service.GroveFileInstaller.Target;
+import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.trellis.config.KnotholeConfig.KnotholeProperties;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ContainerExec;
 import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.LocalCommandRunner;
-import dev.orchard.vine.ShellQuote;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;

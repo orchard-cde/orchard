@@ -1,7 +1,6 @@
 package dev.orchard.greenhouse;
 
 import dev.orchard.core.RepoUrls;
-import dev.orchard.core.model.LifecycleCommand;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.Seed;
 import dev.orchard.greenhouse.config.GreenhouseConfig;
@@ -181,13 +180,8 @@ public class ImageBuilder {
         }
 
         if (seed.postCreateCommand() != null) {
-            switch (seed.postCreateCommand()) {
-                case LifecycleCommand.Sequential s ->
-                    dockerfile.append("RUN ").append(String.join(" ", s.args())).append("\n");
-                case LifecycleCommand.Parallel p ->
-                    p.steps().values().forEach(args ->
-                        dockerfile.append("RUN ").append(String.join(" ", args)).append("\n"));
-            }
+            seed.postCreateCommand().shellLines().forEach(line ->
+                dockerfile.append("RUN ").append(line).append("\n"));
         }
 
         Files.writeString(dockerfilePath, dockerfile.toString());

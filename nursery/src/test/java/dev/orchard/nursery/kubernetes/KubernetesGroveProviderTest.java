@@ -1,6 +1,7 @@
 package dev.orchard.nursery.kubernetes;
 
 import com.google.gson.JsonParser;
+import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.DevfileSeed;
@@ -21,7 +22,6 @@ import dev.orchard.vine.ContainerExec;
 import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.KubernetesClients;
 import dev.orchard.vine.PodRef;
-import dev.orchard.vine.ShellQuote;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.models.V1ContainerState;
 import io.kubernetes.client.openapi.models.V1ContainerStateWaiting;

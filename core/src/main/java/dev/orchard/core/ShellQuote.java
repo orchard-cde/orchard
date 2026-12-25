@@ -1,4 +1,4 @@
-package dev.orchard.vine;
+package dev.orchard.core;
 
 import java.util.List;
 import java.util.stream.Collectors;

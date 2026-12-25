@@ -1,6 +1,6 @@
 package dev.orchard.api.service;
 
-import dev.orchard.vine.ShellQuote;
+import dev.orchard.core.ShellQuote;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.TreeMap;

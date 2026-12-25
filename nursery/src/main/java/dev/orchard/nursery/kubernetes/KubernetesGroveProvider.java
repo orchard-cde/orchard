@@ -1,6 +1,7 @@
 package dev.orchard.nursery.kubernetes;
 
 import com.google.gson.JsonParseException;
+import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.DevcontainerSeed;
@@ -27,7 +28,6 @@ import dev.orchard.vine.KubernetesRetry;
 import dev.orchard.vine.PodCommandRunner;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
-import dev.orchard.vine.ShellQuote;
 import dev.orchard.vine.Vine;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
@@ -474,7 +474,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         StringBuilder script = new StringBuilder("cd ").append(ShellQuote.quote(workspace))
             .append(" || exit\n");
         // A subshell each, so that one step's cd or exit leaves the others alone.
-        PodDevcontainer.commandLines(command)
+        command.shellLines()
             .forEach(line -> script.append("(\n").append(line).append("\n) || exit\n"));
         String path = upload(builder, "initialize", script.toString().getBytes(StandardCharsets.UTF_8));
         builder.execute(logged(path, ShellQuote.quote(SCRIPTS + "/initialize.log")), config.buildTimeoutSeconds());

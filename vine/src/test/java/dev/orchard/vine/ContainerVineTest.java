@@ -1,5 +1,6 @@
 package dev.orchard.vine;
 
+import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
