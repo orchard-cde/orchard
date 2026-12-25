@@ -27,6 +27,7 @@ Everything in this project uses orchard/gardening terminology:
 | **Roots** | Persistence layer | Database/storage |
 | **Trellis** | The Spring Boot application server | Support structure wiring all modules together |
 | **Greenhouse** | Prebuild service | Pre-built images and caching |
+| **Woodshed** | Image cache | Pull-through OCI cache for QEMU VM groves; its own Spring Boot app |
 | **Vine** | Substrate-agnostic exec seam | `GroveProvider.vine(Plot)`: carries commands into the grove; `docker exec`/`podman exec` for container groves, SSH for VMs |
 | **Host** | Where git and the docker/devcontainer CLIs run | `GroveProvider.host(Plot)`: the VM over SSH, or the local machine for a container grove. `vine` reaches into the grove, `host` runs beside it |
 | **Apiary** | AI assistant integration | BeeKeeper extension point — OpenCode, Claude, Gemini, Codex |
@@ -49,6 +50,7 @@ orchard/
 ├── knothole/   # Secret store - SecretVault seam, AES-GCM file vault
 ├── trellis/    # Spring Boot app entry point (port 8080) + REST controllers, services, DTOs
 ├── gateway/    # SSH gateway - MINA SSHD jumphost relaying SSH to VM plots and exec sessions into container groves
+├── woodshed/   # Pull-through OCI image cache (port 5050), its own Spring Boot app
 └── trowel/     # Picocli CLI application
 ```
 

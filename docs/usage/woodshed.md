@@ -1,0 +1,92 @@
+# Woodshed
+
+Woodshed is a pull-through OCI image cache for QEMU groves. A new VM starts with an empty image store; with Woodshed, a layer that one grove has pulled is served to the next from local disk. It is a separate Spring Boot app, and groves do not depend on it unless a QEMU provider instance is pointed at it.
+
+## Limits
+
+- **Pulls only, anonymous, no authentication.** `GET` and `HEAD` are served; other methods on `/v2/` get 405. Woodshed asks for no credentials and uses none upstream, so private images are not available through it. Anyone who can reach the port can pull through it and read its health, info and metrics endpoints.
+- **No eviction: disk grows without limit.** Woodshed stops storing new blobs, and only passes them through, when less than 1 GiB would be left free. To reclaim space, stop it and delete the storage directory.
+- **The real registry must still be reachable.** Docker sends some requests (referrers) straight to it even when the mirror is healthy, and `devcontainer up` queries registries directly. Woodshed therefore does not carry groves through an upstream outage, and does not solve Docker Hub rate limits.
+- **Devcontainer features are not cached.** `@devcontainers/cli` downloads them itself, not through Docker.
+- **The VM's health check runs once, at first boot.** It is not repeated on stop and start. A stopped Woodshed refuses the connection and Docker falls back to the real registry, but Docker does not give up on a mirror that accepts a request and never answers: a Woodshed that wedges during a pull fails the grove at the `devcontainer up` timeout.
+- **A custom base image's `/etc/docker/daemon.json` is overwritten** when `woodshedUrl` is set. Cloud-init also does not restart Docker, so on a base image with Docker preinstalled the new settings wait for Docker's next restart.
+
+## Running it
+
+From source:
+
+```bash
+./gradlew :woodshed:bootRun
+curl -f http://localhost:5050/actuator/health
+```
+
+A release also ships `woodshed-<version>.jar` (run with `java -jar`, Java 25) and the image `ghcr.io/orchard-cde/orchard-woodshed:vX.Y.Z`.
+
+By default it listens on `127.0.0.1:5050`. A QEMU guest reaches the host's loopback at `10.0.2.2`, so for VMs on the same host the guest-side address is `http://10.0.2.2:5050` and nothing needs to be exposed to the network.
+
+### In a container
+
+The container needs `SERVER_ADDRESS=0.0.0.0`, because a loopback bind inside the container is unreachable from outside it, and `ORCHARD_WOODSHED_STORAGE_PATH` on a volume writable by uid 10001. Publish the port on the host's loopback only:
+
+```bash
+sudo install -d -o 10001 -g 10001 /srv/woodshed
+docker run -d --name woodshed -p 127.0.0.1:5050:5050 \
+    -e SERVER_ADDRESS=0.0.0.0 \
+    -e ORCHARD_WOODSHED_STORAGE_PATH=/var/lib/woodshed \
+    -v /srv/woodshed:/var/lib/woodshed \
+    ghcr.io/orchard-cde/orchard-woodshed:vX.Y.Z
+```
+
+With rootless podman, use a named volume with the `U` option (`-v woodshed:/var/lib/woodshed:U`) instead of the host directory.
+
+## Properties
+
+| Property | Default | Meaning |
+|----------|---------|---------|
+| `server.address` | `127.0.0.1` | Bind address. Binding wider exposes an unauthenticated service. |
+| `server.port` | `5050` | |
+| `orchard.woodshed.storage-path` | `${user.home}/.orchard/woodshed` | Cache directory. It survives restarts. |
+| `orchard.woodshed.upstreams` | `docker.io`, `mcr.microsoft.com`, `ghcr.io` | Registry name to `url`. Requests for any other registry get 404. |
+| `orchard.woodshed.connect-timeout` | `5s` | Upstream connect timeout. |
+| `orchard.woodshed.idle-read-timeout` | `30s` | Upstream idle-read timeout. |
+
+To add a registry, pass a file with `--spring.config.additional-location=file:/path/to/woodshed.yml`, keeping the brackets so that Spring does not strip the dots, and add the same host to `woodshedRegistries` below:
+
+```yaml
+orchard:
+  woodshed:
+    upstreams:
+      "[quay.io]":
+        url: https://quay.io
+```
+
+Bytes served are counted in the `woodshed.bytes.served` metric, tagged `source` (`cache` or `upstream`) and `upstream`:
+
+```bash
+curl 'http://localhost:5050/actuator/metrics/woodshed.bytes.served?tag=source:cache'
+```
+
+The metric does not exist until something has been served.
+
+## Pointing QEMU groves at it
+
+Two settings on a `qemu-local` [provider instance](using-orchard.md#providers):
+
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `woodshedUrl` | unset (off) | `http(s)://host[:port]` of Woodshed as the VM reaches it, for example `http://10.0.2.2:5050`. |
+| `woodshedRegistries` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries the VM pulls through Woodshed. Comma-separated, no spaces. |
+
+`trowel provider add` and `edit` have no options for them. Set them through the provider API, which replaces the whole config on update, so send back the stored config with the change. With `jq`, for the seeded `qemu-local` instance on a local server without authentication:
+
+```bash
+api=http://localhost:8080/api/nursery/providers
+body=$(curl -fsS "$api" | jq '.[] | select(.name == "qemu-local")
+    | {id, name, type, config: (.config + {woodshedUrl: "http://10.0.2.2:5050"})}')
+curl -fsS -X PUT "$api/$(jq -r .id <<<"$body")" \
+    -H 'Content-Type: application/json' -d "$(jq 'del(.id)' <<<"$body")"
+```
+
+On a server with OAuth2 enabled, add an `Authorization: Bearer` header to both requests. A later `trowel provider edit qemu-local` keeps the stored values. Set `woodshedUrl` to `null` to turn it off.
+
+The settings apply to groves planted afterwards; an existing VM keeps what it was given at first boot. At boot the VM requests `<woodshedUrl>/v2/` with a 5 second limit and drops the mirror configuration if that fails, so a Woodshed that is down at that moment does not stop the grove.

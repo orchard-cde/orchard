@@ -30,7 +30,7 @@ A single urgent fix may be released as a patch at any time. Skip a window when `
 2. Run the QEMU integration suite locally on that commit, from `AGENTS.md`: `./gradlew :integration-tests:integrationTest -Porchard.e2e.require-qemu=true -Porchard.e2e.require-container=true`. Record what was covered. CI does not run the QEMU suites, so this is their only coverage.
 3. Re-derive the release facts: the commit list since the last tag, the tag gaps for the cadence rule, the packages' state and the ruleset requirements. Do not carry numbers over from an earlier release.
 4. Create an annotated tag `vX.Y.Z` on the `main` commit that passed steps 1 and 2, and push it. Never move or re-point a tag after it is pushed.
-5. Watch the `Release` run. The workflow does the rest: it compiles the trowel binaries and the service jars, builds and pushes the three images for both platforms, and creates the GitHub release with checksums. It runs no tests. The `release` job needs both `build` and `images`, so a failed image publish prevents the GitHub release from being created.
+5. Watch the `Release` run. The workflow does the rest: it compiles the trowel binaries and the service jars, builds and pushes the four images for both platforms, and creates the GitHub release with checksums. It runs no tests. The `release` job needs both `build` and `images`, so a failed image publish prevents the GitHub release from being created.
 6. Verify (below).
 7. Release notes are the workflow's auto-generated notes (`generate_release_notes: true`), with no hand-written upgrade section. For a release that includes breaking changes, the notes therefore carry no migration guidance: anyone upgrading must read the breaking PRs themselves.
 
