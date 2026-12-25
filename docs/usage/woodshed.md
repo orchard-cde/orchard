@@ -5,11 +5,11 @@ Woodshed is a pull-through OCI image cache for QEMU groves. A new VM starts with
 ## Limits
 
 - **Pulls only, anonymous, no authentication.** `GET` and `HEAD` are served; other methods on `/v2/` get 405. Woodshed asks for no credentials and uses none upstream, so private images are not available through it. Anyone who can reach the port can pull through it and read its health, info and metrics endpoints.
-- **No eviction: disk grows without limit.** Woodshed stops storing new blobs, and only passes them through, when less than 1 GiB would be left free. To reclaim space, stop it and delete the storage directory.
+- **No eviction: disk grows without limit.** Woodshed does not start storing a new blob, and only passes it through, when less than 1 GiB is free, or when the blob's declared size would leave less than that. The floor is best effort: space is not reserved, a blob of unknown length counts as 0 bytes, and manifests and tags are still written. To reclaim space, stop it and delete the storage directory.
 - **The real registry must still be reachable.** Docker sends some requests (referrers) straight to it even when the mirror is healthy, and `devcontainer up` queries registries directly. Woodshed therefore does not carry groves through an upstream outage, and does not solve Docker Hub rate limits.
 - **Devcontainer features are not cached.** `@devcontainers/cli` downloads them itself, not through Docker.
 - **The VM's health check runs once, at first boot.** It is not repeated on stop and start. A stopped Woodshed refuses the connection and Docker falls back to the real registry, but Docker does not give up on a mirror that accepts a request and never answers: a Woodshed that wedges during a pull fails the grove at the `devcontainer up` timeout.
-- **A custom base image's `/etc/docker/daemon.json` is overwritten** when `woodshedUrl` is set. Cloud-init also does not restart Docker, so on a base image with Docker preinstalled the new settings wait for Docker's next restart.
+- **A custom base image's `/etc/docker/daemon.json` is overwritten** when `woodshedUrl` is set.
 
 ## Running it
 
@@ -66,7 +66,7 @@ Bytes served are counted in the `woodshed.bytes.served` metric, tagged `source` 
 curl 'http://localhost:5050/actuator/metrics/woodshed.bytes.served?tag=source:cache'
 ```
 
-The metric does not exist until something has been served.
+A tag value such as `source:cache`, like the metric itself, does not exist until something has been served with it.
 
 ## Pointing QEMU groves at it
 
