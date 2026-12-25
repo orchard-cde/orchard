@@ -3,6 +3,7 @@ package dev.orchard.woodshed.pull;
 import dev.orchard.woodshed.store.Digest;
 import dev.orchard.woodshed.store.ManifestStore;
 import dev.orchard.woodshed.store.ManifestStore.Manifest;
+import dev.orchard.woodshed.upstream.UnusableResponseException;
 import dev.orchard.woodshed.upstream.UpstreamClient;
 import dev.orchard.woodshed.upstream.UpstreamResponse;
 import org.slf4j.Logger;
@@ -13,9 +14,6 @@ import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -27,8 +25,6 @@ import java.util.function.Supplier;
 @Service
 public class ManifestService {
 
-    /** The usual registry limit. Bounds the heap a misbehaving upstream can take. */
-    private static final int MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
     private static final int BAD_GATEWAY = 502;
     private static final Logger log = LoggerFactory.getLogger(ManifestService.class);
 
@@ -112,9 +108,9 @@ public class ManifestService {
             }
             Digest expected = requested != null ? requested : contentDigest(response).orElse(announced);
             String mediaType = response.headers().firstValue("Content-Type").orElse(null);
-            byte[] body = response.body().readNBytes(MAX_MANIFEST_BYTES + 1);
-            if (expected == null || mediaType == null || body.length > MAX_MANIFEST_BYTES
-                    || !expected.equals(sha256(body))) {
+            byte[] body = response.body().readNBytes(ManifestStore.MAX_BYTES + 1);
+            if (expected == null || mediaType == null || body.length > ManifestStore.MAX_BYTES
+                    || !expected.equals(Digest.of(body))) {
                 log.warn("Unusable manifest for {}/{}:{}", request.upstream(), request.repository(),
                         request.reference());
                 return new Result.Failed(BAD_GATEWAY, null, false);
@@ -141,7 +137,7 @@ public class ManifestService {
 
     private static Result.Failed unreachable(Request request, IOException e) {
         log.warn("Upstream {} failed for {}: {}", request.upstream(), request.repository(), e.toString());
-        return new Result.Failed(BAD_GATEWAY, null, true);
+        return new Result.Failed(BAD_GATEWAY, null, !(e instanceof UnusableResponseException));
     }
 
     private UpstreamResponse exchange(Request request, String method) throws IOException, InterruptedException {
@@ -202,14 +198,6 @@ public class ManifestService {
                     .anyMatch(accepted -> accepted.getQualityValue() > 0 && accepted.includes(type));
         } catch (InvalidMediaTypeException e) {
             return false;
-        }
-    }
-
-    private static Digest sha256(byte[] body) {
-        try {
-            return new Digest(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(body)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
         }
     }
 

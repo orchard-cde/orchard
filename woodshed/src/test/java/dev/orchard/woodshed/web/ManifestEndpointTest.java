@@ -386,6 +386,120 @@ class ManifestEndpointTest {
     }
 
     @Test
+    void repeatedAcceptLines_areAllForwarded_andAllCountForTheFallback() throws Exception {
+        String path = "/v2/library/twoaccepts/manifests/latest";
+        byte[] body = manifest("twoaccepts");
+        upstream(path, body, OCI);
+        // The cached type is on the second line.
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Accept", DOCKER)
+                .header("Accept", OCI)
+                .build();
+
+        assertThat(http.send(request, HttpResponse.BodyHandlers.ofByteArray()).statusCode()).isEqualTo(200);
+        assertThat(REGISTRY.requests(path)).extracting(RecordedRequest::method).containsExactly("HEAD", "GET");
+        assertThat(REGISTRY.headerValues(path, "Accept")).containsExactly(DOCKER + ", " + OCI, DOCKER + ", " + OCI);
+
+        REGISTRY.stub(path, Reply.status(503));
+        var fallback = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+
+        assertThat(fallback.statusCode()).isEqualTo(200);
+        assertThat(fallback.body()).isEqualTo(body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"400", "404", "204", "not-json", "no-token", "bad-token"})
+    void unusableTokenAnswer_502_notTheStaleOne(String kind) throws Exception {
+        String path = "/v2/library/token-" + kind + "/manifests/latest";
+        upstream(path, manifest("token-" + kind), OCI);
+        get(path);
+        String token = "/token/" + kind;
+        challenge(path, REGISTRY.url() + token, kind);
+        REGISTRY.stub(token, switch (kind) {
+            case "not-json" -> Reply.ok("<html>");
+            case "no-token" -> Reply.ok("{}");
+            case "bad-token" -> Reply.ok("{\"token\":\"a b\"}");
+            default -> Reply.status(Integer.parseInt(kind));
+        });
+
+        var response = get(path);
+
+        assertThat(response.statusCode()).isEqualTo(502);
+        assertThat(REGISTRY.requests(token)).isNotEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"429", "503", "silent", "refused-connection"})
+    void unavailableTokenEndpoint_servesCached(String kind) throws Exception {
+        String path = "/v2/library/tokendown-" + kind + "/manifests/latest";
+        byte[] body = manifest("tokendown-" + kind);
+        upstream(path, body, OCI);
+        get(path);
+        String token = "/tokendown/" + kind;
+        String realm = kind.equals("refused-connection") ? "http://127.0.0.1:1/token" : REGISTRY.url() + token;
+        challenge(path, realm, "down-" + kind);
+        if (!kind.equals("refused-connection")) {
+            REGISTRY.stub(token, kind.equals("silent")
+                    ? Reply.status(200).delayHeaders(SILENT) : Reply.status(Integer.parseInt(kind)));
+        }
+
+        var response = get(path);
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(body);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ftp://elsewhere/x", "loop"})
+    void unusableRedirect_502_notTheStaleOne(String location) throws Exception {
+        String path = "/v2/library/redirect" + location.length() + "/manifests/latest";
+        upstream(path, manifest("redirect" + location.length()), OCI);
+        get(path);
+        REGISTRY.stub(path, Reply.redirect(location.equals("loop") ? path : location));
+
+        assertThat(get(path).statusCode()).isEqualTo(502);
+    }
+
+    @Test
+    void digest_uncached_upstreamUnreachable_502() throws Exception {
+        String path = "/v2/library/unreachable/manifests/" + digest(manifest("unreachable"));
+        REGISTRY.stub(path, Reply.status(200).delayHeaders(SILENT));
+
+        var response = get(path);
+
+        assertThat(response.statusCode()).isEqualTo(502);
+        assertThat(text(response)).contains("\"code\":\"MANIFEST_UNKNOWN\"");
+    }
+
+    @Test
+    void cachedManifestThatNoLongerMatchesItsDigest_isFetchedAgain() throws Exception {
+        byte[] body = manifest("rotten");
+        String tag = "/v2/library/rotten/manifests/latest";
+        upstream(tag, body, OCI);
+        get(tag);
+        Path stored = storage.resolve("manifests/sha256/" + digest(body).substring(7));
+        Files.writeString(stored, "rot");
+        String byDigest = "/v2/library/rotten/manifests/" + digest(body);
+        REGISTRY.stub(byDigest, reply(body, OCI));
+
+        assertThat(get(byDigest).body()).isEqualTo(body);
+        assertThat(REGISTRY.requests(byDigest)).hasSize(1);
+        assertThat(Files.readAllBytes(stored)).isEqualTo(body);
+    }
+
+    @Test
+    void cachedManifestThatNoLongerMatchesItsDigest_isNotServedStale() throws Exception {
+        byte[] body = manifest("rotten-stale");
+        String path = "/v2/library/rottenstale/manifests/latest";
+        upstream(path, body, OCI);
+        get(path);
+        Files.writeString(storage.resolve("manifests/sha256/" + digest(body).substring(7)), "rot");
+        REGISTRY.stub(path, Reply.status(503));
+
+        assertThat(get(path).statusCode()).isEqualTo(503);
+    }
+
+    @Test
     void head_returnsHeadersWithoutBody() throws Exception {
         byte[] body = manifest("head");
         upstream("/v2/library/head/manifests/latest", body, OCI);
@@ -424,6 +538,11 @@ class ManifestEndpointTest {
     @Test
     void blobs_404_untilServed() throws Exception {
         assertThat(get("/v2/library/x/blobs/" + digest(manifest("blob"))).statusCode()).isEqualTo(404);
+    }
+
+    /** Makes {@code path} demand a token from {@code realm}; the scope is per test, so none is cached. */
+    private static void challenge(String path, String realm, String scope) {
+        REGISTRY.stub(path, Reply.bearerChallenge(realm, "fake", "repository:" + scope + ":pull"));
     }
 
     private HttpResponse<byte[]> get(String path) throws IOException, InterruptedException {

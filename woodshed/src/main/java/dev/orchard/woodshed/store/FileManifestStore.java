@@ -36,6 +36,7 @@ public class FileManifestStore implements ManifestStore {
     @Override
     public Optional<Manifest> find(Digest d) {
         return read(mediaTypePath(d)).flatMap(mediaType -> read(bodyPath(d))
+                .filter(body -> body.length <= MAX_BYTES && Digest.of(body).equals(d))
                 .map(body -> new Manifest(d, new String(mediaType, StandardCharsets.UTF_8), body)));
     }
 
@@ -58,8 +59,9 @@ public class FileManifestStore implements ManifestStore {
     }
 
     private static Optional<byte[]> read(Path file) {
-        try {
-            return Optional.of(Files.readAllBytes(file));
+        try (var in = Files.newInputStream(file)) {
+            // One byte over the limit is enough to tell that a file is too large.
+            return Optional.of(in.readNBytes(MAX_BYTES + 1));
         } catch (NoSuchFileException e) {
             return Optional.empty();
         } catch (IOException e) {

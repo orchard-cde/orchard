@@ -12,9 +12,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ManifestStoreTest {
 
     private static final String MEDIA_TYPE = "application/vnd.oci.image.index.v1+json";
-    private final Digest digest = new Digest("a".repeat(64));
-    private final Digest other = new Digest("b".repeat(64));
     private final byte[] body = "{\"schemaVersion\": 2}\n".getBytes(StandardCharsets.UTF_8);
+    private final Digest digest = Digest.of(body);
+    private final Digest other = new Digest("b".repeat(64));
 
     @TempDir
     Path storage;
@@ -36,6 +36,15 @@ class ManifestStoreTest {
         Files.delete(storage.resolve("manifests/sha256/" + digest.hex() + ".type"));
 
         assertThat(new FileManifestStore(storage).find(digest)).isEmpty();
+    }
+
+    @Test
+    void manifestOverTheSizeLimitIsAbsent() throws Exception {
+        byte[] huge = new byte[ManifestStore.MAX_BYTES + 1];
+        ManifestStore store = new FileManifestStore(storage);
+        store.save(new ManifestStore.Manifest(Digest.of(huge), MEDIA_TYPE, huge));
+
+        assertThat(store.find(Digest.of(huge))).isEmpty();
     }
 
     @Test

@@ -86,7 +86,8 @@ public class UpstreamClient implements AutoCloseable {
      * A token endpoint that answers 401, 403, 429 or 5xx is returned as that status with only its
      * {@code Retry-After} header and an empty body.
      *
-     * @throws IOException on connect failure, timeout or an unusable redirect or token response
+     * @throws UnusableResponseException for a redirect or token response that cannot be used
+     * @throws IOException on connect failure or timeout
      * @throws IllegalArgumentException if the upstream is not configured
      */
     public UpstreamResponse exchange(String upstream, String method, String repository, String path,
@@ -142,12 +143,12 @@ public class UpstreamClient implements AutoCloseable {
         try {
             target = from.resolve(location);
         } catch (IllegalArgumentException e) {
-            throw new IOException("Upstream sent a malformed URL", e);
+            throw new UnusableResponseException("Upstream sent a malformed URL", e);
         }
         boolean secure = "https".equalsIgnoreCase(target.getScheme());
         boolean plain = "http".equalsIgnoreCase(target.getScheme()) && !"https".equalsIgnoreCase(from.getScheme());
         if (target.getHost() == null || !(secure || plain)) {
-            throw new IOException("Upstream sent an unsupported URL: " + target.getScheme() + "://" + target.getHost());
+            throw new UnusableResponseException("Upstream sent an unsupported URL: " + target.getScheme() + "://" + target.getHost());
         }
         return target;
     }
@@ -175,7 +176,7 @@ public class UpstreamClient implements AutoCloseable {
             }
             response.body().close();
             if (redirects == MAX_REDIRECTS) {
-                throw new IOException("More than " + MAX_REDIRECTS + " redirects from " + uri.getHost());
+                throw new UnusableResponseException("More than " + MAX_REDIRECTS + " redirects from " + uri.getHost());
             }
             target = resolveTarget(target, location);
         }
@@ -255,7 +256,7 @@ public class UpstreamClient implements AutoCloseable {
         try (response) {
             // Any other failure is not the content's status: a 404 here must not read as a missing manifest.
             if (status != 200) {
-                throw new IOException("Token request to " + uri.getHost() + " returned " + status);
+                throw new UnusableResponseException("Token request to " + uri.getHost() + " returned " + status);
             }
             JsonNode body = json.readTree(response.body().readNBytes(MAX_TOKEN_BYTES));
             String value = body.path("token").asString("");
@@ -263,15 +264,15 @@ public class UpstreamClient implements AutoCloseable {
                 value = body.path("access_token").asString("");
             }
             if (value.isEmpty()) {
-                throw new IOException("Token response from " + uri.getHost() + " holds no token");
+                throw new UnusableResponseException("Token response from " + uri.getHost() + " holds no token");
             }
             if (value.chars().anyMatch(c -> c <= ' ' || c >= 0x7f)) {
-                throw new IOException("Token from " + uri.getHost() + " cannot be sent in a header");
+                throw new UnusableResponseException("Token from " + uri.getHost() + " cannot be sent in a header");
             }
             long seconds = Math.min(body.path("expires_in").asLong(DEFAULT_TOKEN_SECONDS), MAX_TOKEN_SECONDS);
             return new TokenAnswer(new Token(value, requested.plusSeconds(seconds)), null);
         } catch (JacksonException e) {
-            throw new IOException("Token response from " + uri.getHost() + " is not usable JSON", e);
+            throw new UnusableResponseException("Token response from " + uri.getHost() + " is not usable JSON", e);
         }
     }
 

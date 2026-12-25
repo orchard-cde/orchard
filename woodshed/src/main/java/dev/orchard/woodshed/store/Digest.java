@@ -1,5 +1,8 @@
 package dev.orchard.woodshed.store;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -12,6 +15,14 @@ public record Digest(String hex) {
     public Digest {
         if (!HEX.matcher(hex).matches()) {
             throw new IllegalArgumentException("Not a sha256 hex string: " + hex);
+        }
+    }
+
+    public static Digest of(byte[] content) {
+        try {
+            return new Digest(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 
