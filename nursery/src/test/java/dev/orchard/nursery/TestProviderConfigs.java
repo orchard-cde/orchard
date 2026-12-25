@@ -29,6 +29,8 @@ final class TestProviderConfigs {
                 config.put("serialOutput", "stdio");
                 config.put("autoProvision", "true");
                 config.put("sshKeyPath", "/home/orchard/.ssh/id_ed25519");
+                config.put("woodshedUrl", "http://10.0.2.2:5050");
+                config.put("woodshedRegistries", "docker.io,ghcr.io");
             }
             case AWS_EC2 -> {
                 config.put("region", "us-east-1");

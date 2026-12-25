@@ -140,7 +140,7 @@ trowel provider rm local
 
 An instance may be named by UUID or exact name. `list` is also `ls`, and marks the default with `* `; `show` prints `default: true|false`. `remove` is also `delete` and `rm`.
 
-- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `workspaceRoot`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
+- `add` requires an option for every field below except `woodshedUrl`, `woodshedRegistries`, `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `workspaceRoot`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
 - Booleans are `--enable-kvm`/`--no-enable-kvm` and `--auto-provision`/`--no-auto-provision`; `add qemu-local` needs one form of each. `--ip-mode` takes `AUTO`, `PUBLIC`, or `PRIVATE`.
 - `--machine-type` is repeatable, one CPU count per occurrence, as comma-separated `key=value` parts: `cpu-count=<int>,type=<name>` for `aws-ec2`, `azure-vm`, and `gcp-compute`; `cpu-count=<int>,memory-mb=<int>,disk-gb=<int>` for `qemu-local`; `cpu-count=<int>,memory-mb=<int>` for `container`. Integers must be positive; spaces around parts are ignored. A missing, unknown, duplicate, or non-positive part, an empty entry, or a CPU count given twice exits 2 and changes nothing.
 - `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path` and `--clear-engine-url` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
@@ -169,6 +169,8 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `serialOutput` | string | |
 | `autoProvision` | boolean | |
 | `sshKeyPath` | path | |
+| `woodshedUrl` | string | `http(s)://host[:port]` of the Woodshed image cache as the VM reaches it. Optional: omitted, null or blank turns it off. No CLI option. |
+| `woodshedRegistries` | string | Comma-separated lowercase `host[:port]`, no spaces. Optional: omitted or null means `docker.io,mcr.microsoft.com,ghcr.io`. No CLI option. |
 
 #### aws-ec2
 

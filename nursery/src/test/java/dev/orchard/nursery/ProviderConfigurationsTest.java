@@ -9,16 +9,21 @@ import dev.orchard.nursery.qemu.QemuConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Map;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ProviderConfigurationsTest {
+
+    /** Added after rows were already stored, so a row without them must still bind. */
+    private static final Set<String> OPTIONAL_QEMU_KEYS = Set.of("woodshedUrl", "woodshedRegistries");
 
     @ParameterizedTest
     @EnumSource(ProviderType.class)
@@ -155,6 +160,76 @@ class ProviderConfigurationsTest {
     }
 
     @Test
+    void bind_qemu_rowStoredWithoutWoodshedKeys_bindsDefaults() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        map.remove("woodshedUrl");
+        map.remove("woodshedRegistries");
+
+        QemuConfig config = (QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, Map.copyOf(map));
+
+        assertThat(config.woodshedUrl()).isNull();
+        assertThat(config.woodshedRegistries()).isEqualTo("docker.io,mcr.microsoft.com,ghcr.io");
+    }
+
+    @Test
+    void bind_qemu_nullWoodshedValues_bindDefaults() {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        map.put("woodshedUrl", null);
+        map.put("woodshedRegistries", null);
+
+        QemuConfig config = (QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, map);
+
+        assertThat(config.woodshedUrl()).isNull();
+        assertThat(config.woodshedRegistries()).isEqualTo("docker.io,mcr.microsoft.com,ghcr.io");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void bind_qemu_blankWoodshedUrl_bindsNull(String url) {
+        assertThat(bindQemuWith("woodshedUrl", url).woodshedUrl()).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://10.0.2.2:5050/", "http://10.0.2.2:5050"})
+    void bind_qemu_woodshedUrl_dropsTrailingSlash(String url) {
+        assertThat(bindQemuWith("woodshedUrl", url).woodshedUrl()).isEqualTo("http://10.0.2.2:5050");
+    }
+
+    @Test
+    void bind_qemu_woodshedUrlAndRegistries_acceptHttpsHostAndPort() {
+        assertThat(bindQemuWith("woodshedUrl", "https://cache.example-1.com").woodshedUrl())
+            .isEqualTo("https://cache.example-1.com");
+        assertThat(bindQemuWith("woodshedRegistries", "localhost:5000,quay.io").woodshedRegistries())
+            .isEqualTo("localhost:5000,quay.io");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "ftp://x", "http://x\"\n", "http://x\n", "http://x/path", "http://u@x", "http://x:port",
+        "http://x//", "http://$(id)", "10.0.2.2:5050"})
+    void bind_qemu_invalidWoodshedUrl_rejected(String url) {
+        assertThatThrownBy(() -> bindQemuWith("woodshedUrl", url))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("woodshedUrl");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "", "docker.io,../etc", "docker.io,", ",docker.io", "docker.io, ghcr.io", "docker.io\n",
+        "Docker.io", "docker.io;id", "host:port"})
+    void bind_qemu_invalidWoodshedRegistries_rejected(String registries) {
+        assertThatThrownBy(() -> bindQemuWith("woodshedRegistries", registries))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("woodshedRegistries");
+    }
+
+    private static QemuConfig bindQemuWith(String key, String value) {
+        Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
+        map.put(key, value);
+        return (QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, map);
+    }
+
+    @Test
     void bind_container_nullEngineUrl_allowed() {
         Map<String, Object> map = TestProviderConfigs.full(ProviderType.CONTAINER);
         map.put("engineUrl", null);
@@ -189,6 +264,9 @@ class ProviderConfigurationsTest {
     @EnumSource(ProviderType.class)
     void bind_eachComponentRemoved_rejectedNamingIt(ProviderType type) {
         for (var component : ProviderConfigurations.configClass(type).getRecordComponents()) {
+            if (type == ProviderType.QEMU_LOCAL && OPTIONAL_QEMU_KEYS.contains(component.getName())) {
+                continue;
+            }
             Map<String, Object> map = TestProviderConfigs.full(type);
             map.remove(component.getName());
 
