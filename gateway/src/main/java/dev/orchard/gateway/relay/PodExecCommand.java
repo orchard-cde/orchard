@@ -3,10 +3,8 @@ package dev.orchard.gateway.relay;
 import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.vine.ContainerExec;
-import dev.orchard.vine.KubernetesRetry;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
-import io.kubernetes.client.openapi.ApiClient;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;
 
@@ -21,7 +19,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.function.Supplier;
+import java.util.function.Function;
 
 /**
  * Shell/exec channel for a pod grove: runs {@link ContainerExec#ENTER} in the pod over the
@@ -57,7 +55,7 @@ public class PodExecCommand extends ContainerExecCommand {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     /** Asked when the command runs; a gateway with no usable cluster configuration fails there. */
-    private final Supplier<ApiClient> client;
+    private final Function<PodRef, PodExec> execs;
     /** Makes this session's end marker one that the command's output does not hold by chance. */
     private final String nonce;
 
@@ -68,14 +66,12 @@ public class PodExecCommand extends ContainerExecCommand {
     private volatile String lost;
 
     private final Pod pod;
-    private final KubernetesRetry retry;
 
     PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command,
-                   Supplier<ApiClient> client, KubernetesRetry retry) {
+                   Function<PodRef, PodExec> execs) {
         super(route, pod, mode, command, null);
         this.pod = pod;
-        this.client = client;
-        this.retry = retry;
+        this.execs = execs;
         byte[] random = new byte[16];
         RANDOM.nextBytes(random);
         this.nonce = HexFormat.of().formatHex(random);
@@ -93,7 +89,7 @@ public class PodExecCommand extends ContainerExecCommand {
         String term = env.getEnv().get(Environment.ENV_TERM);
         PodExec.Session started;
         try {
-            started = new PodExec(client.get(), new PodRef(pod.namespace(), pod.podName()), retry)
+            started = execs.apply(new PodRef(pod.namespace(), pod.podName()))
                     .open(argv(term), true, term != null);
         } catch (IOException | RuntimeException e) {
             log.warn("Pod exec failed to start: {}", e.toString());

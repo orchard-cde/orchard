@@ -75,6 +75,10 @@ class SeedlingRelayTest {
         return p;
     }
 
+    private GatewayCluster cluster() {
+        return new GatewayCluster(properties());
+    }
+
     @Test
     void loadsInternalKeyFromOpenSshPem() throws Exception {
         // Generate via the net.i2p eddsa library directly: the JDK's built-in Ed25519
@@ -87,7 +91,7 @@ class SeedlingRelayTest {
                     .writePrivateKey(pair, "test-key", null, out);
         }
 
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), cluster());
         KeyPair loaded = relay.loadInternalKey();
         assertThat(PublicKeyEntry.toString(loaded.getPublic()))
                 .isEqualTo(PublicKeyEntry.toString(pair.getPublic()));
@@ -96,7 +100,7 @@ class SeedlingRelayTest {
     @Test
     void start_withoutInternalKey_succeeds() {
         client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), cluster());
 
         relay.start();
 
@@ -106,7 +110,7 @@ class SeedlingRelayTest {
     @Test
     void vmRoute_missingKey_failsWithExistingMessage() {
         client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), cluster());
         relay.start();
 
         assertThatThrownBy(() -> relay.relaySession(fakeServerSession(), (Vm) vmRoute("127.0.0.1", 22).details()))
@@ -123,7 +127,7 @@ class SeedlingRelayTest {
             org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyPairResourceWriter.INSTANCE
                     .writePrivateKey(pair, "test-key", null, out);
         }
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), cluster());
 
         KeyPair first = relay.internalKey();
         Files.delete(keyFile);
@@ -133,7 +137,7 @@ class SeedlingRelayTest {
 
     @Test
     void vmRoute_stillUsesRelayCommand() throws Exception {
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), refusingLauncher());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), cluster(), refusingLauncher());
         ChannelSession channel = channelFor(vmRoute("10.0.5.9", 22));
 
         assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(RelayCommand.class);
@@ -143,7 +147,7 @@ class SeedlingRelayTest {
 
     @Test
     void containerRoute_usesContainerExecCommand() throws Exception {
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), refusingLauncher());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), cluster(), refusingLauncher());
         ChannelSession channel = channelFor(containerRoute());
 
         assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(ContainerExecCommand.class);
@@ -152,7 +156,7 @@ class SeedlingRelayTest {
 
     @Test
     void podRoute_usesPodExecCommand() throws Exception {
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), refusingLauncher());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), cluster(), refusingLauncher());
         ChannelSession channel = channelFor(podRoute());
 
         assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(PodExecCommand.class);
@@ -168,7 +172,7 @@ class SeedlingRelayTest {
     @Timeout(10)
     void sftp_onContainerRoute_refused() throws Exception {
         List<List<String>> launched = new CopyOnWriteArrayList<>();
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), (argv, env) -> {
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), cluster(), (argv, env) -> {
             launched.add(argv);
             throw new AssertionError("sftp must not launch a process");
         });
@@ -303,7 +307,7 @@ class SeedlingRelayTest {
         });
         client.start();
 
-        SeedlingRelay relay = new SeedlingRelay(client, properties());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), cluster());
         relay.start(); // package-private @PostConstruct equivalent; no Spring context here
 
         GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Vm("127.0.0.1", seedling.getPort()));

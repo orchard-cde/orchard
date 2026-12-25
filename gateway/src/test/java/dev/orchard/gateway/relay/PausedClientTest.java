@@ -9,6 +9,7 @@ import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
 import dev.orchard.vine.FakeExecServer;
 import dev.orchard.vine.KubernetesRetry;
+import dev.orchard.vine.PodExec;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.channel.ChannelExec;
 import org.apache.sshd.client.channel.ClientChannelEvent;
@@ -176,8 +177,8 @@ class PausedClientTest {
         CommandFactory commands = switch (relayed) {
             case POD -> {
                 FakeExecServer cluster = cluster();
-                yield (channel, command) -> new PodExecCommand(route, (Pod) route.details(), RelayCommand.Mode.EXEC, command, cluster::client,
-                        KubernetesRetry.DEFAULT) {
+                yield (channel, command) -> new PodExecCommand(route, (Pod) route.details(), RelayCommand.Mode.EXEC, command,
+                        pod -> new PodExec(cluster.client(), pod, KubernetesRetry.DEFAULT)) {
                     @Override
                     public void run() {
                         super.run();
@@ -257,7 +258,7 @@ class PausedClientTest {
         GatewayProperties properties = new GatewayProperties();
         properties.setInternalSshKeyPath(keyFile.toString());
         SshClient client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties);
+        SeedlingRelay relay = new SeedlingRelay(client, properties, new GatewayCluster(properties));
         relay.start();
         closeables.add(client::stop);
         return relay;

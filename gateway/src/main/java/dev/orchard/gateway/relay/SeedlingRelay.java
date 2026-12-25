@@ -6,10 +6,7 @@ import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
-import dev.orchard.vine.KubernetesClients;
-import io.kubernetes.client.openapi.ApiClient;
 import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier;
 import org.apache.sshd.client.session.ClientSession;
@@ -30,7 +27,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
-import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -38,7 +34,7 @@ import java.util.concurrent.TimeUnit;
  * route: a VM route is pumped through the gateway→seedling SSH client (username {@code cultivator},
  * internal key, loaded on the first VM route); a container route runs {@code <runtime> exec} on
  * the gateway host via {@link ContainerExecCommand}; a pod route runs it in the grove's pod via
- * {@link PodExecCommand}. The Kubernetes client is built on the first pod route.
+ * {@link PodExecCommand}, over {@link GatewayCluster}.
  */
 @Component
 public class SeedlingRelay {
@@ -51,19 +47,21 @@ public class SeedlingRelay {
 
     private final SshClient sshClient;
     private final GatewayProperties properties;
+    private final GatewayCluster cluster;
     private final ProcessLauncher launcher;
 
     private volatile KeyPair internalKey;
-    private ApiClient kubernetes;
 
     @Autowired
-    public SeedlingRelay(SshClient sshClient, GatewayProperties properties) {
-        this(sshClient, properties, ProcessLauncher.processBuilder());
+    public SeedlingRelay(SshClient sshClient, GatewayProperties properties, GatewayCluster cluster) {
+        this(sshClient, properties, cluster, ProcessLauncher.processBuilder());
     }
 
-    SeedlingRelay(SshClient sshClient, GatewayProperties properties, ProcessLauncher launcher) {
+    SeedlingRelay(SshClient sshClient, GatewayProperties properties, GatewayCluster cluster,
+                  ProcessLauncher launcher) {
         this.sshClient = sshClient;
         this.properties = properties;
+        this.cluster = cluster;
         this.launcher = launcher;
     }
 
@@ -72,24 +70,6 @@ public class SeedlingRelay {
         sshClient.setServerKeyVerifier(AcceptAllServerKeyVerifier.INSTANCE);
         sshClient.start();
         log.info("SeedlingRelay up; internal key for VM routes from {}", properties.getInternalSshKeyPath());
-    }
-
-    /**
-     * The in-cluster or environment client. Its WebSocket pings are off: an SSH client that stops
-     * reading holds back the pod's output, and the pongs behind it, for as long as it likes.
-     */
-    private synchronized ApiClient kubernetes() {
-        if (kubernetes == null) {
-            kubernetes = KubernetesClients.create(null, Duration.ZERO);
-        }
-        return kubernetes;
-    }
-
-    @PreDestroy
-    synchronized void stop() {
-        if (kubernetes != null) {
-            KubernetesClients.close(kubernetes);
-        }
     }
 
     /** The internal key, loaded on first use and then kept; a failed load is retried on the next call. */
@@ -184,8 +164,7 @@ public class SeedlingRelay {
         return switch (route.details()) {
             case Vm _ -> new RelayCommand(this, mode, argument);
             case Container container -> new ContainerExecCommand(route, container, mode, argument, launcher);
-            case Pod pod -> new PodExecCommand(route, pod, mode, argument, this::kubernetes,
-                properties.getKubernetes().retry());
+            case Pod pod -> new PodExecCommand(route, pod, mode, argument, cluster::exec);
         };
     }
 }
