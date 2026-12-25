@@ -6,7 +6,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -35,23 +34,6 @@ public abstract class ProcessCommandRunner implements CommandRunner {
     /** @param label what messages call the command, such as {@code Local command} */
     protected ProcessCommandRunner(String label) {
         this.label = label;
-    }
-
-    /**
-     * The file's content as {@code runner} reads it with {@code cat}; empty when the file is empty or
-     * cannot be read. {@code where} completes the debug message.
-     */
-    static Optional<String> catFile(CommandRunner runner, String path, Logger log, String where) {
-        try {
-            String content = runner.execute("cat " + ShellQuote.quote(path) + " 2>/dev/null");
-            return content.isEmpty() ? Optional.empty() : Optional.of(content);
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            log.debug("File not found or unreadable {}: {}", where, path);
-            return Optional.empty();
-        }
     }
 
     /** The process that runs {@code command}; stdin, stdout and stderr are left as pipes. */

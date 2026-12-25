@@ -202,7 +202,11 @@ class ContainerVineTest {
 
         assertThat(vine.commands().readFile("/etc/a b")).contains("out");
         assertThat(local.commands.get(1))
-            .isEqualTo("'docker' 'exec' 'abc' '/bin/sh' '-c' " + ShellQuote.quote("cat '/etc/a b'"));
+            .isEqualTo("'docker' 'exec' 'abc' '/bin/sh' '-c' " + ShellQuote.quote("cat '/etc/a b' 2>/dev/null"));
+
+        vine.commands().readFile("~/a b");
+        assertThat(local.commands.getLast())
+            .isEqualTo("'docker' 'exec' 'abc' '/bin/sh' '-c' " + ShellQuote.quote("cat ~/'a b' 2>/dev/null"));
 
         local.psFailure = new IOException("down");
         assertThat(vine.commands().readFile("/etc/x")).isEmpty();

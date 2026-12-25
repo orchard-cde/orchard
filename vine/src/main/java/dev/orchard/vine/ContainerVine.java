@@ -5,7 +5,6 @@ import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.PodPlot;
 
 import java.io.IOException;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -74,19 +73,6 @@ public final class ContainerVine implements Vine {
         public void executeStreaming(String command, Consumer<String> lineConsumer, long timeoutSeconds)
                 throws IOException, InterruptedException {
             host.executeStreaming(execCommand(command), lineConsumer, timeoutSeconds);
-        }
-
-        @Override
-        public Optional<String> readFile(String path) {
-            try {
-                String content = execute("cat " + ShellQuote.quote(path));
-                return content.isEmpty() ? Optional.empty() : Optional.of(content);
-            } catch (IOException e) {
-                return Optional.empty();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return Optional.empty();
-            }
         }
 
         private String execCommand(String command) throws IOException, InterruptedException {

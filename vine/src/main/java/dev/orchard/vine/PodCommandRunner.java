@@ -12,7 +12,6 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -135,11 +134,6 @@ public final class PodCommandRunner implements CommandRunner {
         if (consumerFailure.get() != null) {
             throw new IOException("Streaming line consumer failed", consumerFailure.get());
         }
-    }
-
-    @Override
-    public Optional<String> readFile(String remotePath) {
-        return ProcessCommandRunner.catFile(this, remotePath, log, "in pod");
     }
 
     /** Consumes stdout; returning {@code false} abandons the command. */

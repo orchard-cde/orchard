@@ -1,18 +1,12 @@
 package dev.orchard.vine;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Runs commands on the trellis host itself through {@code /bin/sh -c}. A descendant that detaches from
  * the shell before it exits is not killed on timeout or interrupt.
  */
 public final class LocalCommandRunner extends ProcessCommandRunner {
-
-    private static final Logger log = LoggerFactory.getLogger(LocalCommandRunner.class);
 
     private final Map<String, String> extraEnv;
 
@@ -31,10 +25,5 @@ public final class LocalCommandRunner extends ProcessCommandRunner {
         ProcessBuilder builder = new ProcessBuilder("/bin/sh", "-c", command);
         builder.environment().putAll(extraEnv);
         return builder;
-    }
-
-    @Override
-    public Optional<String> readFile(String path) {
-        return catFile(this, path, log, "locally");
     }
 }
