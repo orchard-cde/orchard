@@ -206,7 +206,8 @@ class ProviderConfigurationsTest {
     @ParameterizedTest
     @ValueSource(strings = {
         "ftp://x", "http://x\"\n", "http://x\n", "http://x/path", "http://u@x", "http://x:port",
-        "http://x//", "http://$(id)", "10.0.2.2:5050"})
+        "http://x//", "http://$(id)", "10.0.2.2:5050",
+        "http://x:0", "http://x:65536", "http://x:999999", "http://x:99999999999999999999"})
     void bind_qemu_invalidWoodshedUrl_rejected(String url) {
         assertThatThrownBy(() -> bindQemuWith("woodshedUrl", url))
             .isInstanceOf(ProviderConfigurationException.class)
@@ -216,11 +217,25 @@ class ProviderConfigurationsTest {
     @ParameterizedTest
     @ValueSource(strings = {
         "", "docker.io,../etc", "docker.io,", ",docker.io", "docker.io, ghcr.io", "docker.io\n",
-        "Docker.io", "docker.io;id", "host:port"})
+        "Docker.io", "docker.io;id", "host:port",
+        ".", "..", "-x", "x-", "a..b", "a.-b", "a-.b", ".a", "a.", "docker.io,..",
+        "host:0", "host:65536", "host:999999", "host:"})
     void bind_qemu_invalidWoodshedRegistries_rejected(String registries) {
         assertThatThrownBy(() -> bindQemuWith("woodshedRegistries", registries))
             .isInstanceOf(ProviderConfigurationException.class)
             .hasMessageContaining("woodshedRegistries");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a", "1", "a--b.c-1", "host:1", "host:65535", "10.0.2.2:5050"})
+    void bind_qemu_validRegistryHost_accepted(String registry) {
+        assertThat(bindQemuWith("woodshedRegistries", registry).woodshedRegistries()).isEqualTo(registry);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://x:1", "http://x:65535"})
+    void bind_qemu_woodshedUrlPortBounds_accepted(String url) {
+        assertThat(bindQemuWith("woodshedUrl", url).woodshedUrl()).isEqualTo(url);
     }
 
     private static QemuConfig bindQemuWith(String key, String value) {

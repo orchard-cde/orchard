@@ -169,8 +169,8 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `serialOutput` | string | |
 | `autoProvision` | boolean | |
 | `sshKeyPath` | path | |
-| `woodshedUrl` | string | `http(s)://host[:port]` of the Woodshed image cache as the VM reaches it. Optional: omitted, null or blank turns it off. No CLI option. |
-| `woodshedRegistries` | string | Comma-separated lowercase `host[:port]`, no spaces. Optional: omitted or null means `docker.io,mcr.microsoft.com,ghcr.io`. No CLI option. |
+| `woodshedUrl` | string | `http(s)://host[:port]` (port 1-65535) of the Woodshed image cache as the VM reaches it. Optional: omitted, null or blank turns it off. No CLI option. |
+| `woodshedRegistries` | string | Comma-separated lowercase `host[:port]` (port 1-65535), no spaces; each dot-separated label starts and ends with a letter or digit. Optional: omitted or null means `docker.io,mcr.microsoft.com,ghcr.io`. No CLI option. |
 
 #### aws-ec2
 
