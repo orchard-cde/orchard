@@ -1,4 +1,4 @@
-package dev.orchard.core;
+package dev.orchard.vine;
 
 import org.junit.jupiter.api.Test;
 

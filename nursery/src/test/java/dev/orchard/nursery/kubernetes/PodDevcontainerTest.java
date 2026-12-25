@@ -71,6 +71,13 @@ class PodDevcontainerTest {
     }
 
     @Test
+    void anArrayCommandIsQuotedSoTheShellDoesNotResplitIt() {
+        var command = new LifecycleCommand.Sequential(List.of("echo", "$HOME"));
+
+        assertEquals(List.of("'echo' '$HOME'"), PodDevcontainer.commandLines(command));
+    }
+
+    @Test
     void theObjectFormOfAMountKeepsItsReadOnlyFlag() {
         PodDevcontainer resolved = resolve("[{\"mounts\":[{\"target\":\"/a\",\"readonly\":true}]}]");
 

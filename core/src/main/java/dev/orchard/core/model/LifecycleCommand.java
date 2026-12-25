@@ -3,7 +3,6 @@ package dev.orchard.core.model;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
-import dev.orchard.core.ShellQuote;
 
 import java.util.List;
 import java.util.Map;
@@ -29,21 +28,23 @@ import java.util.stream.Stream;
 })
 public sealed interface LifecycleCommand permits LifecycleCommand.Sequential, LifecycleCommand.Parallel {
 
-    /** This command as shell lines, one per step; those of a parallel command may run at once. */
+    /** This command as shell lines, one per step, an array's elements joined with spaces. */
     default List<String> shellLines() {
-        return shellLines(Function.identity());
+        return shellLines(Function.identity(), args -> String.join(" ", args));
     }
 
-    /** As {@link #shellLines()}, with {@code substitution} applied to each argument before any quoting. */
-    List<String> shellLines(Function<String, String> substitution);
+    /**
+     * This command as shell lines, one per step, a string step rendered by {@code string} and an array by
+     * {@code array}. Those of a parallel command may run at once.
+     */
+    List<String> shellLines(Function<String, String> string, Function<List<String>, String> array);
 
-    /** A string is for the shell; an array is an argv, which the shell must not re-split. */
-    private static Stream<String> shellLine(List<String> args, boolean array, Function<String, String> substitution) {
+    private static Stream<String> shellLine(List<String> args, boolean oneElementArray,
+                                            Function<String, String> string, Function<List<String>, String> array) {
         if (args.isEmpty()) {
             return Stream.empty();
         }
-        List<String> substituted = args.stream().map(substitution).toList();
-        return Stream.of(array || args.size() > 1 ? ShellQuote.join(substituted) : substituted.getFirst());
+        return Stream.of(oneElementArray || args.size() > 1 ? array.apply(args) : string.apply(args.getFirst()));
     }
 
     /** {@code array}: {@code args} was written as a one-element array. */
@@ -59,8 +60,8 @@ public sealed interface LifecycleCommand permits LifecycleCommand.Sequential, Li
         }
 
         @Override
-        public List<String> shellLines(Function<String, String> substitution) {
-            return shellLine(args, array, substitution).toList();
+        public List<String> shellLines(Function<String, String> string, Function<List<String>, String> render) {
+            return shellLine(args, array, string, render).toList();
         }
     }
 
@@ -77,9 +78,9 @@ public sealed interface LifecycleCommand permits LifecycleCommand.Sequential, Li
         }
 
         @Override
-        public List<String> shellLines(Function<String, String> substitution) {
+        public List<String> shellLines(Function<String, String> string, Function<List<String>, String> array) {
             return steps.entrySet().stream()
-                    .flatMap(step -> shellLine(step.getValue(), arrays.contains(step.getKey()), substitution))
+                    .flatMap(step -> shellLine(step.getValue(), arrays.contains(step.getKey()), string, array))
                     .toList();
         }
     }

@@ -1,10 +1,10 @@
 package dev.orchard.nursery;
 
-import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ContainerLabels;
 import dev.orchard.vine.ExecTarget;
+import dev.orchard.vine.ShellQuote;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import tools.jackson.databind.DeserializationFeature;

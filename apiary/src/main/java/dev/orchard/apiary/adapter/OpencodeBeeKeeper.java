@@ -4,12 +4,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.orchard.apiary.BeeKeeper;
 import dev.orchard.apiary.BeeProvisioningException;
-import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.Bee;
 import dev.orchard.core.model.BeeHealth;
 import dev.orchard.core.model.BeeSpec;
 import dev.orchard.core.model.BeeType;
 import dev.orchard.vine.CommandRunner;
+import dev.orchard.vine.ShellQuote;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

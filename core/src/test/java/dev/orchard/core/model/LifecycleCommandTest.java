@@ -12,50 +12,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 class LifecycleCommandTest {
 
     @Test
-    void stringStep_isAShellLineAsWritten() {
-        var command = new LifecycleCommand.Sequential(List.of("echo a && echo 'b c'"));
-
-        assertThat(command.shellLines()).containsExactly("echo a && echo 'b c'");
+    void shellLines_keepsAStringStepAndJoinsAnArrayWithSpaces() {
+        assertThat(new LifecycleCommand.Sequential(List.of("echo a && echo 'b c'")).shellLines())
+            .containsExactly("echo a && echo 'b c'");
+        assertThat(new LifecycleCommand.Sequential(List.of("echo", "$HOME")).shellLines())
+            .containsExactly("echo $HOME");
+        assertThat(new LifecycleCommand.Sequential(List.of("a b"), true).shellLines())
+            .containsExactly("a b");
     }
 
     @Test
-    void argv_isQuotedSoTheShellDoesNotResplitIt() {
-        var command = new LifecycleCommand.Sequential(List.of("echo", "a b", "$HOME;id", "it's"));
-
-        assertThat(command.shellLines()).containsExactly("'echo' 'a b' '$HOME;id' 'it'\\''s'");
-    }
-
-    @Test
-    void oneElementArray_isQuoted() {
-        var command = new LifecycleCommand.Sequential(List.of("/opt/My Tool/setup"), true);
-
-        assertThat(command.shellLines()).containsExactly("'/opt/My Tool/setup'");
-    }
-
-    @Test
-    void parallel_givesOneLinePerStepInTheStepsOrder() {
+    void theCallerRendersStringsAndArraysApart_oneLinePerStepInTheStepsOrder() {
         Map<String, List<String>> steps = new LinkedHashMap<>();
-        steps.put("shell", List.of("a; b"));
+        steps.put("string", List.of("a; b"));
         steps.put("array", List.of("c d"));
         steps.put("none", List.of());
         steps.put("argv", List.of("e", "f g"));
 
         var command = new LifecycleCommand.Parallel(steps, Set.of("array"));
 
-        assertThat(command.shellLines()).containsExactly("a; b", "'c d'", "'e' 'f g'");
+        assertThat(command.shellLines(line -> "string " + line, args -> "argv " + args))
+            .containsExactly("string a; b", "argv [c d]", "argv [e, f g]");
     }
 
     @Test
     void emptyCommand_hasNoLines() {
         assertThat(new LifecycleCommand.Sequential(List.of()).shellLines()).isEmpty();
-    }
-
-    @Test
-    void substitution_appliesToEachArgumentBeforeQuoting() {
-        var argv = new LifecycleCommand.Sequential(List.of("ls", "${dir}"));
-        var parallel = new LifecycleCommand.Parallel(Map.of("shell", List.of("ls ${dir}")));
-
-        assertThat(argv.shellLines(arg -> arg.replace("${dir}", "a b"))).containsExactly("'ls' 'a b'");
-        assertThat(parallel.shellLines(arg -> arg.replace("${dir}", "a b"))).containsExactly("ls a b");
     }
 }

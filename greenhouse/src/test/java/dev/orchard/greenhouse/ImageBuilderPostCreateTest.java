@@ -23,12 +23,12 @@ class ImageBuilderPostCreateTest {
     Path repoDir;
 
     @Test
-    void postCreate_argvIsQuotedInItsRunLine() throws Exception {
+    void postCreate_argvIsJoinedWithSpacesInItsRunLine() throws Exception {
         // No engine accepts an upper-case image name (and there may be none): the build fails and leaves
         // the generated Dockerfile behind.
         DevcontainerSeed seed = DevcontainerSeed.devcontainer()
             .image("Not/AnImage")
-            .postCreateCommand(new LifecycleCommand.Sequential(List.of("touch", "a b")))
+            .postCreateCommand(new LifecycleCommand.Sequential(List.of("echo", "$HOME")))
             .build();
         GreenhouseConfig config = mock(GreenhouseConfig.class);
         when(config.imageReference(anyString())).thenReturn("registry.invalid/r:main");
@@ -38,6 +38,6 @@ class ImageBuilderPostCreateTest {
             .isInstanceOf(IOException.class);
 
         assertThat(Files.readString(repoDir.resolve(".orchard-prebuild.Dockerfile")))
-            .isEqualTo("FROM Not/AnImage\nRUN 'touch' 'a b'\n");
+            .isEqualTo("FROM Not/AnImage\nRUN echo $HOME\n");
     }
 }

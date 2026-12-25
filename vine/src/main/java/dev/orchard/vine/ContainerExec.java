@@ -1,7 +1,5 @@
 package dev.orchard.vine;
 
-import dev.orchard.core.ShellQuote;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;

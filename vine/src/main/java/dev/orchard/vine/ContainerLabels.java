@@ -1,7 +1,5 @@
 package dev.orchard.vine;
 
-import dev.orchard.core.ShellQuote;
-
 import java.io.IOException;
 import java.util.List;
 import java.util.Optional;

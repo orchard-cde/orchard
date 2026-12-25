@@ -1,10 +1,10 @@
 package dev.orchard.nursery.kubernetes;
 
-import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.DevfileSeed;
 import dev.orchard.core.model.LifecycleCommand;
 import dev.orchard.harvest.DevcontainerParser;
+import dev.orchard.vine.ShellQuote;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -225,7 +225,7 @@ record PodDevcontainer(
         }
         String user = image.user() == null || image.user().isBlank() ? "root" : image.user();
         Map<Hook, List<List<String>>> lifecycle = new EnumMap<>(Hook.class);
-        List<String> postStart = seed.postStartCommand() == null ? List.of() : seed.postStartCommand().shellLines();
+        List<String> postStart = commandLines(seed.postStartCommand());
         if (!postStart.isEmpty()) {
             lifecycle.put(Hook.POST_START, List.of(postStart));
         }
@@ -233,6 +233,17 @@ record PodDevcontainer(
             DEVFILE_WORKSPACE, List.of(), entrypoint.isEmpty(), false, Collections.unmodifiableMap(lifecycle),
             List.of(), List.of(), null,
             Stream.concat(entrypoint.stream(), Stream.of("sleep", "infinity")).toList(), List.copyOf(ignored));
+    }
+
+    /** A lifecycle command as shell lines, those of a parallel command in no order. */
+    static List<String> commandLines(LifecycleCommand command) {
+        return commandLines(command, Function.identity());
+    }
+
+    /** A string is for the shell; an array is an argv, which the shell must not re-split. */
+    private static List<String> commandLines(LifecycleCommand command, Function<String, String> substitution) {
+        return command == null ? List.of() : command.shellLines(substitution,
+            args -> ShellQuote.join(args.stream().map(substitution).toList()));
     }
 
     private static List<Entry> entries(String label) {
@@ -288,10 +299,7 @@ record PodDevcontainer(
 
     private static void addHook(Map<Hook, List<List<String>>> lifecycle, Hook hook, LifecycleCommand command,
                                 Function<String, String> substitution) {
-        if (command == null) {
-            return;
-        }
-        List<String> commands = command.shellLines(substitution).stream()
+        List<String> commands = commandLines(command, substitution).stream()
             .filter(line -> !line.isBlank())
             .toList();
         if (!commands.isEmpty()) {

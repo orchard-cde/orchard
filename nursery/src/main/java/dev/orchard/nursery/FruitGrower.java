@@ -1,6 +1,5 @@
 package dev.orchard.nursery;
 
-import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.DevfileSeed;
 import dev.orchard.core.model.Fruit;
@@ -13,6 +12,7 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ContainerExec;
 import dev.orchard.vine.ContainerLabels;
 import dev.orchard.vine.ExecTarget;
+import dev.orchard.vine.ShellQuote;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;

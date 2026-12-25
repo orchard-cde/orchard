@@ -1,6 +1,5 @@
 package dev.orchard.nursery.container;
 
-import dev.orchard.core.ShellQuote;
 import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
@@ -16,6 +15,7 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ContainerCommandRunner;
 import dev.orchard.vine.ContainerLabels;
 import dev.orchard.vine.ContainerVine;
+import dev.orchard.vine.ShellQuote;
 import dev.orchard.vine.Vine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
