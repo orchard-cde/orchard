@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -430,21 +431,21 @@ class DevcontainerParserTest {
     }
 
     @Test
-    void parseJson_quotesTheElementOfAOneElementArrayCommand() {
+    void parseJson_tellsAOneElementArrayCommandFromAString() {
         DevcontainerSeed seed = parser.parseJson("""
-                {"onCreateCommand": ["/opt/Dev's Tool/setup"],
+                {"onCreateCommand": ["/opt/My Tool/setup"],
                  "postCreateCommand": "echo a && echo b",
                  "updateContentCommand": ["make", "all"],
                  "postStartCommand": {"tool": ["/opt/My Tool/b"], "line": "echo $HOME"}}""").orElseThrow();
 
         assertThat(seed.onCreateCommand())
-            .isEqualTo(new LifecycleCommand.Sequential(List.of("'/opt/Dev'\\''s Tool/setup'")));
+            .isEqualTo(new LifecycleCommand.Sequential(List.of("/opt/My Tool/setup"), true));
         assertThat(seed.postCreateCommand())
             .isEqualTo(new LifecycleCommand.Sequential(List.of("echo a && echo b")));
         assertThat(seed.updateContentCommand())
             .isEqualTo(new LifecycleCommand.Sequential(List.of("make", "all")));
         assertThat(seed.postStartCommand()).isEqualTo(new LifecycleCommand.Parallel(
-            Map.of("tool", List.of("'/opt/My Tool/b'"), "line", List.of("echo $HOME"))));
+            Map.of("tool", List.of("/opt/My Tool/b"), "line", List.of("echo $HOME")), Set.of("tool")));
     }
 
     @Test

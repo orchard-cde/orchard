@@ -23,8 +23,10 @@ import tools.jackson.databind.type.LogicalType;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 
 /**
@@ -353,15 +355,26 @@ final class LenientBinding {
         @Override
         public LifecycleCommand deserialize(JsonParser p, DeserializationContext ctxt) throws JacksonException {
             return switch (p.currentToken()) {
-                case VALUE_STRING, START_ARRAY -> new LifecycleCommand.Sequential(command(p, ctxt));
+                case VALUE_STRING -> new LifecycleCommand.Sequential(stringOrList(p, ctxt));
+                case START_ARRAY -> {
+                    List<String> args = stringOrList(p, ctxt);
+                    yield new LifecycleCommand.Sequential(args, args.size() == 1);
+                }
                 case START_OBJECT -> {
                     Map<String, List<String>> steps = new LinkedHashMap<>();
+                    Set<String> arrays = new LinkedHashSet<>();
                     while (p.nextToken() == JsonToken.PROPERTY_NAME) {
                         String step = p.currentName();
-                        p.nextToken();
-                        steps.put(step, command(p, ctxt));
+                        boolean array = p.nextToken() == JsonToken.START_ARRAY;
+                        List<String> args = stringOrList(p, ctxt);
+                        steps.put(step, args);
+                        if (array && args.size() == 1) {
+                            arrays.add(step);
+                        } else {
+                            arrays.remove(step);
+                        }
                     }
-                    yield new LifecycleCommand.Parallel(steps);
+                    yield new LifecycleCommand.Parallel(steps, arrays);
                 }
                 default -> {
                     log.warn("Unrecognised lifecycle command node type, ignoring");
@@ -375,18 +388,6 @@ final class LenientBinding {
         public Object deserializeWithType(JsonParser p, DeserializationContext ctxt, TypeDeserializer typeDeserializer)
                 throws JacksonException {
             return deserialize(p, ctxt);
-        }
-
-        /**
-         * A string as written, a shell line, or an array's elements, an argv. A one-element array would pass
-         * for a shell line, so its element is quoted as one shell word.
-         */
-        private List<String> command(JsonParser p, DeserializationContext ctxt) throws JacksonException {
-            boolean array = p.currentToken() == JsonToken.START_ARRAY;
-            List<String> args = stringOrList(p, ctxt);
-            return array && args.size() == 1
-                ? List.of("'" + args.getFirst().replace("'", "'\\''") + "'")
-                : args;
         }
     }
 
