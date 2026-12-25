@@ -88,6 +88,15 @@ public class DevcontainerParser {
         return objectMapper.writeValueAsString(config);
     }
 
+    /** {@code jsonContent} with {@code replacement} in place of compose and of what else names an image. */
+    public String withoutCompose(String jsonContent, Map<String, ?> replacement) {
+        ObjectNode config = (ObjectNode) objectMapper.readTree(jsonContent);
+        config.remove(List.of("dockerComposeFile", "service", "runServices", "image", "build", "dockerFile",
+            "context"));
+        replacement.forEach((name, value) -> config.set(name, objectMapper.valueToTree(value)));
+        return objectMapper.writeValueAsString(config);
+    }
+
     /**
      * Discovers all devcontainer.json configurations in a repository.
      * Returns a LinkedHashMap keyed by config name, with "default" first (if present),

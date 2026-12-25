@@ -40,6 +40,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.ByteArrayOutputStream;
@@ -94,6 +96,8 @@ class KubernetesGroveProviderTest {
     private volatile String label = LABEL;
     /** Commands containing this exit 1. */
     private volatile String failing;
+    /** What compose.sh prints. */
+    private volatile String composed;
     /** What the pods' files hold, by path. */
     private final Map<String, String> files = new LinkedHashMap<>();
 
@@ -151,6 +155,8 @@ class KubernetesGroveProviderTest {
                 "workspaceSha256", "2222")) + "\n";
         } else if (exec.command().startsWith("'sh' '/tmp/orchard/read.sh'")) {
             stdout = files.getOrDefault(exec.command().split("'")[7], "");
+        } else if (exec.command().startsWith("'sh' '/tmp/orchard/compose.sh'")) {
+            stdout = composed;
         } else if (exec.command().startsWith("'sh' '/tmp/orchard/unpack.sh'")) {
             stdout = "{\"rootDirs\":[\"etc\",\"proc\",\"usr\"]}\n";
         }
@@ -760,14 +766,16 @@ class KubernetesGroveProviderTest {
         PodPlot plot = planted(provider);
         String workspace = plot.workspacePath().toString();
         files.put(workspace + "/.devcontainer/devcontainer.json", COMPOSE_CONFIG);
-        files.put(workspace + "/.devcontainer/compose.yml",
-            "services: {app: {build: {context: .., dockerfile: Dockerfile}}, db: {image: postgres}}");
+        composed = composed("\"build\":{\"context\":\"" + workspace + "\",\"dockerfile\":\"Dockerfile\"}");
         execs.clear();
 
         assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
 
         String copy = "/tmp/orchard/src/" + plot.id();
         String config = copy + "/.devcontainer/devcontainer.json";
+        FakeApiServer.Exec compose = exec("'sh' '/tmp/orchard/compose.sh'");
+        assertThat(compose.command()).isEqualTo(
+            "'sh' '/tmp/orchard/compose.sh' 'app' '" + workspace + "/.devcontainer/compose.yml'");
         assertThat(exec("cp -a").command()).contains("cp -a '" + workspace + "' /tmp/orchard/src/");
         assertThat(JsonMapper.shared().readTree(placed(copy, ".devcontainer/devcontainer.json")))
             .isEqualTo(JsonMapper.shared().readTree(
@@ -783,7 +791,8 @@ class KubernetesGroveProviderTest {
         PodPlot plot = planted(provider);
         String workspace = plot.workspacePath().toString();
         files.put(workspace + "/.devcontainer.json", COMPOSE_CONFIG);
-        files.put(workspace + "/compose.yml", "services: {app: {build: {dockerfile_inline: FROM alpine}}}");
+        composed = composed(
+            "\"build\":{\"context\":\"" + workspace + "\",\"dockerfile_inline\":\"FROM alpine\"}");
         execs.clear();
 
         assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
@@ -794,16 +803,51 @@ class KubernetesGroveProviderTest {
             .path("build").path("dockerfile").asString()).isEqualTo("orchard-inline.Dockerfile");
     }
 
+    /** {@code docker compose config}'s output for a project whose service app has these settings. */
+    private static String composed(String service) {
+        return "{\"name\":\"devcontainer\",\"services\":{\"app\":{" + service + "}}}\n";
+    }
+
+    /** As for a devcontainer.json that cannot be parsed, its own settings, such as remoteUser, go too. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        // What compose says when it rejects a project.
+        "env file /w/gone.env not found: stat /w/gone.env: no such file or directory",
+        "",
+        "{\"services\":{\"other\":{\"image\":\"x\"}}}",
+        "{\"services\":{\"app\":{\"command\":null}}}",
+        "{\"services\":{\"app\":{\"build\":{\"context\":\"/\",\"dockerfile\":\"/etc/Dockerfile\"}}}}",
+    })
+    void aComposeProjectWithNothingToBuildGrowsTheDefaultImage(String output) {
+        KubernetesGroveProvider provider = provider();
+        PodPlot plot = planted(provider);
+        String workspace = plot.workspacePath().toString();
+        files.put(workspace + "/.devcontainer/devcontainer.json", COMPOSE_CONFIG);
+        composed = output;
+        execs.clear();
+
+        assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
+
+        assertThat(exec("cat > '/tmp/orchard/devcontainer.json'").stdin())
+            .isEqualTo("{\"image\":\"mcr.microsoft.com/devcontainers/base:ubuntu\"}");
+        assertThat(exec("'sh' '/tmp/orchard/build.sh'").command())
+            .endsWith("'" + workspace + "' '/tmp/orchard/devcontainer.json'");
+        assertThat(execs).noneMatch(e -> e.command().contains("cp -a"));
+    }
+
     @Test
-    void aComposeServiceWithNothingToRunRots() {
+    void anImageIsUsedWhereTheServicesBuildLeavesTheWorkspace() {
         KubernetesGroveProvider provider = provider();
         PodPlot plot = planted(provider);
         files.put(plot.workspacePath() + "/.devcontainer/devcontainer.json", COMPOSE_CONFIG);
-        files.put(plot.workspacePath() + "/.devcontainer/compose.yml", "services: {app: {command: x}}");
+        composed = composed("\"image\":\"app:1\",\"build\":{\"context\":\"/\"}");
+        execs.clear();
 
-        assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.ROTTED);
-        assertThat(buildPod(plot)).isNull();
-        assertThat(execs).noneMatch(e -> e.command().contains("build.sh"));
+        assertThat(grow(provider, plot, composeSeed()).state()).isEqualTo(FruitState.RIPE);
+
+        assertThat(JsonMapper.shared().readTree(placed("/tmp/orchard/src/" + plot.id(),
+            ".devcontainer/devcontainer.json")))
+            .isEqualTo(JsonMapper.shared().readTree("{\"remoteUser\":\"dev\",\"image\":\"app:1\"}"));
     }
 
     private String placed(String copy, String file) {

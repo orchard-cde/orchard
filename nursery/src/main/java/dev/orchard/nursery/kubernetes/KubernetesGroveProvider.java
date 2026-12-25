@@ -13,8 +13,8 @@ import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.PodPlot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.RouteConnectionDetails;
+import dev.orchard.core.model.Seed;
 import dev.orchard.core.model.SeedlingSpec;
-import dev.orchard.harvest.ComposeParser;
 import dev.orchard.harvest.DevcontainerParser;
 import dev.orchard.nursery.AbstractGroveProvider;
 import dev.orchard.nursery.DevcontainerCliConfig;
@@ -53,6 +53,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -259,10 +260,20 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
                 if (seed.initializeCommand() != null) {
                     initialize(builder, workspace, seed.initializeCommand());
                 }
-                build = seed.dockerComposeFile() == null
-                    ? buildAsConfigured(plot, builder, workspace, seed)
-                    : buildComposeService(plot, builder, workspace, seed);
-                devcontainer = PodDevcontainer.resolve(build.label(), build.image(), seed, plot.id().toString(),
+                DevcontainerSeed grown = seed;
+                if (seed.dockerComposeFile() == null) {
+                    build = buildAsConfigured(plot, builder, workspace, seed);
+                } else {
+                    Optional<Build> composed = buildComposeService(plot, builder, workspace, seed);
+                    if (composed.isPresent()) {
+                        build = composed.get();
+                    } else {
+                        // As for a devcontainer.json that cannot be parsed: the default stands in for all of it.
+                        grown = Seed.devcontainer().image(DevcontainerSeed.DEFAULT_IMAGE).build();
+                        build = buildImage(builder, workspace, grown.image());
+                    }
+                }
+                devcontainer = PodDevcontainer.resolve(build.label(), build.image(), grown, plot.id().toString(),
                     "/workspaces/" + plot.id());
                 remoteUser = devcontainer.remoteUser();
             }
@@ -312,8 +323,13 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
         if (seed.preStartCommand() != null) {
             initialize(builder, workspace, seed.preStartCommand());
         }
-        upload(builder, "devcontainer.json",
-            JsonMapper.shared().writeValueAsBytes(Map.of("image", seed.image())));
+        return buildImage(builder, workspace, seed.image());
+    }
+
+    /** Builds {@code image} alone, from a config kept outside the workspace. */
+    private Build buildImage(CommandRunner builder, String workspace, String image)
+            throws IOException, InterruptedException {
+        upload(builder, "devcontainer.json", JsonMapper.shared().writeValueAsBytes(Map.of("image", image)));
         return build(builder, workspace, workspace, SCRIPTS + "/devcontainer.json");
     }
 
@@ -363,31 +379,87 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
 
     /**
      * Builds the image of the compose service devcontainer.json names, as a single container: from a copy of
-     * the workspace whose config has the service's image or build in place of compose.
+     * the workspace whose config has the service's image or build in place of compose. Empty when compose
+     * rejects the project or the service has nothing to run.
      */
-    private Build buildComposeService(PodPlot plot, CommandRunner builder, String workspace, DevcontainerSeed seed)
-            throws IOException, InterruptedException {
+    private Optional<Build> buildComposeService(PodPlot plot, CommandRunner builder, String workspace,
+                                                DevcontainerSeed seed) throws IOException, InterruptedException {
         Path root = Path.of(workspace);
         Config found = findConfig(builder, workspace, parsed -> parsed.dockerComposeFile() != null);
         Path directory = root.resolve(found.path()).getParent();
-        ComposeParser.Service service = ComposeParser.service(seed.dockerComposeFiles().stream()
-                .map(file -> directory.resolve(file.replace("${localWorkspaceFolder}", workspace)).normalize())
-                .toList(),
-            seed.service(), root, file -> read(builder, workspace, file));
-        service.ignored().forEach(what -> ignoring(plot, what));
+        ComposeService service = composeService(plot, builder, workspace, directory, seed).orElse(null);
+        if (service == null) {
+            return Optional.empty();
+        }
+        String name = seed.service();
+        ignoring(plot, "everything of the compose project but the image or build of service " + name);
+
+        ComposeService.Build build = service.build();
+        if (build != null && !build.isWithin(root)) {
+            ignoring(plot, "the build of compose service " + name
+                + " (its context is not a directory, or it reaches outside the workspace)");
+            build = null;
+        }
+        if (build == null && service.image() == null) {
+            log.warn("Compose service {} has nothing to run for plot {}; growing the default image", name, plot.id());
+            return Optional.empty();
+        }
 
         Path source = copyWorkspace(builder, workspace);
-        Path dockerfile = null;
-        if (service.build() != null) {
-            dockerfile = service.build().dockerfile();
-            if (service.build().inline() != null) {
+        Map<String, Object> replacement;
+        if (build == null) {
+            replacement = Map.of("image", service.image());
+        } else {
+            Path context = Path.of(build.context());
+            Path dockerfile = build.dockerfile(context);
+            if (build.dockerfileInline() != null) {
                 dockerfile = directory.resolve("orchard-inline.Dockerfile");
-                place(builder, source, root.relativize(dockerfile), service.build().inline());
+                place(builder, source, root.relativize(dockerfile), build.dockerfileInline());
             }
+            Map<String, Object> options = new LinkedHashMap<>();
+            options.put("context", relative(directory, context));
+            options.put("dockerfile", relative(directory, dockerfile));
+            if (build.target() != null) {
+                options.put("target", build.target());
+            }
+            if (!build.args().isEmpty()) {
+                options.put("args", build.args());
+            }
+            replacement = Map.of("build", options);
         }
-        place(builder, source, found.path(),
-            ComposeParser.singleContainerConfig(found.content(), service, directory, dockerfile));
-        return build(builder, workspace, source.toString(), source.resolve(found.path()).toString());
+        place(builder, source, found.path(), new DevcontainerParser().withoutCompose(found.content(), replacement));
+        return Optional.of(build(builder, workspace, source.toString(), source.resolve(found.path()).toString()));
+    }
+
+    /** The service as compose resolves it, over several files, {@code include} and {@code extends}. */
+    private Optional<ComposeService> composeService(PodPlot plot, CommandRunner builder, String workspace,
+                                                    Path directory, DevcontainerSeed seed)
+            throws IOException, InterruptedException {
+        if (seed.service() == null || seed.service().isBlank()) {
+            log.warn("devcontainer.json names no compose service for plot {}; growing the default image", plot.id());
+            return Optional.empty();
+        }
+        List<String> arguments = new ArrayList<>(List.of(seed.service()));
+        seed.dockerComposeFiles().forEach(file -> arguments.add(
+            directory.resolve(file.replace("${localWorkspaceFolder}", workspace)).normalize().toString()));
+        String output = runScript(builder, "compose.sh", null, SETUP_TIMEOUT_SECONDS,
+            arguments.toArray(String[]::new));
+        if (!output.startsWith("{")) {
+            log.warn("Compose rejects the project of plot {}; growing the default image: {}", plot.id(),
+                output.strip());
+            return Optional.empty();
+        }
+        Optional<ComposeService> service = ComposeService.read(output, seed.service());
+        if (service.isEmpty()) {
+            log.warn("The compose project of plot {} has no service {}; growing the default image", plot.id(),
+                seed.service());
+        }
+        return service;
+    }
+
+    private static String relative(Path from, Path to) {
+        String path = from.relativize(to).toString();
+        return path.isEmpty() ? "." : path;
     }
 
     private Optional<String> read(CommandRunner pod, String workspace, Path file) {

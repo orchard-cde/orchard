@@ -232,9 +232,8 @@ class KubernetesGroveE2ETest {
     @Timeout(value = 30, unit = TimeUnit.MINUTES)
     void aComposeServiceIsBuiltAsASingleContainer(CapturedOutput output) throws Exception {
         inGrove("compose", (groves, cluster, groveId, provider) -> {
-            assertThat(output.getAll()).as("trellis log: the rest of the project is named").contains(
-                "Ignoring compose service db",
-                "Ignoring compose keys of service app: volumes, command, depends_on");
+            assertThat(output.getAll()).as("trellis log: the rest of the project is left out").contains(
+                "Ignoring everything of the compose project but the image or build of service app");
             assertThat(pods(cluster, groveId)).as("one pod: no sidecar").hasSize(1);
             PodPlot plot = podPlot(groveId, PlotState.ROOTED);
             CommandRunner enter = provider.vine(plot).commands();

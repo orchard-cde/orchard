@@ -461,7 +461,7 @@ public class GroveService {
 
     /** Shared defaults for a synthesized seed when a repo ships no workspace config. */
     private static final String DEFAULT_SEED_NAME = "orchard-workspace";
-    private static final String DEFAULT_SEED_IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
+    private static final String DEFAULT_SEED_IMAGE = DevcontainerSeed.DEFAULT_IMAGE;
     private static final List<String> DEFAULT_SEED_PORTS = List.of("8080", "3000");
 
     private Seed discoverSeed(GroveProvider provider, Plot plot, SeedSpec spec) {

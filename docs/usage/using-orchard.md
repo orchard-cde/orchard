@@ -281,11 +281,11 @@ A feature's `entrypoint` runs when the grove pod starts, in its own subshell; on
 
 ### Compose devcontainers
 
-There is no compose engine. The grove is the one `service` devcontainer.json names, built from its `image` or `build` (`context`, `dockerfile`, `dockerfile_inline`, `target`, `args`) with the devcontainer's features and settings. The compose files are read in order, with `include`, `extends` and interpolation from the `.env` file beside the first of them.
+No compose service is run. The grove is the one `service` devcontainer.json names, built from its `image` or `build` (`context`, `dockerfile`, `dockerfile_inline`, `target`, `args`) with the devcontainer's features and settings. `docker compose config` in the build pod resolves the project (`include`, `extends`, overrides, profiles, interpolation from the project's `.env`), with an environment holding only `PATH` and `HOME`. Every service's `env_file` and `depends_on` are left out, so a missing file or service there does not matter.
 
-The other services, and everything else about the chosen one (`volumes`, `environment`, `command`, `ports` and so on), are ignored and named in the Trellis log, the first twenty of each kind. The workspace is at `workspaceFolder`, or `/workspaces/<plot id>` when that is unset. A service with neither `image` nor `build` fails the plant.
+The other services, and everything else about the chosen one (`volumes`, `environment`, `command`, `ports` and so on), are ignored, with one warning in the Trellis log. The workspace is at `workspaceFolder`, or `/workspaces/<plot id>` when that is unset.
 
-Compose and `extends` files are read only from inside the workspace, whether a path or a link leads out of it. A build context or Dockerfile whose path is outside the workspace is ignored; links in those two paths are not checked, and the build, in the build pod, gets what they lead to. A project that reads more than 50 files, chains more than 20 of them or of services, gives a file larger than 1 MiB or interpolates to more than 1 MiB of text fails the plant.
+A build whose context is not a directory in the workspace (a URL, for one), or whose Dockerfile is outside it, is not built: the service's `image` is used. Links in those two paths are not checked. The grove is built from `mcr.microsoft.com/devcontainers/base:ubuntu`, with none of devcontainer.json's settings, when compose rejects the project, its output exceeds 1 MiB, or the service has nothing left to build; the Trellis log says which.
 
 ### Devfile seeds
 
