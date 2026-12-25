@@ -3,8 +3,10 @@ package dev.orchard.nursery.kubernetes;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderConfiguration;
 import dev.orchard.nursery.ProviderConfigurationException;
+import dev.orchard.vine.KubernetesRetry;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -28,11 +30,15 @@ import java.util.Map;
  *                                 unpack pods may live; null for 3600
  * @param deleteTimeoutSeconds     for a deleted pod or claim to be gone; null for 120
  * @param closeDrainTimeoutSeconds for work in flight when the provider is closed; null for 600
+ * @param apiRetries               how many times an API call that may be made again is repeated; null for 5, 0 for never
+ * @param apiRetryDelayMillis      the wait before the first repeat, which each later one doubles; null for 100
+ * @param apiRetryTimeoutSeconds   no repeat's wait starts that would take a call past this; null for 8
  */
 public record KubernetesConfig(String namespace, String buildNamespace, String builderImage, String buildkitImage,
                                String pauseImage, String storageClass, Path kubeconfig, Integer readyTimeoutSeconds,
                                Integer setupTimeoutSeconds, Integer buildTimeoutSeconds,
-                               Integer deleteTimeoutSeconds, Integer closeDrainTimeoutSeconds)
+                               Integer deleteTimeoutSeconds, Integer closeDrainTimeoutSeconds, Integer apiRetries,
+                               Integer apiRetryDelayMillis, Integer apiRetryTimeoutSeconds)
     implements ProviderConfiguration<KubernetesGroveProvider> {
 
     static final String DEFAULT_BUILDER_IMAGE = "ubuntu:latest";
@@ -66,6 +72,21 @@ public record KubernetesConfig(String namespace, String buildNamespace, String b
         buildTimeoutSeconds = seconds("buildTimeoutSeconds", buildTimeoutSeconds, 3600);
         deleteTimeoutSeconds = seconds("deleteTimeoutSeconds", deleteTimeoutSeconds, 120);
         closeDrainTimeoutSeconds = seconds("closeDrainTimeoutSeconds", closeDrainTimeoutSeconds, 600);
+        if (apiRetries == null) {
+            apiRetries = KubernetesRetry.DEFAULT.retries();
+        } else if (apiRetries < 0) {
+            throw new ProviderConfigurationException(ProviderType.KUBERNETES.id(),
+                "'apiRetries' must not be negative, was " + apiRetries);
+        }
+        apiRetryDelayMillis = positive("apiRetryDelayMillis", apiRetryDelayMillis,
+            (int) KubernetesRetry.DEFAULT.firstDelay().toMillis(), "milliseconds");
+        apiRetryTimeoutSeconds = seconds("apiRetryTimeoutSeconds", apiRetryTimeoutSeconds,
+            (int) KubernetesRetry.DEFAULT.timeout().toSeconds());
+    }
+
+    KubernetesRetry retry() {
+        return new KubernetesRetry(apiRetries, Duration.ofMillis(apiRetryDelayMillis),
+            Duration.ofSeconds(apiRetryTimeoutSeconds));
     }
 
     private static String orDefault(String image, String fallback) {
@@ -73,12 +94,16 @@ public record KubernetesConfig(String namespace, String buildNamespace, String b
     }
 
     private static int seconds(String field, Integer value, int fallback) {
+        return positive(field, value, fallback, "seconds");
+    }
+
+    private static int positive(String field, Integer value, int fallback, String unit) {
         if (value == null) {
             return fallback;
         }
         if (value <= 0) {
             throw new ProviderConfigurationException(ProviderType.KUBERNETES.id(),
-                "'" + field + "' must be a positive number of seconds, was " + value);
+                "'" + field + "' must be a positive number of " + unit + ", was " + value);
         }
         return value;
     }

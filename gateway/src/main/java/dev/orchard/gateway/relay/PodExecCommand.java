@@ -3,6 +3,7 @@ package dev.orchard.gateway.relay;
 import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.vine.ContainerExec;
+import dev.orchard.vine.KubernetesRetry;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
 import io.kubernetes.client.openapi.ApiClient;
@@ -67,12 +68,14 @@ public class PodExecCommand extends ContainerExecCommand {
     private volatile String lost;
 
     private final Pod pod;
+    private final KubernetesRetry retry;
 
     PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command,
-                   Supplier<ApiClient> client) {
+                   Supplier<ApiClient> client, KubernetesRetry retry) {
         super(route, pod, mode, command, null);
         this.pod = pod;
         this.client = client;
+        this.retry = retry;
         byte[] random = new byte[16];
         RANDOM.nextBytes(random);
         this.nonce = HexFormat.of().formatHex(random);
@@ -90,7 +93,7 @@ public class PodExecCommand extends ContainerExecCommand {
         String term = env.getEnv().get(Environment.ENV_TERM);
         PodExec.Session started;
         try {
-            started = new PodExec(client.get(), new PodRef(pod.namespace(), pod.podName()))
+            started = new PodExec(client.get(), new PodRef(pod.namespace(), pod.podName()), retry)
                     .open(argv(term), true, term != null);
         } catch (IOException | RuntimeException e) {
             log.warn("Pod exec failed to start: {}", e.toString());

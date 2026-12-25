@@ -3,7 +3,6 @@ package dev.orchard.nursery.kubernetes;
 import com.google.gson.JsonParseException;
 import dev.orchard.core.model.PodPlot;
 import dev.orchard.vine.KubernetesClients;
-import dev.orchard.vine.KubernetesRetry;
 import dev.orchard.vine.PodCommandRunner;
 import dev.orchard.vine.PodExec;
 import dev.orchard.vine.PodRef;
@@ -60,7 +59,7 @@ class KubernetesCluster implements AutoCloseable {
 
     boolean canListPods(String namespace) {
         try {
-            KubernetesRetry.send(() -> api.listNamespacedPod(namespace).limit(1).execute(), true);
+            config.retry().send(() -> api.listNamespacedPod(namespace).limit(1).execute(), true);
             return true;
         } catch (ApiException | RuntimeException e) {
             log.debug("Cannot list pods in namespace {}", namespace, e);
@@ -73,7 +72,7 @@ class KubernetesCluster implements AutoCloseable {
     }
 
     PodExec exec(PodRef pod) {
-        return new PodExec(client, pod);
+        return new PodExec(client, pod, config.retry());
     }
 
     /** What the server has of this pod, or null. */
@@ -87,7 +86,7 @@ class KubernetesCluster implements AutoCloseable {
     }
 
     void createClaim(PodPlot plot, V1PersistentVolumeClaim claim) throws ApiException {
-        KubernetesRetry.send(() -> api.createNamespacedPersistentVolumeClaim(plot.namespace(), claim).execute(),
+        config.retry().send(() -> api.createNamespacedPersistentVolumeClaim(plot.namespace(), claim).execute(),
             false);
     }
 
@@ -96,7 +95,7 @@ class KubernetesCluster implements AutoCloseable {
             V1PersistentVolumeClaim claim = claim(plot);
             claim.getMetadata().putAnnotationsItem(annotation, value);
             try {
-                KubernetesRetry.send(() -> api.replaceNamespacedPersistentVolumeClaim(plot.podName(),
+                config.retry().send(() -> api.replaceNamespacedPersistentVolumeClaim(plot.podName(),
                     plot.namespace(), claim).execute(), false);
                 return;
             } catch (ApiException e) {
@@ -116,7 +115,7 @@ class KubernetesCluster implements AutoCloseable {
     /** Creates one of the plot's pods and waits until it is Ready. */
     void startPod(PodPlot plot, V1Pod manifest) throws ApiException, InterruptedException {
         PodRef ref = new PodRef(manifest.getMetadata().getNamespace(), manifest.getMetadata().getName());
-        KubernetesRetry.send(() -> api.createNamespacedPod(ref.namespace(), manifest).execute(), false);
+        config.retry().send(() -> api.createNamespacedPod(ref.namespace(), manifest).execute(), false);
         Duration timeout = Duration.ofSeconds(config.readyTimeoutSeconds());
         long deadline = System.nanoTime() + timeout.toNanos();
         while (true) {
@@ -209,9 +208,9 @@ class KubernetesCluster implements AutoCloseable {
     }
 
     /** What the repeatable {@code call} finds, or null when the server has no such object. */
-    private static <T> T orNull(Call<T> call) throws ApiException {
+    private <T> T orNull(Call<T> call) throws ApiException {
         try {
-            return KubernetesRetry.send(call::execute, true);
+            return config.retry().send(call::execute, true);
         } catch (ApiException e) {
             if (e.getCode() == 404) {
                 return null;
@@ -294,7 +293,7 @@ class KubernetesCluster implements AutoCloseable {
     private List<String> claimEvents(PodPlot plot) throws ApiException {
         var events = api.listNamespacedEvent(plot.namespace())
             .fieldSelector("involvedObject.kind=PersistentVolumeClaim,involvedObject.name=" + plot.podName());
-        return KubernetesRetry.send(events::execute, true).getItems().stream()
+        return config.retry().send(events::execute, true).getItems().stream()
             .map(e -> "volume " + e.getReason() + ": " + e.getMessage())
             .toList();
     }

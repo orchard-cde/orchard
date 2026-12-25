@@ -18,6 +18,10 @@ orchard:
       client-secret: ${GATEWAY_OAUTH2_CLIENT_SECRET:}
     trellis:
       base-url: ${GATEWAY_TRELLIS_BASE_URL:http://localhost:8080}
+    kubernetes:
+      api-retries: ${GATEWAY_KUBERNETES_API_RETRIES:5}
+      api-retry-delay: ${GATEWAY_KUBERNETES_API_RETRY_DELAY:100ms}
+      api-retry-timeout: ${GATEWAY_KUBERNETES_API_RETRY_TIMEOUT:8s}
 
 management:
   endpoints:

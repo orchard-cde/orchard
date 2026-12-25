@@ -3,14 +3,17 @@ package dev.orchard.nursery.kubernetes;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderConfigurationException;
 import dev.orchard.nursery.ProviderConfigurations;
+import dev.orchard.vine.KubernetesRetry;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 
 class KubernetesConfigTest {
 
@@ -28,6 +31,9 @@ class KubernetesConfigTest {
         map.put("buildTimeoutSeconds", "3");
         map.put("deleteTimeoutSeconds", "4");
         map.put("closeDrainTimeoutSeconds", "5");
+        map.put("apiRetries", "6");
+        map.put("apiRetryDelayMillis", "7");
+        map.put("apiRetryTimeoutSeconds", "8");
         return map;
     }
 
@@ -39,7 +45,26 @@ class KubernetesConfigTest {
     void bindsEveryField() {
         assertThat(bind(map())).isEqualTo(new KubernetesConfig(
             "groves", "builds", "registry.example.com/builder:1", "registry.example.com/buildkit:1",
-            "registry.example.com/pause:1", "fast", Path.of("/etc/orchard/kubeconfig"), 1, 2, 3, 4, 5));
+            "registry.example.com/pause:1", "fast", Path.of("/etc/orchard/kubeconfig"), 1, 2, 3, 4, 5, 6, 7, 8));
+    }
+
+    @Test
+    void apiRetrySettingsReachTheRetry() {
+        assertThat(bind(map()).retry())
+            .isEqualTo(new KubernetesRetry(6, Duration.ofMillis(7), Duration.ofSeconds(8)));
+        assertThat(bind(Map.of("namespace", "groves")).retry()).isEqualTo(KubernetesRetry.DEFAULT);
+    }
+
+    @Test
+    void apiRetriesMayBeZeroButNotNegative() {
+        Map<String, Object> map = map();
+        map.put("apiRetries", "0");
+        assertThat(bind(map).apiRetries()).isZero();
+
+        map.put("apiRetries", "-1");
+        assertThatThrownBy(() -> bind(map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("apiRetries");
     }
 
     @Test
@@ -66,7 +91,7 @@ class KubernetesConfigTest {
     void onlyNamespaceIsRequired() {
         assertThat(bind(Map.of("namespace", "groves")))
             .isEqualTo(new KubernetesConfig("groves", "groves-build", "ubuntu:latest", "moby/buildkit:rootless",
-                "registry.k8s.io/pause:3.10.1", null, null, 300, 900, 3600, 120, 600));
+                "registry.k8s.io/pause:3.10.1", null, null, 300, 900, 3600, 120, 600, 5, 100, 8));
     }
 
     @Test
@@ -100,7 +125,7 @@ class KubernetesConfigTest {
     @Test
     void aTimeoutThatIsNotAPositiveWholeNumberIsRejected() {
         for (String field : new String[] {"readyTimeoutSeconds", "setupTimeoutSeconds", "buildTimeoutSeconds",
-            "deleteTimeoutSeconds", "closeDrainTimeoutSeconds"}) {
+            "deleteTimeoutSeconds", "closeDrainTimeoutSeconds", "apiRetryDelayMillis", "apiRetryTimeoutSeconds"}) {
             for (String value : new String[] {"0", "-1", "5m", "1.5"}) {
                 Map<String, Object> map = map();
                 map.put(field, value);

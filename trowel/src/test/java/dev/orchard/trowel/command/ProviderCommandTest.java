@@ -247,7 +247,8 @@ class ProviderCommandTest {
             + "{\"namespace\":\"groves\",\"buildNamespace\":null,\"builderImage\":null,"
             + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
             + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
-            + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null}}");
+            + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null,\"apiRetries\":null,"
+            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null}}");
     }
 
     @Test
@@ -255,12 +256,14 @@ class ProviderCommandTest {
         int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves",
             "--buildkit-image", "buildkit:1", "--pause-image", "pause:1", "--ready-timeout-seconds", "1",
             "--setup-timeout-seconds", "2", "--build-timeout-seconds", "3", "--delete-timeout-seconds", "4",
-            "--close-drain-timeout-seconds", "5");
+            "--close-drain-timeout-seconds", "5", "--api-retries", "6", "--api-retry-delay-millis", "7",
+            "--api-retry-timeout-seconds", "8");
 
         assertThat(exit).isZero();
         assertThat(body.get()).contains("\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\"",
             "\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\",\"buildTimeoutSeconds\":\"3\","
-                + "\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\"");
+                + "\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\",\"apiRetries\":\"6\","
+                + "\"apiRetryDelayMillis\":\"7\",\"apiRetryTimeoutSeconds\":\"8\"");
     }
 
     @Test
@@ -269,13 +272,15 @@ class ProviderCommandTest {
 
         int exit = run("edit", "kubernetes", "lab", "--clear-buildkit-image", "--clear-pause-image",
             "--clear-ready-timeout-seconds", "--clear-setup-timeout-seconds", "--clear-build-timeout-seconds",
-            "--clear-delete-timeout-seconds", "--clear-close-drain-timeout-seconds", "--clear-kubeconfig");
+            "--clear-delete-timeout-seconds", "--clear-close-drain-timeout-seconds", "--clear-kubeconfig",
+            "--clear-api-retries", "--clear-api-retry-delay-millis", "--clear-api-retry-timeout-seconds");
 
         assertThat(exit).isZero();
         assertThat(body.get()).contains("\"builderImage\":\"builder:1\"", "\"storageClass\":\"fast\"",
             "\"kubeconfig\":null", "\"buildkitImage\":null", "\"pauseImage\":null",
             "\"readyTimeoutSeconds\":null", "\"setupTimeoutSeconds\":null", "\"buildTimeoutSeconds\":null",
-            "\"deleteTimeoutSeconds\":null", "\"closeDrainTimeoutSeconds\":null");
+            "\"deleteTimeoutSeconds\":null", "\"closeDrainTimeoutSeconds\":null", "\"apiRetries\":null",
+            "\"apiRetryDelayMillis\":null", "\"apiRetryTimeoutSeconds\":null");
     }
 
     @Test
@@ -288,7 +293,8 @@ class ProviderCommandTest {
             + "{\"namespace\":\"groves\",\"buildNamespace\":\"builds\",\"builderImage\":\"builder:1\","
             + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
             + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
-            + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null}}");
+            + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null,\"apiRetries\":null,"
+            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null}}");
     }
 
     private void storedKubernetes() {

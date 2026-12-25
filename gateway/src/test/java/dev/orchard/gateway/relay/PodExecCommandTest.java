@@ -3,6 +3,7 @@ package dev.orchard.gateway.relay;
 import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.vine.FakeExecServer;
+import dev.orchard.vine.KubernetesRetry;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;
 import org.apache.sshd.server.SignalListener;
@@ -519,7 +520,7 @@ class PodExecCommandTest {
     }
 
     private PodExecCommand command(GatewayRoute route, RelayCommand.Mode mode, String command) {
-        return new PodExecCommand(route, (Pod) route.details(), mode, command, server::client);
+        return new PodExecCommand(route, (Pod) route.details(), mode, command, server::client, KubernetesRetry.DEFAULT);
     }
 
     /** A null {@code stdin} is a client that has sent nothing and not closed. */

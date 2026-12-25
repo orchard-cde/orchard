@@ -36,7 +36,7 @@ class GrovePodSpecTest {
         PlotState.GERMINATING, Instant.now(), null, Path.of(WORKSPACE), new ContainerSpec(2, 2048), null,
         "groves", "grove-" + PLOT_ID, 20);
     private static final KubernetesConfig CONFIG = new KubernetesConfig("groves", null, "builder:1", "buildkit:1",
-        "pause:1", null, null, null, null, 1234, null, null);
+        "pause:1", null, null, null, null, 1234, null, null, null, null, null);
 
     private static PodDevcontainer devcontainer(String label, ImageConfig image, DevcontainerSeed seed) {
         return PodDevcontainer.resolve(label, image, seed, PLOT_ID.toString(), "/workspaces/" + PLOT_ID);

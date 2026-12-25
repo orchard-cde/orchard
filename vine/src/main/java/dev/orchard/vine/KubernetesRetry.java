@@ -12,16 +12,17 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Repeats a Kubernetes API call that may safely be made again. */
-public final class KubernetesRetry {
+/**
+ * Repeats a Kubernetes API call that may safely be made again.
+ *
+ * @param retries    how many times a call is repeated at most
+ * @param firstDelay the wait before the first repeat, which each later one doubles
+ * @param timeout    no wait starts that would take a call past this
+ */
+public record KubernetesRetry(int retries, Duration firstDelay, Duration timeout) {
 
-    private static final int RETRIES = 5;
-    private static final Duration FIRST_DELAY = Duration.ofMillis(100);
-    /** No wait starts that would take a call past this. */
-    private static final Duration BUDGET = Duration.ofSeconds(8);
-
-    private KubernetesRetry() {
-    }
+    public static final KubernetesRetry DEFAULT =
+        new KubernetesRetry(5, Duration.ofMillis(100), Duration.ofSeconds(8));
 
     /** A call to the API server. */
     @FunctionalInterface
@@ -35,7 +36,7 @@ public final class KubernetesRetry {
      * a create or an exec is not. A refusal is an {@link ApiException}, thrown or as the cause of what is.
      */
     @SuppressWarnings("unchecked") // only the call's own exceptions, or unchecked ones, can reach the catch
-    public static <T, E extends Exception> T send(Call<T, E> call, boolean repeatable) throws E {
+    public <T, E extends Exception> T send(Call<T, E> call, boolean repeatable) throws E {
         AtomicReference<ApiException> last = new AtomicReference<>();
         RetryPolicy policy = RetryPolicy.builder()
             .predicate(failure -> {
@@ -45,7 +46,7 @@ public final class KubernetesRetry {
                 return refusal != null && worthRepeating(refusal, repeatable);
             })
             .backOff(() -> backOff(last))
-            .timeout(BUDGET)
+            .timeout(timeout)
             .build();
         try {
             return new RetryTemplate(policy).execute(call::execute);
@@ -67,13 +68,13 @@ public final class KubernetesRetry {
     }
 
     /** Doubling, but no less than the server asks for in {@code Retry-After} seconds. */
-    private static BackOffExecution backOff(AtomicReference<ApiException> last) {
+    private BackOffExecution backOff(AtomicReference<ApiException> last) {
         int[] retry = {0};
         return () -> {
-            if (retry[0] == RETRIES) {
+            if (retry[0] == retries) {
                 return BackOffExecution.STOP;
             }
-            long delay = FIRST_DELAY.toMillis() << retry[0]++;
+            long delay = firstDelay.toMillis() << retry[0]++;
             var headers = last.get().getResponseHeaders();
             List<String> asked = headers == null ? null : headers.get("Retry-After");
             return asked != null && asked.getFirst().matches("\\d{1,9}")

@@ -1,5 +1,6 @@
 package dev.orchard.gateway.config;
 
+import dev.orchard.vine.KubernetesRetry;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.nio.file.Path;
@@ -16,6 +17,7 @@ public class GatewayProperties {
     private final Fence fence = new Fence();
     private final OAuth2 oauth2 = new OAuth2();
     private final Trellis trellis = new Trellis();
+    private final Kubernetes kubernetes = new Kubernetes();
 
     public static class Fence {
         private String issuerUri = "http://localhost:7779";
@@ -30,6 +32,20 @@ public class GatewayProperties {
         public void setClientId(String clientId) { this.clientId = clientId; }
         public String getClientSecret() { return clientSecret; }
         public void setClientSecret(String clientSecret) { this.clientSecret = clientSecret; }
+    }
+
+    /** How Kubernetes API calls that may be made again are repeated. */
+    public static class Kubernetes {
+        private int apiRetries = KubernetesRetry.DEFAULT.retries();
+        private Duration apiRetryDelay = KubernetesRetry.DEFAULT.firstDelay();
+        private Duration apiRetryTimeout = KubernetesRetry.DEFAULT.timeout();
+        public int getApiRetries() { return apiRetries; }
+        public void setApiRetries(int apiRetries) { this.apiRetries = apiRetries; }
+        public Duration getApiRetryDelay() { return apiRetryDelay; }
+        public void setApiRetryDelay(Duration apiRetryDelay) { this.apiRetryDelay = apiRetryDelay; }
+        public Duration getApiRetryTimeout() { return apiRetryTimeout; }
+        public void setApiRetryTimeout(Duration apiRetryTimeout) { this.apiRetryTimeout = apiRetryTimeout; }
+        public KubernetesRetry retry() { return new KubernetesRetry(apiRetries, apiRetryDelay, apiRetryTimeout); }
     }
 
     public static class Trellis {
@@ -49,4 +65,5 @@ public class GatewayProperties {
     public Fence getFence() { return fence; }
     public OAuth2 getOauth2() { return oauth2; }
     public Trellis getTrellis() { return trellis; }
+    public Kubernetes getKubernetes() { return kubernetes; }
 }

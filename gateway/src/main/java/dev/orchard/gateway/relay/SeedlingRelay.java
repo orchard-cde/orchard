@@ -184,7 +184,8 @@ public class SeedlingRelay {
         return switch (route.details()) {
             case Vm _ -> new RelayCommand(this, mode, argument);
             case Container container -> new ContainerExecCommand(route, container, mode, argument, launcher);
-            case Pod pod -> new PodExecCommand(route, pod, mode, argument, this::kubernetes);
+            case Pod pod -> new PodExecCommand(route, pod, mode, argument, this::kubernetes,
+                properties.getKubernetes().retry());
         };
     }
 }

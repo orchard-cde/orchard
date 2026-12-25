@@ -65,7 +65,7 @@ class PodCommandRunnerTest {
         server.onStdinClosed = socket -> onStdinClosed.accept(socket);
         server.start(this::respond);
         client = KubernetesClients.create(server.kubeconfig(home));
-        exec = new PodExec(client, new PodRef("ns", "grove"));
+        exec = new PodExec(client, new PodRef("ns", "grove"), KubernetesRetry.DEFAULT);
         runner = new PodCommandRunner(exec);
     }
 

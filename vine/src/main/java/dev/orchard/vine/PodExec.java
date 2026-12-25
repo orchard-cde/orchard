@@ -49,9 +49,12 @@ public final class PodExec {
     private final ApiClient client;
     private final PodRef pod;
 
-    public PodExec(ApiClient client, PodRef pod) {
+    private final KubernetesRetry retry;
+
+    public PodExec(ApiClient client, PodRef pod, KubernetesRetry retry) {
         this.client = client;
         this.pod = pod;
+        this.retry = retry;
     }
 
     /**
@@ -98,7 +101,7 @@ public final class PodExec {
      */
     public Session open(List<String> argv, boolean stdin, boolean tty) throws IOException {
         // Never repeatable: an exec starts a process. A throttled one was not acted on.
-        return KubernetesRetry.send(() -> attempt(argv, stdin, tty), false);
+        return retry.send(() -> attempt(argv, stdin, tty), false);
     }
 
     private Session attempt(List<String> argv, boolean stdin, boolean tty) throws IOException {

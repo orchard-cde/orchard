@@ -415,6 +415,18 @@ abstract class ProviderOptions {
                 + "released; omitted on add uses 600")
         Integer closeDrainTimeoutSeconds;
 
+        @CommandLine.Option(names = "--api-retries",
+            description = "Repeats of a Kubernetes API call that may be made again, 0 for none; omitted on add uses 5")
+        Integer apiRetries;
+
+        @CommandLine.Option(names = "--api-retry-delay-millis",
+            description = "Wait before the first repeat, doubled for each later one; omitted on add uses 100")
+        Integer apiRetryDelayMillis;
+
+        @CommandLine.Option(names = "--api-retry-timeout-seconds",
+            description = "No repeat's wait starts that would take a call past this; omitted on add uses 8")
+        Integer apiRetryTimeoutSeconds;
+
         @CommandLine.Option(names = "--storage-class",
             description = "StorageClass of grove volumes; omitted on add uses the cluster default")
         String storageClass;
@@ -438,6 +450,9 @@ abstract class ProviderOptions {
             f.nullable("buildTimeoutSeconds", buildTimeoutSeconds);
             f.nullable("deleteTimeoutSeconds", deleteTimeoutSeconds);
             f.nullable("closeDrainTimeoutSeconds", closeDrainTimeoutSeconds);
+            f.nullable("apiRetries", apiRetries);
+            f.nullable("apiRetryDelayMillis", apiRetryDelayMillis);
+            f.nullable("apiRetryTimeoutSeconds", apiRetryTimeoutSeconds);
         }
     }
 }

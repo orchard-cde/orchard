@@ -297,7 +297,7 @@ class KubernetesClientsTest {
             server.enqueue(new MockResponse.Builder().code(503).headersDelay(3, TimeUnit.SECONDS).build());
         }
 
-        assertThatThrownBy(() -> KubernetesRetry.send(() -> api.readNamespacedPod("p", "ns").execute(), true))
+        assertThatThrownBy(() -> KubernetesRetry.DEFAULT.send(() -> api.readNamespacedPod("p", "ns").execute(), true))
             .isInstanceOf(ApiException.class);
 
         assertThat(server.getRequestCount()).isEqualTo(3);
