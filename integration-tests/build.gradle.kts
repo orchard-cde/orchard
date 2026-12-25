@@ -18,6 +18,7 @@ dependencies {
     "integrationTestRuntimeOnly"("com.h2database:h2")
 
     "integrationTestImplementation"("info.picocli:picocli:4.7.7")
+    "integrationTestImplementation"("io.micrometer:micrometer-core")
     "integrationTestImplementation"("org.assertj:assertj-core:3.27.7")
     "integrationTestImplementation"("org.awaitility:awaitility:4.4.1")
     "integrationTestImplementation"(platform("org.junit:junit-bom:6.1.3"))
@@ -42,6 +43,8 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":nursery"))
     implementation(project(":fence"))
+    // After trellis: both ship an application.yml, and the first on the classpath wins.
+    implementation(project(":woodshed"))
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
 }
 
