@@ -4,6 +4,7 @@ import dev.orchard.api.dto.GroveResponse;
 import dev.orchard.api.dto.ProviderInstanceResponse;
 import dev.orchard.trellis.OrchardApplication;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -46,6 +47,9 @@ class WoodshedGroveE2ETest {
         /etc/docker/certs.d/ghcr.io/hosts.toml
         /etc/docker/certs.d/mcr.microsoft.com/hosts.toml""";
     private static final long LAYERS = 100_000_000;
+    // Its own range, so a suite running on {@link E2ETestConstants}'s cannot take a port from under it.
+    private static final int SSH_PORT_RANGE_START = 49300;
+    private static final int SSH_PORT_RANGE_END = 49399;
 
     // Its own directory: /tmp/orchard-e2e is shared with any other suite running on this machine.
     private static Path vmStorage;
@@ -57,6 +61,7 @@ class WoodshedGroveE2ETest {
     Path directory;
 
     private GroveClient groves;
+    private ProviderInstanceResponse original;
 
     @BeforeAll
     static void createVmStorage() throws IOException {
@@ -66,6 +71,12 @@ class WoodshedGroveE2ETest {
     @BeforeEach
     void connect() {
         groves = new GroveClient("http://localhost:" + port);
+        original = groves.provider("qemu-local");
+    }
+
+    @AfterEach
+    void restoreProvider() {
+        groves.updateProvider(original, original.config());
     }
 
     @AfterAll
@@ -141,18 +152,23 @@ class WoodshedGroveE2ETest {
         }
     }
 
-    /** daemon.json shows the Woodshed cloud-init ran; the absent hosts.toml shows its boot check did too. */
+    /**
+     * The absent hosts.toml is the control, not FLOURISHING: a grove with a stopped Woodshed flourishes
+     * without the boot check too, because Docker falls back on a refused connection. daemon.json shows
+     * that the Woodshed cloud-init ran, so the file was written before it was removed.
+     */
     private void assertMirrorDropped(int sshPort) throws Exception {
         assertThat(runOnSeedling(sshPort, "cat /etc/docker/daemon.json")).contains("containerd-snapshotter");
         assertThat(hostsToml(sshPort)).as("hosts.toml after the boot check").isEmpty();
     }
 
     private void useWoodshed(String url) {
-        ProviderInstanceResponse qemu = groves.provider("qemu-local");
-        Map<String, Object> config = QemuInstanceConfig.e2e(qemu.config());
+        Map<String, Object> config = QemuInstanceConfig.e2e(original.config());
         config.put("vmStoragePath", vmStorage.toString());
+        config.put("sshPortRangeStart", String.valueOf(SSH_PORT_RANGE_START));
+        config.put("sshPortRangeEnd", String.valueOf(SSH_PORT_RANGE_END));
         config.put("woodshedUrl", url);
-        groves.updateProvider(qemu, config);
+        groves.updateProvider(original, config);
     }
 
     private interface GuestCheck {
@@ -162,19 +178,37 @@ class WoodshedGroveE2ETest {
     private void inGrove(String label, GuestCheck check) throws Exception {
         long start = System.nanoTime();
         UUID groveId = groves.plant();
+        Throwable failure = null;
         try {
-            GroveResponse grove = groves.awaitFlourishing(groveId, label);
+            GroveResponse grove = groves.awaitRooted(groveId, label);
             log("%s: FLOURISHING after %d s", label, Duration.ofNanos(System.nanoTime() - start).toSeconds());
             assertThat(grove.fruits()).as("%s: fruits", label).isNotEmpty();
             assertThat(grove.fruits().getFirst().state()).as("%s: fruit state", label).isEqualTo("RIPE");
             int sshPort = grove.plot().sshPort();
+            assertThat(sshPort).as("%s: ssh port", label).isBetween(SSH_PORT_RANGE_START, SSH_PORT_RANGE_END);
             log("%s: guest: %s", label, runOnSeedling(sshPort, "cloud-init status --long 2>&1; "
                 + "find /etc/docker/certs.d -name hosts.toml 2>/dev/null; "
                 + "echo \"mirror fallbacks in dockerd journal: "
                 + "$(sudo journalctl -u docker | grep -c 'trying next host')\"; true"));
+            log("%s: ssh port %d", label, sshPort);
             check.run(sshPort);
+        } catch (Throwable t) {
+            failure = t;
+            throw t;
         } finally {
+            clear(groveId, failure);
+        }
+    }
+
+    /** A teardown failure must not replace the failure that led to it. */
+    private void clear(UUID groveId, Throwable failure) {
+        try {
             groves.clearAndAwaitCleared(groveId);
+        } catch (RuntimeException | Error e) {
+            if (failure == null) {
+                throw e;
+            }
+            failure.addSuppressed(e);
         }
     }
 

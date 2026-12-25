@@ -3,12 +3,11 @@ package dev.orchard.e2e;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.orchard.nursery.qemu.WoodshedMirrorFiles;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.testcontainers.DockerClientFactory;
 import org.testcontainers.Testcontainers;
 import org.testcontainers.containers.Container.ExecResult;
 import org.testcontainers.containers.GenericContainer;
@@ -33,28 +32,22 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * A real Docker engine (privileged dind) configured with the files cloud-init writes, pulling through
  * Woodshed or through a broken mirror.
  */
+@ExtendWith(DockerEnginePrerequisiteExtension.class)
 class WoodshedDockerPullIT {
 
     private static final String IMAGE = "alpine:3.20";
     private static final String HOST = "host.testcontainers.internal";
     private static final int LAYER_SIZE = 100_000;
 
-    private enum Fault { STOPPED, ERROR_500, ABORT_THEN_500 }
+    private enum Fault { ERROR_500, ABORT_THEN_500 }
 
     @TempDir
     Path directory;
-
-    @BeforeAll
-    static void requireEngine() {
-        assumeTrue(Boolean.getBoolean(ContainerPrerequisiteExtension.REQUIRE_CONTAINER_PROPERTY)
-            || DockerClientFactory.instance().isDockerAvailable(), "no container engine");
-    }
 
     @Test
     void multiArchImage_pullsThroughWoodshed() throws Exception {
@@ -63,27 +56,35 @@ class WoodshedDockerPullIT {
 
             assertPulls(docker);
 
-            assertThat(woodshed.bytesServed()).isPositive();
+            // Manifests alone count as bytes served, and Docker would fetch the layers upstream on its own.
+            assertThat(woodshed.accessLog()).as("a layer came through Woodshed")
+                .anyMatch(line -> line.contains("/v2/library/alpine/blobs/") && line.contains(" 200 "));
+        }
+    }
+
+    /**
+     * The mirror is a port inside the engine's container with no listener. A closed host port would not
+     * do: the Testcontainers tunnel to the host accepts the connection before dropping it.
+     */
+    @Test
+    void stoppedMirror_pullStillSucceeds() throws Exception {
+        try (var docker = docker("http://127.0.0.1:1")) {
+            assertPulls(docker);
+
+            assertThat(docker.getLogs()).as("the engine was refused by the mirror")
+                .contains("trying next host").contains("connection refused");
         }
     }
 
     @ParameterizedTest
     @EnumSource(Fault.class)
     void brokenMirror_pullStillSucceeds(Fault fault) throws Exception {
-        try (var woodshed = WoodshedServer.start(directory); var mirror = new FaultyMirror(woodshed.port(), fault)) {
-            int port = mirror.port();
-            if (fault == Fault.STOPPED) {
-                mirror.close();
-            }
-            try (var docker = dockerMirroring(port)) {
-                assertPulls(docker);
+        try (var woodshed = WoodshedServer.start(directory);
+             var mirror = new FaultyMirror(woodshed.port(), fault);
+             var docker = dockerMirroring(mirror.port())) {
+            assertPulls(docker);
 
-                if (fault == Fault.STOPPED) {
-                    assertThat(docker.getLogs()).as("the engine tried the mirror").contains("trying next host");
-                } else {
-                    assertThat(mirror.faults).as("the fault was actually injected").hasPositiveValue();
-                }
-            }
+            assertThat(mirror.faults).as("the fault was actually injected").hasPositiveValue();
         }
     }
 
@@ -110,13 +111,18 @@ class WoodshedDockerPullIT {
 
     private static GenericContainer<?> dockerMirroring(int hostPort) {
         Testcontainers.exposeHostPorts(hostPort);
+        return docker("http://" + HOST + ":" + hostPort);
+    }
+
+    /** A dind engine that mirrors docker.io through {@code mirrorUrl}, as seen from inside its container. */
+    private static GenericContainer<?> docker(String mirrorUrl) {
         var docker = new GenericContainer<>("docker:29-dind")
             .withPrivilegedMode(true)
             .withEnv("DOCKER_TLS_CERTDIR", "")
             .withAccessToHost(true)
             .waitingFor(Wait.forSuccessfulCommand("docker info").withStartupTimeout(Duration.ofMinutes(2)));
         Map<String, List<Map<String, String>>> cloudInit =
-            new Yaml().load(WoodshedMirrorFiles.writeFiles("http://" + HOST + ":" + hostPort, "docker.io"));
+            new Yaml().load(WoodshedMirrorFiles.writeFiles(mirrorUrl, "docker.io"));
         for (Map<String, String> file : cloudInit.get("write_files")) {
             docker.withCopyToContainer(Transferable.of(file.get("content")), file.get("path"));
         }
