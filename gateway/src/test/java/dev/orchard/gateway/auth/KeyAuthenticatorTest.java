@@ -3,7 +3,7 @@ package dev.orchard.gateway.auth;
 import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.core.model.SshPublicKey;
 import dev.orchard.gateway.api.GatewayKey;
-import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.api.TrellisApiClient;
 import dev.orchard.gateway.service.GroveResolver;
 import org.apache.sshd.common.config.keys.PublicKeyEntry;

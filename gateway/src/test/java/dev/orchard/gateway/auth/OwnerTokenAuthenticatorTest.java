@@ -8,7 +8,7 @@ import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import dev.orchard.core.model.RouteConnectionDetails.Vm;
-import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.api.TrellisApiClient;
 import org.apache.sshd.server.session.ServerSession;
 import org.junit.jupiter.api.Test;

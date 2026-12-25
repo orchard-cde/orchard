@@ -1,11 +1,11 @@
 package dev.orchard.api.service;
 
-import dev.orchard.api.dto.GatewayGroveResponse;
 import dev.orchard.api.dto.GatewayKeyResponse;
 import dev.orchard.trellis.config.GatewayAddress;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.Cultivator;
 import dev.orchard.core.model.Fruit;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.core.model.RouteConnectionDetails;
 import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.core.model.Grove;
@@ -45,7 +45,7 @@ public class GatewayGroveService {
     }
 
     /** Returns the route for a grove that is routable, if any. */
-    public Optional<GatewayGroveResponse> resolveRoute(UUID groveId) {
+    public Optional<GatewayRoute> resolveRoute(UUID groveId) {
         return groveService.getGrove(groveId).flatMap(this::route);
     }
 
@@ -89,8 +89,8 @@ public class GatewayGroveService {
      * Returns the route only when the grove is routable AND owned by the
      * cultivator identified by {@code email}.
      */
-    public Optional<GatewayGroveResponse> authorizeOwner(UUID groveId, String email) {
-        Optional<GatewayGroveResponse> route = resolveRoute(groveId);
+    public Optional<GatewayRoute> authorizeOwner(UUID groveId, String email) {
+        Optional<GatewayRoute> route = resolveRoute(groveId);
         if (route.isEmpty()) {
             return Optional.empty();
         }
@@ -105,7 +105,7 @@ public class GatewayGroveService {
         return route(grove).isPresent();
     }
 
-    private Optional<GatewayGroveResponse> route(Grove grove) {
+    private Optional<GatewayRoute> route(Grove grove) {
         if (grove.state() != GroveState.FLOURISHING) {
             return Optional.empty();
         }
@@ -115,7 +115,7 @@ public class GatewayGroveService {
         return grove.sshReachableVm().map(vm -> response(grove, new Vm(vm.host(), vm.sshPort())));
     }
 
-    private Optional<GatewayGroveResponse> containerRoute(Grove grove, ContainerPlot container) {
+    private Optional<GatewayRoute> containerRoute(Grove grove, ContainerPlot container) {
         Fruit fruit = grove.primaryFruit();
         if (container.state() != PlotState.ROOTED || fruit == null
             || fruit.state() != FruitState.RIPE || fruit.containerId() == null) {
@@ -124,7 +124,7 @@ public class GatewayGroveService {
         return Optional.of(response(grove, registry.provider(container.providerId()).route(container, fruit)));
     }
 
-    private static GatewayGroveResponse response(Grove grove, RouteConnectionDetails details) {
-        return new GatewayGroveResponse(grove.id(), grove.cultivatorId(), grove.state().name(), details);
+    private static GatewayRoute response(Grove grove, RouteConnectionDetails details) {
+        return new GatewayRoute(grove.id(), grove.cultivatorId(), grove.state().name(), details);
     }
 }

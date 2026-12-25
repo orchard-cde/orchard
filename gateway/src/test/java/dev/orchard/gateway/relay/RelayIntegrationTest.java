@@ -370,8 +370,8 @@ class RelayIntegrationTest {
             sendJson(exchange, 200, body);
         });
 
-        String groveJson = ("{\"groveId\":\"%s\",\"cultivatorId\":\"%s\",\"kind\":\"vm\",\"host\":\"127.0.0.1\","
-                + "\"sshPort\":%d,\"state\":\"FLOURISHING\"}")
+        String groveJson = ("{\"groveId\":\"%s\",\"cultivatorId\":\"%s\",\"state\":\"FLOURISHING\","
+                + "\"details\":{\"kind\":\"vm\",\"host\":\"127.0.0.1\",\"sshPort\":%d}}")
                 .formatted(groveId, cultivatorId, sshPort);
         server.createContext("/api/gateway/groves/" + groveId, exchange -> {
             exchange.getRequestBody().readAllBytes();

@@ -1,7 +1,7 @@
 package dev.orchard.gateway.relay;
 
 import dev.orchard.core.model.ContainerRuntime;
-import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.core.model.RouteConnectionDetails.ExecTarget;
 import dev.orchard.vine.ContainerCommandRunner;

@@ -1,6 +1,6 @@
 package dev.orchard.gateway.auth;
 
-import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.api.TrellisApiClient;
 import org.apache.sshd.server.auth.password.PasswordAuthenticator;
 import org.apache.sshd.server.session.ServerSession;

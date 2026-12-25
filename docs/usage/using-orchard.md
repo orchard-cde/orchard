@@ -311,7 +311,7 @@ While the node itself is unreachable, the pod cannot be confirmed gone: stop fai
 
 ### SSH into a Kubernetes grove
 
-The gateway runs commands in the grove's pod over the Kubernetes exec API, as the devcontainer's user in the workspace folder, with a PTY that follows the window size when the client asks for one. It does not use the provider instance's `kubeconfig`: it has its own configuration, the in-cluster ServiceAccount or else its environment's kubeconfig. It therefore serves one cluster, and SSH reaches only groves in that cluster. Its identity needs `get` and `create` on `pods/exec` in the grove namespace.
+The gateway runs commands in the grove's pod over the Kubernetes exec API, as the devcontainer's user in the workspace folder, with a PTY that follows the window size when the client asks for one. It does not use the provider instance's `kubeconfig`: it has its own configuration, the in-cluster ServiceAccount or else its environment's kubeconfig. It therefore serves one cluster, and SSH reaches only groves in that cluster. The route trellis sends the gateway changed format after 0.8.0, so upgrade the two together. Its identity needs `get` and `create` on `pods/exec` in the grove namespace.
 
 Limits:
 

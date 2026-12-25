@@ -4,7 +4,7 @@ import dev.orchard.core.model.RouteConnectionDetails.Vm;
 import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.ContainerRuntime;
-import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import org.apache.sshd.client.channel.ChannelDirectTcpip;
 import org.apache.sshd.client.future.OpenFuture;

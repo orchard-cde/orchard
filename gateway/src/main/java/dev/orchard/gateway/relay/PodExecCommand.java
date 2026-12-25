@@ -1,6 +1,6 @@
 package dev.orchard.gateway.relay;
 
-import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.vine.ContainerExec;
 import dev.orchard.vine.PodExec;
