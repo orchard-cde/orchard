@@ -175,7 +175,7 @@ class PausedClientTest {
         CommandFactory commands = switch (relayed) {
             case POD -> {
                 FakeExecServer cluster = cluster();
-                yield (channel, command) -> new PodExecCommand(route, (Pod) route.details(), RelayCommand.Mode.EXEC, command, cluster.client()) {
+                yield (channel, command) -> new PodExecCommand(route, (Pod) route.details(), RelayCommand.Mode.EXEC, command, cluster::client) {
                     @Override
                     public void run() {
                         super.run();

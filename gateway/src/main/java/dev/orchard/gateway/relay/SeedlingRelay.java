@@ -16,7 +16,6 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.AttributeRepository;
 import org.apache.sshd.common.config.keys.loader.openssh.OpenSSHKeyPairResourceParser;
 import org.apache.sshd.server.channel.ChannelSession;
-import org.apache.sshd.server.command.AbstractCommandSupport;
 import org.apache.sshd.server.command.Command;
 import org.apache.sshd.server.command.CommandFactory;
 import org.apache.sshd.server.session.ServerSession;
@@ -28,7 +27,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -186,29 +184,7 @@ public class SeedlingRelay {
         return switch (route.details()) {
             case Vm _ -> new RelayCommand(this, mode, argument);
             case Container container -> new ContainerExecCommand(route, container, mode, argument, launcher);
-            case Pod pod -> podCommand(route, pod, mode, argument);
+            case Pod pod -> new PodExecCommand(route, pod, mode, argument, this::kubernetes);
         };
-    }
-
-    /** A gateway with no usable cluster configuration refuses the channel, and serves other routes. */
-    private Command podCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String argument) {
-        try {
-            return new PodExecCommand(route, pod, mode, argument, kubernetes());
-        } catch (RuntimeException e) {
-            log.warn("Pod exec failed to start: {}", e.toString());
-            return new AbstractCommandSupport(argument, null) {
-                @Override
-                public void run() {
-                    try {
-                        getErrorStream().write(("failed to start the shell: " + e.getMessage() + "\n")
-                                .getBytes(StandardCharsets.UTF_8));
-                        getErrorStream().flush();
-                    } catch (IOException unwritable) {
-                        log.debug("Could not write to stderr: {}", unwritable.toString());
-                    }
-                    onExit(255);
-                }
-            };
-        }
     }
 }

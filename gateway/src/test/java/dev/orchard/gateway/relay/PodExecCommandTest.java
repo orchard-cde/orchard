@@ -519,7 +519,7 @@ class PodExecCommandTest {
     }
 
     private PodExecCommand command(GatewayRoute route, RelayCommand.Mode mode, String command) {
-        return new PodExecCommand(route, (Pod) route.details(), mode, command, server.client());
+        return new PodExecCommand(route, (Pod) route.details(), mode, command, server::client);
     }
 
     /** A null {@code stdin} is a client that has sent nothing and not closed. */

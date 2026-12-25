@@ -20,6 +20,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Supplier;
 
 /**
  * Shell/exec channel for a pod grove: runs {@link ContainerExec#ENTER} in the pod over the
@@ -54,7 +55,8 @@ public class PodExecCommand extends ContainerExecCommand {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final ApiClient client;
+    /** Asked when the command runs; a gateway with no usable cluster configuration fails there. */
+    private final Supplier<ApiClient> client;
     /** Makes this session's end marker one that the command's output does not hold by chance. */
     private final String nonce;
 
@@ -66,7 +68,8 @@ public class PodExecCommand extends ContainerExecCommand {
 
     private final Pod pod;
 
-    PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command, ApiClient client) {
+    PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command,
+                   Supplier<ApiClient> client) {
         super(route, pod, mode, command, null);
         this.pod = pod;
         this.client = client;
@@ -87,7 +90,7 @@ public class PodExecCommand extends ContainerExecCommand {
         String term = env.getEnv().get(Environment.ENV_TERM);
         PodExec.Session started;
         try {
-            started = new PodExec(client, new PodRef(pod.namespace(), pod.podName()))
+            started = new PodExec(client.get(), new PodRef(pod.namespace(), pod.podName()))
                     .open(argv(term), true, term != null);
         } catch (IOException | RuntimeException e) {
             log.warn("Pod exec failed to start: {}", e.toString());
