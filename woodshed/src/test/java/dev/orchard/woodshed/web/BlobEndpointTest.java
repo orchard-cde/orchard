@@ -14,12 +14,15 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -41,6 +44,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Clock;
 import java.time.Duration;
@@ -61,6 +65,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assumptions.assumeThat;
 
 @Timeout(60)
+@ExtendWith(OutputCaptureExtension.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "orchard.woodshed.idle-read-timeout=5s")
 class BlobEndpointTest {
@@ -503,12 +508,26 @@ class BlobEndpointTest {
                 Reply.ok(blob.bytes));
 
         var limited = get(blob.url("library/a"));
-        assertThat(limited.statusCode()).isEqualTo(429);
+        // containerd retries a 429 on the same host at once, several times over.
+        assertThat(limited.statusCode()).isEqualTo(503);
         assertThat(limited.headers().firstValue("Retry-After")).contains("7");
         var missing = get(blob.url("library/a"));
         assertThat(missing.statusCode()).isEqualTo(404);
         assertThat(new String(missing.body(), StandardCharsets.UTF_8)).contains("BLOB_UNKNOWN");
         assertThat(get(blob.url("library/a")).body()).isEqualTo(blob.bytes);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"head", "range", "proxy"})
+    void upstream429_is503_howeverTheBlobIsAsked(String how) throws Exception {
+        Blob blob = blob("limited-" + how, SIZE);
+        REGISTRY.stub(blob.path("library/a"), Reply.status(429));
+        store.usableSpace = how.equals("proxy") ? 0 : 100 * GIB;
+
+        var response = how.equals("head") ? head(blob.url("library/a"))
+                : get(blob.url("library/a"), how.equals("range") ? "bytes=10-" : "none");
+
+        assertThat(response.statusCode()).isEqualTo(503);
     }
 
     @Test
@@ -622,22 +641,27 @@ class BlobEndpointTest {
     }
 
     @Test
-    void rottenBlobThatCannotBeDeleted_stillOpensTheWindow() throws Exception {
+    void rottenBlobThatCannotBeDeleted_isNotServed() throws Exception {
         Blob blob = blob("undeletable", SIZE);
         REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes));
         get(blob.url("library/a"));
-        byte[] rotten = blob.bytes.clone();
-        rotten[0] ^= 1;
-        Files.write(stored(blob), rotten);
+        rot(blob);
+        byte[] rotten = Files.readAllBytes(stored(blob));
         Path directory = stored(blob).getParent();
         var permissions = Files.getPosixFilePermissions(directory);
         Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("r-xr-xr-x"));
         try {
             assumeThat(Files.isWritable(directory)).isFalse();
 
-            assertTruncated(blob.url("library/a"), SIZE);
-
-            assertThat(get(blob.url("library/a")).statusCode()).isEqualTo(500);
+            for (int i = 0; i < 2; i++) {
+                var response = get(blob.url("library/a"));
+                assertThat(response.statusCode()).isEqualTo(200);
+                assertThat(response.body()).isEqualTo(blob.bytes);
+            }
+            get(blob.url("library/a"), "bytes=0-9");
+            assertThat(REGISTRY.headerValues(blob.path("library/a"), "Range")).last().isEqualTo("bytes=0-9");
+            assertThat(REGISTRY.requests(blob.path("library/a"))).hasSize(4);
+            assertThat(stored(blob)).hasBinaryContent(rotten);
         } finally {
             Files.setPosixFilePermissions(directory, permissions);
             Files.delete(stored(blob));
@@ -751,6 +775,10 @@ class BlobEndpointTest {
         assertThat(get(blob.url("library/a")).body()).isEqualTo(blob.bytes);
         assertNothingStored(blob);
         assertThat(REGISTRY.requests(blob.path("library/a"))).hasSize(2);
+
+        clock.advance(Duration.ofHours(1));
+        assertThat(get(blob.url("library/a")).body()).isEqualTo(blob.bytes);
+        assertStored(blob);
     }
 
     @Test
@@ -764,25 +792,106 @@ class BlobEndpointTest {
         assertNothingStored(blob);
         // It could not be written, so from now on it is proxied.
         store.failCommit = false;
+        clock.advance(Duration.ofMinutes(59));
         assertThat(get(blob.url("library/a")).body()).isEqualTo(blob.bytes);
+        assertNothingStored(blob);
+        // Not for ever: the disk may have been seen to since.
+        clock.advance(Duration.ofMinutes(1));
+        assertThat(get(blob.url("library/a")).body()).isEqualTo(blob.bytes);
+        assertStored(blob);
+    }
+
+    @Test
+    void cachedBlobThatNoLongerMatchesItsDigest_isFetchedAgain() throws Exception {
+        Blob blob = blob("rot", SIZE);
+        REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes));
+        get(blob.url("library/a"));
+        get(blob.url("library/a"));
+        rot(blob);
+
+        var response = get(blob.url("library/a"));
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).isEqualTo(blob.bytes);
+        assertStored(blob);
+        assertThat(REGISTRY.requests(blob.path("library/a"))).hasSize(2);
+    }
+
+    @Test
+    void rangeOfADamagedCachedBlob_isForwardedUpstream() throws Exception {
+        Blob blob = blob("rot-range", SIZE);
+        byte[] part = java.util.Arrays.copyOfRange(blob.bytes, 0, 10);
+        REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes),
+                Reply.status(206).withBody(part).withHeader("Content-Range", "bytes 0-9/" + SIZE));
+        get(blob.url("library/a"));
+        rot(blob);
+
+        var response = get(blob.url("library/a"), "bytes=0-9");
+
+        assertThat(response.statusCode()).isEqualTo(206);
+        assertThat(response.body()).isEqualTo(part);
         assertNothingStored(blob);
     }
 
     @Test
-    void cachedBlobThatNoLongerMatchesItsDigest_isCut_andFetchedAgain() throws Exception {
-        Blob blob = blob("rot", SIZE);
+    void headOfADamagedCachedBlob_isAnsweredByUpstream() throws Exception {
+        Blob blob = blob("rot-head", SIZE);
         REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes));
         get(blob.url("library/a"));
-        byte[] rotten = blob.bytes.clone();
-        rotten[0] ^= 1;
-        Files.write(stored(blob), rotten);
+        Files.write(stored(blob), new byte[10]);
+
+        var response = head(blob.url("library/a"));
+
+        assertThat(response.headers().firstValue("Content-Length")).contains(Integer.toString(SIZE));
+        assertNothingStored(blob);
+    }
+
+    /** Damage that leaves size and modification time alone gets past the remembered check, not past the full send. */
+    @Test
+    void damageThatKeepsSizeAndTime_stillNeverCompletesAResponse() throws Exception {
+        Blob blob = blob("rot-silent", SIZE);
+        REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes));
+        get(blob.url("library/a"));
+        get(blob.url("library/a"));
+        var modified = Files.getLastModifiedTime(stored(blob));
+        rot(blob);
+        Files.setLastModifiedTime(stored(blob), modified);
 
         assertTruncated(blob.url("library/a"), SIZE);
-        assertNothingStored(blob);
 
-        clock.advance(Duration.ofSeconds(60));
-        assertThat(get(blob.url("library/a")).body()).isEqualTo(blob.bytes);
-        assertStored(blob);
+        assertNothingStored(blob);
+    }
+
+    @Test
+    void cutResponse_isLoggedOnOneLine(CapturedOutput output) throws Exception {
+        Blob blob = blob("quiet", SIZE);
+        REGISTRY.stub(blob.path("library/a"), Reply.ok(blob.bytes).corrupted().withoutContentLength());
+        String id = "quiet-" + blob.digest.hex();
+
+        abandonAfterEnd(blob.url("library/a"), id);
+
+        assertThat(done(id).await(30, TimeUnit.SECONDS)).isTrue();
+        // Tomcat logs after the filter chain has returned.
+        Thread.sleep(500);
+        assertThat(output.getAll()).doesNotContain(" ERROR ", "No converter", "\tat ");
+        assertThat(output.getAll().lines().filter(line -> line.contains("Cutting off the response for " + blob.digest)))
+                .hasSize(1);
+    }
+
+    private static void rot(Blob blob) throws IOException {
+        byte[] rotten = blob.bytes.clone();
+        rotten[0] ^= 1;
+        var modified = Files.getLastModifiedTime(stored(blob)).toInstant();
+        Files.write(stored(blob), rotten);
+        // Not left to the file system's clock, whose granularity may be coarser than this test is fast.
+        Files.setLastModifiedTime(stored(blob), FileTime.from(modified.plusSeconds(1)));
+    }
+
+    /** Reads the whole of a response that is expected to be cut off. */
+    private void abandonAfterEnd(String path, String id) throws IOException {
+        try (Socket socket = rawGet(path, id)) {
+            socket.getInputStream().readAllBytes();
+        }
     }
 
     @Test

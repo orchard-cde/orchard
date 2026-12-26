@@ -18,6 +18,9 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
@@ -28,7 +31,6 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.regex.Matcher;
@@ -36,7 +38,8 @@ import java.util.regex.Pattern;
 
 /**
  * Pull-through blobs. A miss is downloaded once, on its own thread, into a temp file that every waiting client
- * tails; the last {@value #HOLD_BACK} bytes are sent only after the content matches its digest. When a response
+ * tails; the last {@value #HOLD_BACK} bytes are sent only after the content matches its digest. A stored blob
+ * is checked against its digest before anything of it is promised to a client. When a response
  * cannot be finished it is cut off, and the digest then answers 500 for a while: containerd resumes a cut
  * response against the same mirror, and only an error status makes it try the real registry.
  */
@@ -48,7 +51,10 @@ public class BlobService {
     private static final long FREE_SPACE_TO_KEEP = 1L << 30;
     private static final Duration ABORT_WINDOW = Duration.ofSeconds(60);
     private static final int MAX_WRITE_FAILURES = 1024;
+    private static final Duration WRITE_FAILURE_WINDOW = Duration.ofHours(1);
     private static final int BAD_GATEWAY = 502;
+    private static final int TOO_MANY_REQUESTS = 429;
+    private static final int UNAVAILABLE = 503;
     /** One range only: several would be answered as multipart, and anything else is not worth forwarding. */
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d{0,18})-(\\d{0,18})");
     private static final Pattern CONTENT_RANGE = Pattern.compile("bytes (\\d{1,18})-(\\d{1,18})/(\\d{1,18}|\\*)");
@@ -63,14 +69,16 @@ public class BlobService {
     private final Executor downloader;
     private final Map<Digest, BlobDownload> downloads = new ConcurrentHashMap<>();
     private final Map<Digest, Instant> abortedUntil = new ConcurrentHashMap<>();
-    /** Digests that could not be written, which are proxied from then on. */
-    private final Set<Digest> unstorable = Collections.newSetFromMap(Collections.synchronizedMap(
+    /** Stored files found to match their digest, as they were then. */
+    private final Map<Digest, Stamp> verified = new ConcurrentHashMap<>();
+    /** Digests that could not be written, which are proxied until the time given. */
+    private final Map<Digest, Instant> unstorableUntil = Collections.synchronizedMap(
             new LinkedHashMap<>(16, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<Digest, Boolean> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<Digest, Instant> eldest) {
                     return size() > MAX_WRITE_FAILURES;
                 }
-            }));
+            });
 
     @Autowired
     public BlobService(UpstreamClient upstreams, BlobStore store, ServedBytes served, ObjectProvider<Clock> clock) {
@@ -136,12 +144,20 @@ public class BlobService {
             return new Result.Failed(500, null);
         }
         ByteRange wanted = head ? null : ByteRange.parse(range);
+        BlobDownload.Source source = new BlobDownload.Source(upstream, repository);
         Path cached = store.find(digest).orElse(null);
         if (cached != null) {
-            return cached(upstream, digest, cached, head, wanted);
+            if (intact(digest, cached)) {
+                return cached(upstream, digest, cached, head, wanted);
+            }
+            log.warn("Stored {} does not match its digest, discarding it", digest);
+            discard(digest, cached);
+            // What cannot be removed cannot be replaced either.
+            if (store.find(digest).isPresent()) {
+                return forward(source, digest, head, wanted);
+            }
         }
-        BlobDownload.Source source = new BlobDownload.Source(upstream, repository);
-        if (head || wanted != null || unstorable.contains(digest)) {
+        if (head || wanted != null || unstorable(digest)) {
             return forward(source, digest, head, wanted);
         }
         return shared(source, digest);
@@ -163,7 +179,8 @@ public class BlobService {
                 return started[0];
             });
             if (download == null) {
-                return cached(source.upstream(), digest, store.find(digest).orElseThrow(), false, null);
+                // Stored in the meantime, so no longer a miss.
+                return open(source.upstream(), source.repository(), digest, false, null);
             }
             boolean leader = started[0] != null;
             if (leader) {
@@ -258,7 +275,7 @@ public class BlobService {
                 try {
                     out.write(buffer, 0, read);
                 } catch (IOException e) {
-                    unstorable.add(digest);
+                    markUnstorable(digest);
                     throw e;
                 }
                 sha.update(buffer, 0, read);
@@ -274,7 +291,7 @@ public class BlobService {
                 committed = true;
             } catch (IOException e) {
                 log.warn("Cannot store {}", digest, e);
-                unstorable.add(digest);
+                markUnstorable(digest);
             }
         } finally {
             // Before any client learns the outcome, so that a failure leaves nothing behind.
@@ -329,6 +346,50 @@ public class BlobService {
                 download.release();
             }
         };
+    }
+
+    private boolean unstorable(Digest digest) {
+        Instant until = unstorableUntil.get(digest);
+        if (until == null || clock.instant().isBefore(until)) {
+            return until != null;
+        }
+        unstorableUntil.remove(digest, until);
+        return false;
+    }
+
+    private void markUnstorable(Digest digest) {
+        unstorableUntil.put(digest, clock.instant().plus(WRITE_FAILURE_WINDOW));
+    }
+
+    /**
+     * Whether the stored file may be served. It is hashed once, and again only when its size or modification
+     * time has changed; a response holding the whole blob is also verified as it is sent.
+     */
+    private boolean intact(Digest digest, Path file) {
+        try {
+            BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
+            Stamp stamp = new Stamp(attributes.size(), attributes.lastModifiedTime());
+            if (stamp.equals(verified.get(digest))) {
+                return true;
+            }
+            MessageDigest sha = sha256();
+            try (InputStream in = new DigestInputStream(Files.newInputStream(file), sha)) {
+                in.transferTo(OutputStream.nullOutputStream());
+            }
+            if (!matches(sha, digest)) {
+                return false;
+            }
+            verified.put(digest, stamp);
+            return true;
+        } catch (IOException e) {
+            log.warn("Cannot read stored {}: {}", digest, e.toString());
+            return false;
+        }
+    }
+
+    private void discard(Digest digest, Path file) {
+        verified.remove(digest);
+        delete(file);
     }
 
     private Result cached(String upstream, Digest digest, Path file, boolean head, ByteRange range)
@@ -438,7 +499,7 @@ public class BlobService {
                 if ((limit != Long.MAX_VALUE && remaining > 0) || (verify && !matches(sha, digest))) {
                     log.warn("Content of {} is incomplete or does not match", digest);
                     if (discard != null) {
-                        delete(discard);
+                        discard(digest, discard);
                     }
                     throw abort(digest);
                 }
@@ -472,6 +533,10 @@ public class BlobService {
 
     private static Result.Failed failure(UpstreamResponse response) {
         int status = response.status() >= 400 ? response.status() : BAD_GATEWAY;
+        // containerd retries a 429 on the same host at once, several times over.
+        if (status == TOO_MANY_REQUESTS) {
+            status = UNAVAILABLE;
+        }
         return new Result.Failed(status, response.headers().firstValue("Retry-After").orElse(null));
     }
 
@@ -545,6 +610,9 @@ public class BlobService {
         } catch (Exception e) {
             log.debug("Close failed", e);
         }
+    }
+
+    private record Stamp(long size, FileTime modified) {
     }
 
     /** A single byte range; either end may be null, but not both. */

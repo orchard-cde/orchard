@@ -247,14 +247,22 @@ class ManifestEndpointTest {
     }
 
     @Test
-    void tag_upstream429_nothingCached_passesStatusAndRetryAfter() throws Exception {
+    void tag_upstream429_nothingCached_is503WithRetryAfter() throws Exception {
         String path = "/v2/library/limited/manifests/latest";
         REGISTRY.stub(path, Reply.status(429).withHeader("Retry-After", "7"));
 
         var response = get(path);
 
-        assertThat(response.statusCode()).isEqualTo(429);
+        assertThat(response.statusCode()).isEqualTo(503);
         assertThat(response.headers().firstValue("Retry-After")).contains("7");
+    }
+
+    @Test
+    void digest_upstream429_uncached_is503() throws Exception {
+        String path = "/v2/library/limited/manifests/" + digest(manifest("limited-digest"));
+        REGISTRY.stub(path, Reply.status(429));
+
+        assertThat(get(path).statusCode()).isEqualTo(503);
     }
 
     @Test

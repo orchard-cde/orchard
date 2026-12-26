@@ -29,6 +29,8 @@ import java.util.function.Supplier;
 public class ManifestService {
 
     private static final int BAD_GATEWAY = 502;
+    private static final int TOO_MANY_REQUESTS = 429;
+    private static final int UNAVAILABLE = 503;
     private static final Logger log = LoggerFactory.getLogger(ManifestService.class);
 
     private final UpstreamClient upstreams;
@@ -156,7 +158,11 @@ public class ManifestService {
 
     private static Result.Failed failure(UpstreamResponse response) {
         int status = response.status() >= 400 ? response.status() : BAD_GATEWAY;
-        boolean unavailable = response.status() == 429 || response.status() >= 500;
+        boolean unavailable = response.status() == TOO_MANY_REQUESTS || response.status() >= 500;
+        // containerd retries a 429 on the same host at once, several times over.
+        if (status == TOO_MANY_REQUESTS) {
+            status = UNAVAILABLE;
+        }
         return new Result.Failed(status, response.headers().firstValue("Retry-After").orElse(null), unavailable);
     }
 
