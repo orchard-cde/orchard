@@ -64,7 +64,7 @@ path looks like two modules but is one. `integration-tests/` also exists, holdin
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
-- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one unprivileged pod per grove that is the dev container, on a volume holding its filesystem; images are built and unpacked in one plant pod with no registry; nothing is `privileged`, the grove namespace must hold the admission policy in `deploy/kubernetes/`, and what a devcontainer asks that a pod cannot give is ignored with a warning; a compose devcontainer is built from its one service; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
+- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one unprivileged pod per grove that is the dev container, on a volume holding its filesystem; images are built and unpacked in one plant pod with no registry; nothing is `privileged`, the grove namespace must hold the `orchard-grove-baseline` admission policy, which the Orchard Helm chart ships, and what a devcontainer asks that a pod cannot give is ignored with a warning; a compose devcontainer is built from its one service; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
 
 ## Key Patterns
 
@@ -129,8 +129,11 @@ OpenSSH client. Cluster DNS fails on a host that has run out of inotify instance
 (`fs.inotify.max_user_instances`). On a rootless engine the script gives the node a BuildKit image with
 user ID ranges that fit it.
 
+The script needs the grove admission policy, which the Orchard Helm chart ships
+(`files/grove-admission-policy.yaml`); name a copy of it in `ORCHARD_GROVE_POLICY`.
+
 ```bash
-sh scripts/setup-kind-e2e.sh
+ORCHARD_GROVE_POLICY=<path to grove-admission-policy.yaml> sh scripts/setup-kind-e2e.sh
 ./gradlew :integration-tests:integrationTest --tests '*KubernetesGroveE2ETest' --rerun -Porchard.e2e.require-kubernetes=true
 ```
 

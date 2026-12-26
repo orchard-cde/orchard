@@ -491,7 +491,7 @@ class KubernetesGroveProviderTest {
 
         assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
             .hasMessageContaining("'" + NS + "'")
-            .hasMessageContaining("deploy/kubernetes/grove-admission-policy.yaml")
+            .hasMessageContaining("orchard-grove-baseline")
             .hasMessageContaining("orchard.org/groves=true");
         assertThat(journal).isEmpty();
     }
