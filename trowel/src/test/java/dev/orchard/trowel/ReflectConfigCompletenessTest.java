@@ -1,14 +1,18 @@
 package dev.orchard.trowel;
 
-import dev.orchard.trowel.client.OrchardClient;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -20,8 +24,9 @@ class ReflectConfigCompletenessTest {
     @JsonIgnoreProperties(ignoreUnknown = true)
     record ReflectEntry(String name) {}
 
+    /** Scans the whole module: every record here is bound by Jackson, wherever it is declared. */
     @Test
-    void everyOrchardClientNestedRecordIsListed() throws Exception {
+    void everyTrowelRecordIsListed() throws Exception {
         Set<String> listed;
         try (InputStream in = getClass().getClassLoader().getResourceAsStream(RESOURCE)) {
             assertThat(in).as(RESOURCE).isNotNull();
@@ -30,13 +35,21 @@ class ReflectConfigCompletenessTest {
                 .collect(Collectors.toSet());
         }
 
-        String[] records = Arrays.stream(OrchardClient.class.getDeclaredClasses())
-            .filter(Class::isRecord)
-            .map(Class::getName)
-            .toArray(String[]::new);
+        Path classes = Path.of(Trowel.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        List<String> records = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(classes)) {
+            for (Path file : files.filter(f -> f.toString().endsWith(".class")).toList()) {
+                String name = classes.relativize(file).toString()
+                    .replace(file.getFileSystem().getSeparator(), ".")
+                    .replaceAll("\\.class$", "");
+                if (Class.forName(name, false, getClass().getClassLoader()).isRecord()) {
+                    records.add(name);
+                }
+            }
+        }
 
         assertThat(records).isNotEmpty();
-        assertThat(listed).contains(records);
+        assertThat(listed).containsAll(records);
     }
 
     @Test
