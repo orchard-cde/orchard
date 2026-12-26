@@ -212,7 +212,7 @@ We use orchard/gardening terminology throughout the codebase:
 | **Harvest** | Building container images |
 | **Trellis** | The Spring Boot application server |
 | **Greenhouse** | Prebuild service for image caching (TBD) |
-| **Woodshed** | Pull-through image cache for QEMU groves ([usage](docs/usage/woodshed.md)) |
+| **Woodshed** | Pull-through image cache for groves ([usage](docs/usage/woodshed.md)) |
 | **Apiary** | AI coding assistant integration subsystem |
 | **Bee** | An AI coding assistant attached to a grove |
 | **BeeKeeper** | Extension point for managing a specific AI assistant type |

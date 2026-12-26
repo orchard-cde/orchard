@@ -1,6 +1,6 @@
 # Woodshed
 
-Woodshed is a pull-through OCI image cache for QEMU groves. A new VM starts with an empty image store; with Woodshed, a layer that one grove has pulled is served to the next from local disk. It is a separate Spring Boot app, and groves do not depend on it unless the server or a QEMU provider instance is pointed at it.
+Woodshed is Orchard's pull-through OCI image cache: a layer that one grove has pulled is served to the next from local disk. It is a separate Spring Boot app, and groves do not depend on it unless Orchard is pointed at it.
 
 ## Limits
 
@@ -71,7 +71,7 @@ curl 'http://localhost:5050/actuator/metrics/woodshed.bytes.served?tag=source:ca
 
 A tag value such as `source:cache`, like the metric itself, does not exist until something has been served with it.
 
-## Pointing QEMU groves at it
+## Pointing Orchard at it
 
 Woodshed is normally one service for the whole deployment, so set it once on the Orchard server:
 
