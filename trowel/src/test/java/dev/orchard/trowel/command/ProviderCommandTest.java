@@ -253,6 +253,30 @@ class ProviderCommandTest {
     }
 
     @Test
+    void edit_qemu_unrelatedOption_keepsWoodshedSettings() {
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"qemu-local\",\"name\":\"lab\",\"isDefault\":false,"
+            + "\"config\":{\"sshKeyPath\":\"/k\",\"serialOutput\":\"file\","
+            + "\"woodshedUrl\":\"http://10.0.2.2:5050\",\"woodshedRegistries\":\"docker.io\"}," + STAMPS + "}]";
+
+        int exit = run("edit", "qemu-local", "lab", "--serial-output", "x");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"qemu-local\",\"config\":"
+            + "{\"sshKeyPath\":\"/k\",\"serialOutput\":\"x\","
+            + "\"woodshedUrl\":\"http://10.0.2.2:5050\",\"woodshedRegistries\":\"docker.io\"}}");
+    }
+
+    @Test
+    void edit_qemu_woodshedUrlWithClearFlag_exit2_noRequest() {
+        int exit = run("edit", "qemu-local", "lab", "--woodshed-url", "http://10.0.2.2:5050",
+            "--clear-woodshed-url");
+
+        assertThat(exit).isEqualTo(2);
+        assertThat(requests).isEmpty();
+        assertThat(stderr()).startsWith("--woodshed-url and --clear-woodshed-url are mutually exclusive");
+    }
+
+    @Test
     void add_kubernetes_sendsEveryFieldWithNullForOmittedOptionals() {
         int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves");
 
