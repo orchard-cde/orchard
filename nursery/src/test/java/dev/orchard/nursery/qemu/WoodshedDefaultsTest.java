@@ -16,6 +16,12 @@ class WoodshedDefaultsTest {
         assertThat(new WoodshedDefaults(null, null).registries()).isNull();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  "})
+    void blankRegistriesAreUnset(String registries) {
+        assertThat(new WoodshedDefaults(null, registries).registries()).isNull();
+    }
+
     @Test
     void validValuesAreNormalizedAsOnAProviderInstance() {
         WoodshedDefaults defaults = new WoodshedDefaults("http://10.0.2.2:5050/", "quay.io,localhost:5000");
@@ -33,7 +39,7 @@ class WoodshedDefaultsTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "docker.io, ghcr.io", "docker.io,", "Docker.io", "a..b", "host:65536"})
+    @ValueSource(strings = {"docker.io, ghcr.io", "docker.io,", "Docker.io", "a..b", "host:65536"})
     void invalidRegistriesAreRejectedByPropertyName(String registries) {
         assertThatThrownBy(() -> new WoodshedDefaults(null, registries))
             .isInstanceOf(IllegalArgumentException.class)

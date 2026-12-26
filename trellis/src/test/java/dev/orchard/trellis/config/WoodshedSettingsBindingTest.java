@@ -3,6 +3,8 @@ package dev.orchard.trellis.config;
 import dev.orchard.nursery.qemu.WoodshedDefaults;
 import dev.orchard.trellis.OrchardApplication;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Configuration;
@@ -45,10 +47,12 @@ class WoodshedSettingsBindingTest {
             .getFailure().rootCause().hasMessageContaining("orchard.woodshed.url"));
     }
 
-    @Test
-    void emptyRegistriesFailStartup() {
-        runner(Map.of("ORCHARD_WOODSHED_REGISTRIES", "")).run(context -> assertThat(context)
-            .getFailure().rootCause().hasMessageContaining("orchard.woodshed.registries"));
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  "})
+    void blankRegistriesAreUnset(String registries) {
+        runner(Map.of("ORCHARD_WOODSHED_REGISTRIES", registries))
+            .run(context -> assertThat(context.getBean(WoodshedDefaults.class))
+                .isEqualTo(new WoodshedDefaults(null, null)));
     }
 
     private static ApplicationContextRunner runner(Map<String, Object> environment) {

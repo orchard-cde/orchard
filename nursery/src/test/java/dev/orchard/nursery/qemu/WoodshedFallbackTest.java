@@ -50,6 +50,11 @@ class WoodshedFallbackTest {
     }
 
     @Test
+    void blankDeploymentRegistriesAreTheBuiltInList() {
+        assertThat(userData(null, null, DEPLOYED_URL, "")).isEqualTo(direct(DEPLOYED_URL, DEFAULT_REGISTRIES));
+    }
+
+    @Test
     void blankInstanceUrlUsesTheDeployments() {
         assertThat(userData("", null, DEPLOYED_URL, null)).isEqualTo(direct(DEPLOYED_URL, DEFAULT_REGISTRIES));
     }

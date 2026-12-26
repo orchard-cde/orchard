@@ -77,13 +77,13 @@ Woodshed is normally one service for the whole deployment, so set it once on the
 | Server property | Environment variable | Default | Meaning |
 |-----------------|----------------------|---------|---------|
 | `orchard.woodshed.url` | `ORCHARD_WOODSHED_URL` | unset (off) | `http(s)://host[:port]` of Woodshed as the VM reaches it. For local QEMU with Woodshed on the same host: `http://10.0.2.2:5050`. |
-| `orchard.woodshed.registries` | `ORCHARD_WOODSHED_REGISTRIES` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries the VM pulls through Woodshed. Comma-separated, no spaces. Leave the variable out to get the default; an empty value is refused. |
+| `orchard.woodshed.registries` | `ORCHARD_WOODSHED_REGISTRIES` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries the VM pulls through Woodshed. Comma-separated, no spaces. Empty or blank counts as unset. |
 
 ```bash
 ORCHARD_WOODSHED_URL=http://10.0.2.2:5050 ./gradlew :trellis:bootRun
 ```
 
-The server does not start with a value that a provider instance would refuse.
+An empty or blank value of either counts as unset. The server does not start with any other value that a provider instance would refuse.
 
 These are defaults that every `qemu-local` [provider instance](using-orchard.md#providers) falls back to. An instance's own `woodshedUrl` or `woodshedRegistries` overrides the server's, each on its own. An instance cannot turn Woodshed off while the server sets `orchard.woodshed.url`: an unset or blank `woodshedUrl` means the server's. The fallback is not written into the instance, so `trowel provider show` prints only its own values.
 
