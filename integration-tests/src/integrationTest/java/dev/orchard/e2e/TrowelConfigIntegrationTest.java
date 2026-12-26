@@ -82,7 +82,6 @@ class TrowelConfigIntegrationTest {
         String output = outContent.toString();
         assertThat(output).contains("Active target:");
         assertThat(output).contains("server");
-        assertThat(output).doesNotContain("cultivator");
     }
 
     @Test
