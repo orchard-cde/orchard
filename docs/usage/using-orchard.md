@@ -246,10 +246,12 @@ A plant runs one plant pod in the grove namespace: the devcontainer CLI builds t
 
 The cluster needs:
 
-- the grove admission policy `orchard-grove-baseline`, a ValidatingAdmissionPolicy and its binding which a cluster admin installs once (Kubernetes 1.30 or later). It ships with the Orchard Helm chart;
+- the grove admission policy `orchard-grove-baseline`, a ValidatingAdmissionPolicy and its binding which a cluster admin installs once (Kubernetes 1.30 or later). It ships with the Orchard Helm chart as `files/grove-admission-policy.yaml`. Installing the chart with `groves.enabled=true` applies it; otherwise apply that file yourself;
 - a grove namespace labelled `orchard.org/groves=true`, so that the policy applies, and at Pod Security `privileged`, because the plant pod's BuildKit must be unconfined:
 
   ```bash
+  # only if the chart did not install the policy
+  kubectl apply -f <chart directory>/files/grove-admission-policy.yaml
   kubectl label namespace orchard-groves orchard.org/groves=true pod-security.kubernetes.io/enforce=privileged
   ```
 
