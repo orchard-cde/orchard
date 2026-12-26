@@ -239,8 +239,17 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Command(name = "qemu-local", description = "Edit a qemu-local instance")
         int qemuLocal(@CommandLine.Mixin(name = "options") ProviderOptions.QemuLocal options,
                       @CommandLine.Mixin EditArgs args,
-                      @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath) {
-            return update(options, args, args.cleared(clearSshKeyPath, "sshKeyPath"));
+                      @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath,
+                      @CommandLine.Option(names = "--clear-woodshed-url", description = "Set woodshedUrl to null") boolean clearWoodshedUrl,
+                      @CommandLine.Option(names = "--clear-woodshed-registries", description = "Set woodshedRegistries to null") boolean clearWoodshedRegistries) {
+            Set<String> cleared = args.cleared(clearSshKeyPath, "sshKeyPath");
+            if (clearWoodshedUrl) {
+                cleared.add("woodshedUrl");
+            }
+            if (clearWoodshedRegistries) {
+                cleared.add("woodshedRegistries");
+            }
+            return update(options, args, cleared);
         }
 
         @CommandLine.Command(name = "aws-ec2", description = "Edit an aws-ec2 instance")

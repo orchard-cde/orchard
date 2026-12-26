@@ -62,6 +62,25 @@ class QemuConfigTest {
     }
 
     @Test
+    void platformDefaultsAndBuilder_woodshedIsOffWithDefaultRegistries() {
+        for (QemuConfig config : new QemuConfig[] {QemuConfig.platformDefaults(), QemuConfig.builder().build()}) {
+            assertThat(config.woodshedUrl()).isNull();
+            assertThat(config.woodshedRegistries()).isEqualTo("docker.io,mcr.microsoft.com,ghcr.io");
+        }
+    }
+
+    @Test
+    void builder_woodshedSettings_areApplied() {
+        QemuConfig config = QemuConfig.builder()
+            .woodshedUrl("http://10.0.2.2:5050/")
+            .woodshedRegistries("quay.io")
+            .build();
+
+        assertThat(config.woodshedUrl()).isEqualTo("http://10.0.2.2:5050");
+        assertThat(config.woodshedRegistries()).isEqualTo("quay.io");
+    }
+
+    @Test
     void nullMachineTypeMapping_usesPlotSizesDefault() {
         assertThat(QemuConfig.builder().machineTypeMapping(null).build().machineTypeMapping()).isEqualTo(PLOT_SIZES);
     }

@@ -74,12 +74,7 @@ class DefaultQemuCommands implements QemuCommands {
                 log.warn("No SSH public key configured - VM will not be accessible via SSH key auth. " +
                     "Set the instance's sshPublicKey or place key at {}.pub", config.sshKeyPath());
             }
-            String userData = CloudInitTemplate.render("/cloud-init/qemu.yaml.tpl", Map.of(
-                "ssh_authorized_keys_block", sshBlock,
-                "cli_version", devcontainerCliConfig.version()
-            ));
-
-            Files.writeString(tempDir.resolve("user-data"), userData);
+            Files.writeString(tempDir.resolve("user-data"), userData(sshBlock));
 
             // Generate ISO - try genisoimage first, then mkisofs (macOS via cdrtools)
             if (!tryGenerateIso(isoPath, tempDir, "genisoimage") &&
@@ -99,6 +94,15 @@ class DefaultQemuCommands implements QemuCommands {
                     }
                 });
         }
+    }
+
+    String userData(String sshBlock) {
+        return CloudInitTemplate.render("/cloud-init/qemu.yaml.tpl", Map.of(
+            "ssh_authorized_keys_block", sshBlock,
+            "cli_version", devcontainerCliConfig.version(),
+            "woodshed_write_files", WoodshedCloudInit.writeFiles(config.woodshedUrl(), config.woodshedRegistries()),
+            "woodshed_boot_check", WoodshedCloudInit.bootCheck(config.woodshedUrl(), config.woodshedRegistries())
+        ));
     }
 
     private boolean tryGenerateIso(Path isoPath, Path tempDir, String isoBinary) {

@@ -1,0 +1,28 @@
+server:
+  address: 127.0.0.1
+  port: 5050
+
+spring:
+  application:
+    name: woodshed
+  threads:
+    virtual:
+      enabled: true
+
+orchard:
+  woodshed:
+    storage-path: ${user.home}/.orchard/woodshed
+    # The bracketed keys keep Spring from stripping the dots.
+    upstreams:
+      "[docker.io]":
+        url: https://registry-1.docker.io
+      "[mcr.microsoft.com]":
+        url: https://mcr.microsoft.com
+      "[ghcr.io]":
+        url: https://ghcr.io
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
