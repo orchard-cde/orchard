@@ -22,7 +22,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.security.DigestInputStream;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -53,8 +52,6 @@ public class BlobService {
     private static final int MAX_WRITE_FAILURES = 1024;
     private static final Duration WRITE_FAILURE_WINDOW = Duration.ofHours(1);
     private static final int BAD_GATEWAY = 502;
-    private static final int TOO_MANY_REQUESTS = 429;
-    private static final int UNAVAILABLE = 503;
     /** One range only: several would be answered as multipart, and anything else is not worth forwarding. */
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d{0,18})-(\\d{0,18})");
     private static final Pattern CONTENT_RANGE = Pattern.compile("bytes (\\d{1,18})-(\\d{1,18})/(\\d{1,18}|\\*)");
@@ -269,7 +266,7 @@ public class BlobService {
             }
             download.streaming(reader, length);
             InputStream body = timed(response, length);
-            MessageDigest sha = sha256();
+            MessageDigest sha = Digest.sha256();
             byte[] buffer = new byte[CHUNK];
             for (int read; (read = body.read(buffer)) >= 0; ) {
                 try {
@@ -350,11 +347,7 @@ public class BlobService {
 
     private boolean unstorable(Digest digest) {
         Instant until = unstorableUntil.get(digest);
-        if (until == null || clock.instant().isBefore(until)) {
-            return until != null;
-        }
-        unstorableUntil.remove(digest, until);
-        return false;
+        return until != null && clock.instant().isBefore(until);
     }
 
     private void markUnstorable(Digest digest) {
@@ -372,7 +365,7 @@ public class BlobService {
             if (stamp.equals(verified.get(digest))) {
                 return true;
             }
-            MessageDigest sha = sha256();
+            MessageDigest sha = Digest.sha256();
             try (InputStream in = new DigestInputStream(Files.newInputStream(file), sha)) {
                 in.transferTo(OutputStream.nullOutputStream());
             }
@@ -418,10 +411,10 @@ public class BlobService {
         }
         long length = end - first;
         // A response holding the whole blob is verified again: the file may have changed on disk.
-        Path verify = length == size ? file : null;
+        boolean whole = length == size;
         return new Result.Content(range == null ? 200 : 206, OptionalLong.of(length),
                 range == null ? null : "bytes " + first + "-" + (end - 1) + "/" + size,
-                copy(upstream, digest, in, length, true, verify != null, verify));
+                copy(upstream, digest, in, length, true, whole, whole ? file : null));
     }
 
     /** Passes one client's request upstream; nothing is stored. */
@@ -445,10 +438,11 @@ public class BlobService {
             close(response.body());
             return failure(response);
         }
+        ContentRange sent = contentRange == null ? null : ContentRange.parse(contentRange);
         // A part cannot be checked against the digest, so only what is provably a part goes unchecked.
-        boolean verify = contentRange == null || !isPart(contentRange);
+        boolean verify = sent == null || !sent.isPart();
         // What may or may not be the whole blob is only of use to a client that asked for the whole.
-        if (contentRange != null && verify && !covers(contentRange) && !range.isEverything()) {
+        if (contentRange != null && verify && (sent == null || !sent.isWhole()) && !range.isEverything()) {
             close(response.body());
             return new Result.Failed(BAD_GATEWAY, null);
         }
@@ -470,7 +464,7 @@ public class BlobService {
             @Override
             public void writeTo(OutputStream client) throws IOException {
                 int holdBack = verify ? HOLD_BACK : 0;
-                MessageDigest sha = verify ? sha256() : null;
+                MessageDigest sha = verify ? Digest.sha256() : null;
                 byte[] buffer = new byte[holdBack + CHUNK];
                 int filled = 0;
                 long remaining = limit;
@@ -532,54 +526,15 @@ public class BlobService {
     }
 
     private static Result.Failed failure(UpstreamResponse response) {
-        int status = response.status() >= 400 ? response.status() : BAD_GATEWAY;
-        // containerd retries a 429 on the same host at once, several times over.
-        if (status == TOO_MANY_REQUESTS) {
-            status = UNAVAILABLE;
-        }
-        return new Result.Failed(status, response.headers().firstValue("Retry-After").orElse(null));
+        return new Result.Failed(response.failureStatus(), response.retryAfter());
     }
 
     private static OptionalLong contentLength(UpstreamResponse response) {
         return response.headers().firstValueAsLong("Content-Length");
     }
 
-    /** Whether the header shows that bytes of the blob are missing from the response. */
-    private static boolean isPart(String contentRange) {
-        Matcher matcher = parse(contentRange);
-        return matcher != null && !covers(contentRange)
-                && (Long.parseLong(matcher.group(1)) > 0 || !matcher.group(3).equals("*"));
-    }
-
-    /** Whether the header shows that the response is the whole blob. */
-    private static boolean covers(String contentRange) {
-        Matcher matcher = parse(contentRange);
-        return matcher != null && !matcher.group(3).equals("*") && Long.parseLong(matcher.group(1)) == 0
-                && Long.parseLong(matcher.group(2)) + 1 == Long.parseLong(matcher.group(3));
-    }
-
-    /** Null unless the header is a well-formed, self-consistent Content-Range. */
-    private static Matcher parse(String contentRange) {
-        Matcher matcher = CONTENT_RANGE.matcher(contentRange);
-        if (!matcher.matches()) {
-            return null;
-        }
-        long first = Long.parseLong(matcher.group(1));
-        long last = Long.parseLong(matcher.group(2));
-        boolean inside = matcher.group(3).equals("*") || last < Long.parseLong(matcher.group(3));
-        return first <= last && inside ? matcher : null;
-    }
-
     private InputStream timed(UpstreamResponse response, OptionalLong length) {
         return new MinimumProgressInputStream(response.body(), clock, MINIMUM_PROGRESS, length);
-    }
-
-    private static MessageDigest sha256() {
-        try {
-            return MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
     }
 
     private static boolean matches(MessageDigest sha, Digest digest) {
@@ -613,6 +568,33 @@ public class BlobService {
     }
 
     private record Stamp(long size, FileTime modified) {
+    }
+
+    /** What a Content-Range header says was sent; {@code total} is null for "*". */
+    private record ContentRange(long first, long last, Long total) {
+
+        /** Null unless the header is a well-formed, self-consistent Content-Range. */
+        static ContentRange parse(String header) {
+            Matcher matcher = CONTENT_RANGE.matcher(header);
+            if (!matcher.matches()) {
+                return null;
+            }
+            long first = Long.parseLong(matcher.group(1));
+            long last = Long.parseLong(matcher.group(2));
+            Long total = matcher.group(3).equals("*") ? null : Long.valueOf(matcher.group(3));
+            boolean inside = total == null || last < total;
+            return first <= last && inside ? new ContentRange(first, last, total) : null;
+        }
+
+        /** Whether the header shows that the response is the whole blob. */
+        boolean isWhole() {
+            return total != null && first == 0 && last + 1 == total;
+        }
+
+        /** Whether the header shows that bytes of the blob are missing from the response. */
+        boolean isPart() {
+            return !isWhole() && (first > 0 || total != null);
+        }
     }
 
     /** A single byte range; either end may be null, but not both. */

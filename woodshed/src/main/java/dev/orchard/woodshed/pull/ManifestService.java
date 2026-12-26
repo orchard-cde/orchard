@@ -30,7 +30,6 @@ public class ManifestService {
 
     private static final int BAD_GATEWAY = 502;
     private static final int TOO_MANY_REQUESTS = 429;
-    private static final int UNAVAILABLE = 503;
     private static final Logger log = LoggerFactory.getLogger(ManifestService.class);
 
     private final UpstreamClient upstreams;
@@ -157,13 +156,8 @@ public class ManifestService {
     }
 
     private static Result.Failed failure(UpstreamResponse response) {
-        int status = response.status() >= 400 ? response.status() : BAD_GATEWAY;
         boolean unavailable = response.status() == TOO_MANY_REQUESTS || response.status() >= 500;
-        // containerd retries a 429 on the same host at once, several times over.
-        if (status == TOO_MANY_REQUESTS) {
-            status = UNAVAILABLE;
-        }
-        return new Result.Failed(status, response.headers().firstValue("Retry-After").orElse(null), unavailable);
+        return new Result.Failed(response.failureStatus(), response.retryAfter(), unavailable);
     }
 
     private Optional<Manifest> find(Digest digest) {
@@ -191,6 +185,11 @@ public class ManifestService {
     }
 
     private void recordTag(Request request, Digest digest) {
+        Optional<Digest> recorded =
+                attempt(() -> store.findTag(request.upstream(), request.repository(), request.reference()));
+        if (recorded.equals(Optional.of(digest))) {
+            return;
+        }
         try {
             store.saveTag(request.upstream(), request.repository(), request.reference(), digest);
         } catch (IOException e) {

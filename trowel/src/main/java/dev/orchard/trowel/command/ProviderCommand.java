@@ -158,14 +158,17 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Option(names = "--clear-machine-types", description = "Set machineTypeMapping to null (the defaults)")
         boolean clearMachineTypes;
 
-        Set<String> cleared(boolean clearNullable, String nullableField) {
+        /** The fields to set to null: {@code flags} says, for each nullable field, whether its flag was given. */
+        Set<String> cleared(Map<String, Boolean> flags) {
             Set<String> cleared = new HashSet<>();
             if (clearMachineTypes) {
                 cleared.add("machineTypeMapping");
             }
-            if (clearNullable) {
-                cleared.add(nullableField);
-            }
+            flags.forEach((field, clear) -> {
+                if (clear) {
+                    cleared.add(field);
+                }
+            });
             return cleared;
         }
     }
@@ -242,48 +245,44 @@ public class ProviderCommand implements Callable<Integer> {
                       @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath,
                       @CommandLine.Option(names = "--clear-woodshed-url", description = "Set woodshedUrl to null") boolean clearWoodshedUrl,
                       @CommandLine.Option(names = "--clear-woodshed-registries", description = "Set woodshedRegistries to null") boolean clearWoodshedRegistries) {
-            Set<String> cleared = args.cleared(clearSshKeyPath, "sshKeyPath");
-            if (clearWoodshedUrl) {
-                cleared.add("woodshedUrl");
-            }
-            if (clearWoodshedRegistries) {
-                cleared.add("woodshedRegistries");
-            }
-            return update(options, args, cleared);
+            return update(options, args, args.cleared(Map.of(
+                    "sshKeyPath", clearSshKeyPath,
+                    "woodshedUrl", clearWoodshedUrl,
+                    "woodshedRegistries", clearWoodshedRegistries)));
         }
 
         @CommandLine.Command(name = "aws-ec2", description = "Edit an aws-ec2 instance")
         int awsEc2(@CommandLine.Mixin(name = "options") ProviderOptions.AwsEc2 options,
                    @CommandLine.Mixin EditArgs args,
                    @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath) {
-            return update(options, args, args.cleared(clearSshKeyPath, "sshKeyPath"));
+            return update(options, args, args.cleared(Map.of("sshKeyPath", clearSshKeyPath)));
         }
 
         @CommandLine.Command(name = "azure-vm", description = "Edit an azure-vm instance")
         int azureVm(@CommandLine.Mixin(name = "options") ProviderOptions.AzureVm options,
                     @CommandLine.Mixin EditArgs args) {
-            return update(options, args, args.cleared(false, null));
+            return update(options, args, args.cleared(Map.of()));
         }
 
         @CommandLine.Command(name = "gcp-compute", description = "Edit a gcp-compute instance")
         int gcpCompute(@CommandLine.Mixin(name = "options") ProviderOptions.GcpCompute options,
                        @CommandLine.Mixin EditArgs args) {
-            return update(options, args, args.cleared(false, null));
+            return update(options, args, args.cleared(Map.of()));
         }
 
         @CommandLine.Command(name = "container", description = "Edit a container instance")
         int container(@CommandLine.Mixin(name = "options") ProviderOptions.Container options,
                       @CommandLine.Mixin EditArgs args,
                       @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null") boolean clearEngineUrl) {
-            return update(options, args, args.cleared(clearEngineUrl, "engineUrl"));
+            return update(options, args, args.cleared(Map.of("engineUrl", clearEngineUrl)));
         }
 
         @CommandLine.Command(name = "kubernetes", description = "Edit a kubernetes instance")
         int kubernetes(@CommandLine.Mixin(name = "options") ProviderOptions.Kubernetes options,
                        @CommandLine.Mixin EditArgs args,
                        @CommandLine.Mixin KubernetesClearFlags flags) {
-            Set<String> cleared = args.cleared(flags.storageClass, "storageClass");
-            Map.ofEntries(
+            return update(options, args, args.cleared(Map.ofEntries(
+                    Map.entry("storageClass", flags.storageClass),
                     Map.entry("builderImage", flags.builderImage),
                     Map.entry("buildkitImage", flags.buildkitImage),
                     Map.entry("pauseImage", flags.pauseImage),
@@ -295,13 +294,7 @@ public class ProviderCommand implements Callable<Integer> {
                     Map.entry("closeDrainTimeoutSeconds", flags.closeDrainTimeoutSeconds),
                     Map.entry("apiRetries", flags.apiRetries),
                     Map.entry("apiRetryDelayMillis", flags.apiRetryDelayMillis),
-                    Map.entry("apiRetryTimeoutSeconds", flags.apiRetryTimeoutSeconds))
-                .forEach((field, clear) -> {
-                    if (clear) {
-                        cleared.add(field);
-                    }
-                });
-            return update(options, args, cleared);
+                    Map.entry("apiRetryTimeoutSeconds", flags.apiRetryTimeoutSeconds))));
         }
 
         static final class KubernetesClearFlags {

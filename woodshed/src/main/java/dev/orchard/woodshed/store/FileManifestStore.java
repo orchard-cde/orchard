@@ -10,9 +10,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.Optional;
 
 /**
@@ -79,11 +76,6 @@ public class FileManifestStore implements ManifestStore {
 
     private Path tagPath(String upstream, String repository, String tag) {
         String key = String.join("\n", upstream, repository, tag);
-        try {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(key.getBytes(StandardCharsets.UTF_8));
-            return root.resolve("tags").resolve(HexFormat.of().formatHex(hash));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return root.resolve("tags").resolve(Digest.of(key.getBytes(StandardCharsets.UTF_8)).hex());
     }
 }

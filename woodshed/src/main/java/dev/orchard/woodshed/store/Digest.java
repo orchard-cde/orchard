@@ -19,8 +19,13 @@ public record Digest(String hex) {
     }
 
     public static Digest of(byte[] content) {
+        return new Digest(HexFormat.of().formatHex(sha256().digest(content)));
+    }
+
+    /** A new SHA-256 hasher, for content that does not arrive in one piece. */
+    public static MessageDigest sha256() {
         try {
-            return new Digest(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content)));
+            return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }

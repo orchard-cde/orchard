@@ -121,7 +121,7 @@ public record QemuConfig(
             true,
             QemuPlatformDefaults.defaultSshKeyPath(),
             null,
-            DEFAULT_WOODSHED_REGISTRIES
+            null
         );
     }
 
@@ -145,7 +145,7 @@ public record QemuConfig(
         private boolean autoProvision = true;
         private Path sshKeyPath = QemuPlatformDefaults.defaultSshKeyPath();
         private String woodshedUrl;
-        private String woodshedRegistries = DEFAULT_WOODSHED_REGISTRIES;
+        private String woodshedRegistries;
 
         public Builder qemuBinary(Path path) { this.qemuBinary = path; return this; }
         public Builder qemuImgBinary(Path path) { this.qemuImgBinary = path; return this; }
