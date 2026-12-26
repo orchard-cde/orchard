@@ -277,29 +277,8 @@ class DevServerCommandTest {
     }
 
     @Test
-    void includesCultivatorArgWhenConfigured() {
-        DevServerCommand.Start start = new DevServerCommand.Start();
-        start.setCultivatorIdForTest("4fbe48ac-dcfd-41ac-a817-6b400e2b34ec");
-
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
-
-        assertThat(cmd).contains("--orchard.dev.default-cultivator-id=4fbe48ac-dcfd-41ac-a817-6b400e2b34ec");
-    }
-
-    @Test
-    void omitsCultivatorArgWhenNotConfigured() {
-        DevServerCommand.Start start = new DevServerCommand.Start();
-        start.setCultivatorIdForTest(null);
-
-        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
-
-        assertThat(cmd).noneMatch(a -> a.startsWith("--orchard.dev.default-cultivator-id="));
-    }
-
-    @Test
     void start_buildCommand_usesCorePortDefault() {
         DevServerCommand.Start start = new DevServerCommand.Start();
-        start.setCultivatorIdForTest(null);
 
         java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
 
@@ -310,7 +289,6 @@ class DevServerCommandTest {
     @Test
     void start_buildCommand_honorsCorePortOverride() {
         DevServerCommand.Start start = new DevServerCommand.Start();
-        start.setCultivatorIdForTest(null);
         start.setCorePortForTest(9001);
 
         java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
@@ -554,7 +532,6 @@ class DevServerCommandTest {
     @Test
     void start_noAuth_omitsFenceAndDisablesOAuth() {
         DevServerCommand.Start start = new DevServerCommand.Start();
-        start.setCultivatorIdForTest(null);
         start.setCorePortForTest(17778);
         start.noAuth = true;
 
@@ -567,7 +544,6 @@ class DevServerCommandTest {
     @Test
     void start_auth_includesIssuerUri() {
         DevServerCommand.Start start = new DevServerCommand.Start();
-        start.setCultivatorIdForTest(null);
         start.setCorePortForTest(17778);
 
         java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
@@ -578,7 +554,6 @@ class DevServerCommandTest {
     @Test
     void start_auth_fencePortOverridesIssuerUri() {
         DevServerCommand.Start start = new DevServerCommand.Start();
-        start.setCultivatorIdForTest(null);
         start.setCorePortForTest(17778);
         start.setFencePortForTest(8888);
 
@@ -936,7 +911,6 @@ class DevServerCommandTest {
     @ValueSource(strings = {"qemu", "container"})
     void buildCommand_passesNoProviderProperty(String provider) {
         DevServerCommand.Start start = new DevServerCommand.Start();
-        start.setCultivatorIdForTest(null);
         new CommandLine(start).parseArgs("--provider", provider);
 
         assertThat(start.buildCommand(Path.of("/bin/orchard-server.jar")))

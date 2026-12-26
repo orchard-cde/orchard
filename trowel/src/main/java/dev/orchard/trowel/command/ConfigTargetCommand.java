@@ -43,7 +43,9 @@ public class ConfigTargetCommand implements Callable<Integer> {
                 String marker = name.equals(config.active()) ? "* " : "  ";
                 System.out.println(marker + name);
                 System.out.println("    server     = " + target.server());
-                System.out.println("    cultivator = " + target.cultivator());
+                if (target.cultivator() != null) {
+                    System.out.println("    cultivator = " + target.cultivator());
+                }
             });
             System.out.println();
             return 0;
@@ -87,9 +89,6 @@ public class ConfigTargetCommand implements Callable<Integer> {
         @Option(names = "--server", required = true, description = "Orchard server URL")
         String server;
 
-        @Option(names = "--cultivator", required = true, description = "Cultivator UUID")
-        String cultivator;
-
         @Override
         public Integer call() {
             OrchardConfig config = ConfigLoader.load();
@@ -102,7 +101,7 @@ public class ConfigTargetCommand implements Callable<Integer> {
                 return 1;
             }
             var updated = new LinkedHashMap<>(config.targets());
-            updated.put(name, new OrchardConfig.Target(server, cultivator));
+            updated.put(name, new OrchardConfig.Target(server, null));
             try {
                 ConfigLoader.save(new OrchardConfig(config.active(), updated));
                 System.out.println("Added target '" + name + "'.");

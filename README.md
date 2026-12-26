@@ -66,8 +66,8 @@ trowel dev-server start --provider container  # make the seeded container instan
 - **orchard-ui-backend** (Canopy UI BFF) on port **17777** — serves the Canopy UI and
   reverse-proxies `/api/**` to core. Open **http://localhost:17777** in your browser.
 
-In dev mode, the UI auto-authenticates as the cultivator configured in your trowel config
-(`~/.orchard/config.toml`), so no localStorage setup is needed.
+With `--no-auth`, the server treats every request as its built-in development cultivator,
+so no sign-in or localStorage setup is needed.
 
 The BFF binary (`orchard-ui-backend`) is downloaded automatically from orchard-ui GitHub
 releases (linux-amd64, linux-arm64, macos-arm64) and cached at

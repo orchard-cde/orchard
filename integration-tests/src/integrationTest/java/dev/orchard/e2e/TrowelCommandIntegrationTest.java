@@ -16,7 +16,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-import static dev.orchard.e2e.E2ETestConstants.TEST_CULTIVATOR_ID;
 import static dev.orchard.e2e.E2ETestConstants.TEST_REPO_URL;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -53,7 +52,7 @@ class TrowelCommandIntegrationTest {
 
     private int execute(String... args) {
         String[] fullArgs = Stream.concat(
-            Stream.of("-s", "http://localhost:" + port, "--cultivator", TEST_CULTIVATOR_ID.toString()),
+            Stream.of("-s", "http://localhost:" + port),
             Arrays.stream(args)
         ).toArray(String[]::new);
         return new CommandLine(new Trowel()).execute(fullArgs);

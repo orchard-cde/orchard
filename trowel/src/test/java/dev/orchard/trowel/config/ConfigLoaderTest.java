@@ -124,7 +124,7 @@ class ConfigLoaderTest {
         assertThat(config.active()).isEqualTo("local");
         assertThat(config.targets()).containsKey("local");
         assertThat(config.targets().get("local").server()).isEqualTo("http://localhost:17778");
-        assertThat(config.targets().get("local").cultivator()).isNotBlank();
+        assertThat(config.targets().get("local").cultivator()).isNull();
     }
 
     @Test
