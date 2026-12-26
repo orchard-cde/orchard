@@ -58,6 +58,8 @@ class ProviderInstanceBootstrapTest {
         assertThat(qemu.type()).isEqualTo(ProviderType.QEMU_LOCAL);
         assertThat(qemu.isDefault()).isTrue();
         assertThat(qemu.config()).isEqualTo(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()));
+        // A seeded value would shadow the deployment's Woodshed settings.
+        assertThat(qemu.config()).containsEntry("woodshedUrl", null).containsEntry("woodshedRegistries", null);
 
         ProviderInstance container = byName.get("container");
         assertThat(container.type()).isEqualTo(ProviderType.CONTAINER);

@@ -238,12 +238,14 @@ abstract class ProviderOptions {
         Path sshKeyPath;
 
         @CommandLine.Option(names = "--woodshed-url",
-            description = "Woodshed image cache as the VM reaches it; omitted on add leaves it off")
+            description = "Woodshed image cache as the VM reaches it; omitted on add uses the server's "
+                + "orchard.woodshed.url, off if that is unset")
         String woodshedUrl;
 
         @CommandLine.Option(names = "--woodshed-registries",
             description = "Comma-separated registries pulled through Woodshed; "
-                + "omitted on add uses docker.io,mcr.microsoft.com,ghcr.io")
+                + "omitted on add uses the server's orchard.woodshed.registries, "
+                + "else docker.io,mcr.microsoft.com,ghcr.io")
         String woodshedRegistries;
 
         @Override

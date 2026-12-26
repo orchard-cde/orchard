@@ -2,6 +2,7 @@ package dev.orchard.nursery;
 
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
+import dev.orchard.nursery.qemu.WoodshedDefaults;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -10,7 +11,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ProviderFactoryTest {
 
     private final ProviderFactory factory =
-        new ProviderFactory(new FruitGrower(), new DevcontainerCliConfig("0.87.0", 0, 0));
+        new ProviderFactory(new FruitGrower(), new DevcontainerCliConfig("0.87.0", 0, 0),
+            new WoodshedDefaults(null, null));
 
     @ParameterizedTest
     @EnumSource(ProviderType.class)

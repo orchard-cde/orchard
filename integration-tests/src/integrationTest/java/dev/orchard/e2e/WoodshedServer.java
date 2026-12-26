@@ -12,7 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-/** A real Woodshed on a free loopback port, with its own cache and an access log. */
+/** A real Woodshed on a loopback port, with its own cache and an access log. */
 final class WoodshedServer implements AutoCloseable {
 
     private final ConfigurableApplicationContext context;
@@ -24,11 +24,16 @@ final class WoodshedServer implements AutoCloseable {
     }
 
     static WoodshedServer start(Path directory) {
+        return start(directory, 0);
+    }
+
+    /** {@code port} 0 is any free one. */
+    static WoodshedServer start(Path directory, int port) {
         // Trellis's application.yml shadows Woodshed's on this classpath, so nothing is left to it,
         // and its database and security auto-configuration must not apply to Woodshed.
         var context = new SpringApplicationBuilder(WoodshedApplication.class).run(
             "--server.address=127.0.0.1",
-            "--server.port=0",
+            "--server.port=" + port,
             "--spring.threads.virtual.enabled=true",
             "--orchard.woodshed.storage-path=" + directory.resolve("cache"),
             "--orchard.woodshed.upstreams.[docker.io].url=https://registry-1.docker.io",

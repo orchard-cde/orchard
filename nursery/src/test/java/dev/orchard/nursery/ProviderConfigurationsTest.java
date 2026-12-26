@@ -162,7 +162,7 @@ class ProviderConfigurationsTest {
     }
 
     @Test
-    void bind_qemu_rowStoredWithoutWoodshedKeys_bindsDefaults() {
+    void bind_qemu_rowStoredWithoutWoodshedKeys_leavesThemUnset() {
         Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
         map.remove("woodshedUrl");
         map.remove("woodshedRegistries");
@@ -170,11 +170,11 @@ class ProviderConfigurationsTest {
         QemuConfig config = (QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, Map.copyOf(map));
 
         assertThat(config.woodshedUrl()).isNull();
-        assertThat(config.woodshedRegistries()).isEqualTo("docker.io,mcr.microsoft.com,ghcr.io");
+        assertThat(config.woodshedRegistries()).isNull();
     }
 
     @Test
-    void bind_qemu_nullWoodshedValues_bindDefaults() {
+    void bind_qemu_nullWoodshedValues_stayNull() {
         Map<String, Object> map = TestProviderConfigs.full(ProviderType.QEMU_LOCAL);
         map.put("woodshedUrl", null);
         map.put("woodshedRegistries", null);
@@ -182,7 +182,14 @@ class ProviderConfigurationsTest {
         QemuConfig config = (QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, map);
 
         assertThat(config.woodshedUrl()).isNull();
-        assertThat(config.woodshedRegistries()).isEqualTo("docker.io,mcr.microsoft.com,ghcr.io");
+        assertThat(config.woodshedRegistries()).isNull();
+    }
+
+    @Test
+    void toConfig_qemuPlatformDefaults_storesNoWoodshedValues() {
+        assertThat(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()))
+            .containsEntry("woodshedUrl", null)
+            .containsEntry("woodshedRegistries", null);
     }
 
     @ParameterizedTest

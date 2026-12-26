@@ -73,6 +73,13 @@ orchard:
       up-timeout-seconds: 600
       exec-timeout-seconds: 60
 
+  # The deployment's Woodshed image cache. QEMU provider instances that leave
+  # woodshedUrl / woodshedRegistries unset use these (ORCHARD_WOODSHED_URL,
+  # ORCHARD_WOODSHED_REGISTRIES). The URL is as the VM reaches it.
+  # woodshed:
+  #   url: http://10.0.2.2:5050
+  #   registries: docker.io,mcr.microsoft.com,ghcr.io
+
   greenhouse:
     registry-url: localhost:5000
     username: ""

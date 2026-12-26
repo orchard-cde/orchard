@@ -69,7 +69,7 @@ public final class ProviderConfigurations {
         requireStringLeaves(type, "", config);
         Map<String, Object> complete = new LinkedHashMap<>(config);
         if (type == ProviderType.QEMU_LOCAL) {
-            // Rows stored before these settings existed lack the keys; the record supplies the defaults.
+            // Rows stored before these settings existed lack the keys; absent means unset.
             complete.putIfAbsent("woodshedUrl", null);
             complete.putIfAbsent("woodshedRegistries", null);
         }

@@ -78,6 +78,10 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
         reattachSurvivingVms();
     }
 
+    QemuCommands commands() {
+        return commands;
+    }
+
     @Override
     protected Path vmSshKeyPath() {
         return config.sshKeyPath();

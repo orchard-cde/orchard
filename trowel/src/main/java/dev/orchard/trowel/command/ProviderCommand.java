@@ -243,8 +243,8 @@ public class ProviderCommand implements Callable<Integer> {
         int qemuLocal(@CommandLine.Mixin(name = "options") ProviderOptions.QemuLocal options,
                       @CommandLine.Mixin EditArgs args,
                       @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath,
-                      @CommandLine.Option(names = "--clear-woodshed-url", description = "Set woodshedUrl to null") boolean clearWoodshedUrl,
-                      @CommandLine.Option(names = "--clear-woodshed-registries", description = "Set woodshedRegistries to null") boolean clearWoodshedRegistries) {
+                      @CommandLine.Option(names = "--clear-woodshed-url", description = "Set woodshedUrl to null, so the server's orchard.woodshed.url applies (off if unset)") boolean clearWoodshedUrl,
+                      @CommandLine.Option(names = "--clear-woodshed-registries", description = "Set woodshedRegistries to null, so the server's setting or the built-in list applies") boolean clearWoodshedRegistries) {
             return update(options, args, args.cleared(Map.of(
                     "sshKeyPath", clearSshKeyPath,
                     "woodshedUrl", clearWoodshedUrl,

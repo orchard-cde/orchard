@@ -65,7 +65,8 @@ class QemuConfigTest {
     void platformDefaultsAndBuilder_woodshedIsOffWithDefaultRegistries() {
         for (QemuConfig config : new QemuConfig[] {QemuConfig.platformDefaults(), QemuConfig.builder().build()}) {
             assertThat(config.woodshedUrl()).isNull();
-            assertThat(config.woodshedRegistries()).isEqualTo("docker.io,mcr.microsoft.com,ghcr.io");
+            assertThat(config.woodshedRegistries()).isNull();
+            assertThat(config.woodshedRegistriesOrDefault()).isEqualTo("docker.io,mcr.microsoft.com,ghcr.io");
         }
     }
 

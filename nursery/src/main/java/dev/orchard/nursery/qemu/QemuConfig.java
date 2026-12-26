@@ -16,8 +16,10 @@ import java.util.stream.Stream;
 /**
  * Configuration for the QEMU seedling provider.
  *
- * @param woodshedUrl        base URL of the Woodshed image cache as the VM reaches it; null turns it off
- * @param woodshedRegistries comma-separated registry hosts to pull through Woodshed
+ * @param woodshedUrl        base URL of the Woodshed image cache as the VM reaches it; null leaves it to
+ *                           {@link WoodshedDefaults}, and it is off when that is null too
+ * @param woodshedRegistries comma-separated registry hosts to pull through Woodshed; null leaves it to
+ *                           {@link WoodshedDefaults}, then to {@link #woodshedRegistriesOrDefault()}
  */
 public record QemuConfig(
     Path qemuBinary,
@@ -59,28 +61,28 @@ public record QemuConfig(
         if (machineTypeMapping == null) {
             machineTypeMapping = DEFAULT_MACHINE_TYPES;
         }
-        woodshedUrl = normalizeWoodshedUrl(woodshedUrl);
-        woodshedRegistries = validateWoodshedRegistries(woodshedRegistries);
+        woodshedUrl = normalizeWoodshedUrl("woodshedUrl", woodshedUrl);
+        woodshedRegistries = validateWoodshedRegistries("woodshedRegistries", woodshedRegistries);
     }
 
-    private static String normalizeWoodshedUrl(String url) {
+    static String normalizeWoodshedUrl(String name, String url) {
         if (url == null || url.isBlank()) {
             return null;
         }
         if (!matchesWithValidPort(WOODSHED_URL, url)) {
-            throw new IllegalArgumentException("woodshedUrl must be http(s)://host[:port] without a path, port 1-65535");
+            throw new IllegalArgumentException(name + " must be http(s)://host[:port] without a path, port 1-65535");
         }
         return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
-    private static String validateWoodshedRegistries(String registries) {
+    static String validateWoodshedRegistries(String name, String registries) {
         if (registries == null) {
-            return DEFAULT_WOODSHED_REGISTRIES;
+            return null;
         }
         for (String registry : registries.split(",", -1)) {
             if (!matchesWithValidPort(REGISTRY, registry)) {
                 throw new IllegalArgumentException(
-                    "woodshedRegistries must be a comma-separated list of lowercase host[:port] without spaces, port 1-65535");
+                    name + " must be a comma-separated list of lowercase host[:port] without spaces, port 1-65535");
             }
         }
         return registries;
@@ -97,6 +99,19 @@ public record QemuConfig(
         }
         int number = Integer.parseInt(port);
         return number >= 1 && number <= 65535;
+    }
+
+    /** This configuration with each unset Woodshed value taken from the deployment; not for storing. */
+    public QemuConfig withWoodshedDefaults(WoodshedDefaults defaults) {
+        return new QemuConfig(qemuBinary, qemuImgBinary, baseImagePath, vmStoragePath,
+            cloudInitTemplatePath, sshPortRangeStart, sshPortRangeEnd, vncPortRangeStart, machineTypeMapping, enableKvm,
+            sshPublicKey, serialOutput, autoProvision, sshKeyPath,
+            woodshedUrl != null ? woodshedUrl : defaults.url(),
+            woodshedRegistries != null ? woodshedRegistries : defaults.registries());
+    }
+
+    public String woodshedRegistriesOrDefault() {
+        return woodshedRegistries != null ? woodshedRegistries : DEFAULT_WOODSHED_REGISTRIES;
     }
 
     @Override

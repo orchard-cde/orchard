@@ -4,6 +4,7 @@ import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.ProviderFactory;
 import dev.orchard.nursery.ProviderInstanceRegistry;
+import dev.orchard.nursery.qemu.WoodshedDefaults;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,8 +15,9 @@ import java.time.Duration;
 public class ProviderInstanceConfig {
 
     @Bean
-    public ProviderFactory providerFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig) {
-        return new ProviderFactory(fruitGrower, devcontainerCliConfig);
+    public ProviderFactory providerFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig,
+                                           WoodshedDefaults woodshedDefaults) {
+        return new ProviderFactory(fruitGrower, devcontainerCliConfig, woodshedDefaults);
     }
 
     @Bean(destroyMethod = "close")

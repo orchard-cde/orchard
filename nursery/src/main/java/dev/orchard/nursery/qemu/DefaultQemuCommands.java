@@ -100,8 +100,10 @@ class DefaultQemuCommands implements QemuCommands {
         return CloudInitTemplate.render("/cloud-init/qemu.yaml.tpl", Map.of(
             "ssh_authorized_keys_block", sshBlock,
             "cli_version", devcontainerCliConfig.version(),
-            "woodshed_write_files", WoodshedCloudInit.writeFiles(config.woodshedUrl(), config.woodshedRegistries()),
-            "woodshed_boot_check", WoodshedCloudInit.bootCheck(config.woodshedUrl(), config.woodshedRegistries())
+            "woodshed_write_files",
+            WoodshedCloudInit.writeFiles(config.woodshedUrl(), config.woodshedRegistriesOrDefault()),
+            "woodshed_boot_check",
+            WoodshedCloudInit.bootCheck(config.woodshedUrl(), config.woodshedRegistriesOrDefault())
         ));
     }
 

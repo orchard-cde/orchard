@@ -1,6 +1,6 @@
 # Woodshed
 
-Woodshed is a pull-through OCI image cache for QEMU groves. A new VM starts with an empty image store; with Woodshed, a layer that one grove has pulled is served to the next from local disk. It is a separate Spring Boot app, and groves do not depend on it unless a QEMU provider instance is pointed at it.
+Woodshed is a pull-through OCI image cache for QEMU groves. A new VM starts with an empty image store; with Woodshed, a layer that one grove has pulled is served to the next from local disk. It is a separate Spring Boot app, and groves do not depend on it unless the server or a QEMU provider instance is pointed at it.
 
 ## Limits
 
@@ -11,7 +11,7 @@ Woodshed is a pull-through OCI image cache for QEMU groves. A new VM starts with
 - **Devcontainer features are not cached.** `@devcontainers/cli` downloads them itself, not through Docker.
 - **The VM's health check runs once, at first boot.** It is not repeated on stop and start. A stopped Woodshed refuses the connection and Docker falls back to the real registry, but Docker does not give up on a mirror that accepts a request and never answers: a Woodshed that wedges during a pull fails the grove at the `devcontainer up` timeout.
 - **An unreachable Woodshed on another host slows pulls.** If packets to it are dropped, not refused, after the VM's first boot, Docker waits on the mirror before falling back to the real registry: about 150 s was measured for a small image.
-- **A custom base image's `/etc/docker/daemon.json` is overwritten** when `woodshedUrl` is set.
+- **A custom base image's `/etc/docker/daemon.json` is overwritten** when Woodshed is on for the provider instance.
 
 ## Running it
 
@@ -52,7 +52,7 @@ With rootless podman, use a named volume with the `U` option (`-v woodshed:/var/
 | `orchard.woodshed.connect-timeout` | `5s` | Upstream connect timeout. |
 | `orchard.woodshed.idle-read-timeout` | `30s` | Upstream idle-read timeout. |
 
-To add a registry, pass a file with `--spring.config.additional-location=file:/path/to/woodshed.yml`, keeping the brackets so that Spring does not strip the dots, and add the same host to `woodshedRegistries` below:
+To add a registry, pass a file with `--spring.config.additional-location=file:/path/to/woodshed.yml`, keeping the brackets so that Spring does not strip the dots, and add the same host to the registries the VMs pull through (below):
 
 ```yaml
 orchard:
@@ -72,19 +72,27 @@ A tag value such as `source:cache`, like the metric itself, does not exist until
 
 ## Pointing QEMU groves at it
 
-Two settings on a `qemu-local` [provider instance](using-orchard.md#providers):
+Woodshed is normally one service for the whole deployment, so set it once on the Orchard server:
 
-| Setting | Default | Meaning |
-|---------|---------|---------|
-| `woodshedUrl` | unset (off) | `http(s)://host[:port]` of Woodshed as the VM reaches it, for example `http://10.0.2.2:5050`. |
-| `woodshedRegistries` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries the VM pulls through Woodshed. Comma-separated, no spaces. |
+| Server property | Environment variable | Default | Meaning |
+|-----------------|----------------------|---------|---------|
+| `orchard.woodshed.url` | `ORCHARD_WOODSHED_URL` | unset (off) | `http(s)://host[:port]` of Woodshed as the VM reaches it. For local QEMU with Woodshed on the same host: `http://10.0.2.2:5050`. |
+| `orchard.woodshed.registries` | `ORCHARD_WOODSHED_REGISTRIES` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries the VM pulls through Woodshed. Comma-separated, no spaces. Leave the variable out to get the default; an empty value is refused. |
 
-For the seeded `qemu-local` instance:
+```bash
+ORCHARD_WOODSHED_URL=http://10.0.2.2:5050 ./gradlew :trellis:bootRun
+```
+
+The server does not start with a value that a provider instance would refuse.
+
+These are defaults that every `qemu-local` [provider instance](using-orchard.md#providers) falls back to. An instance's own `woodshedUrl` or `woodshedRegistries` overrides the server's, each on its own. An instance cannot turn Woodshed off while the server sets `orchard.woodshed.url`: an unset or blank `woodshedUrl` means the server's. The fallback is not written into the instance, so `trowel provider show` prints only its own values.
+
+For one instance only:
 
 ```bash
 trowel provider edit qemu-local qemu-local --woodshed-url http://10.0.2.2:5050
 ```
 
-`trowel provider add qemu-local` takes `--woodshed-url` and `--woodshed-registries` too. `--clear-woodshed-url` turns it off; `--clear-woodshed-registries` returns to the default list.
+`trowel provider add qemu-local` takes `--woodshed-url` and `--woodshed-registries` too. `--clear-woodshed-url` and `--clear-woodshed-registries` return the instance to the server's setting.
 
-The settings apply to groves planted afterwards; an existing VM keeps what it was given at first boot. At boot the VM requests `<woodshedUrl>/v2/` with a 5 second limit and drops the mirror configuration if that fails, so a Woodshed that is down at that moment does not stop the grove.
+A change applies to groves planted afterwards; an existing VM keeps what it was given at first boot. At boot the VM requests `<url>/v2/` with a 5 second limit and drops the mirror configuration if that fails, so a Woodshed that is down at that moment does not stop the grove.

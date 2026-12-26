@@ -15,6 +15,7 @@ import dev.orchard.nursery.kubernetes.KubernetesConfig;
 import dev.orchard.nursery.kubernetes.KubernetesGroveProvider;
 import dev.orchard.nursery.qemu.QemuConfig;
 import dev.orchard.nursery.qemu.QemuGroveProvider;
+import dev.orchard.nursery.qemu.WoodshedDefaults;
 import dev.orchard.vine.ContainerCommandRunner;
 import dev.orchard.vine.KubernetesClients;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -29,7 +30,11 @@ public class ProviderFactory {
     private final FruitGrower fruitGrower;
     private final DevcontainerCliConfig devcontainerCliConfig;
 
-    public ProviderFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig) {
+    private final WoodshedDefaults woodshedDefaults;
+
+    public ProviderFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig,
+                           WoodshedDefaults woodshedDefaults) {
+        this.woodshedDefaults = woodshedDefaults;
         this.fruitGrower = fruitGrower;
         this.devcontainerCliConfig = devcontainerCliConfig;
     }
@@ -39,7 +44,8 @@ public class ProviderFactory {
         UUID id = instance.id();
         String name = instance.name();
         return switch (instance.type()) {
-            case QEMU_LOCAL -> new QemuGroveProvider(id, name, (QemuConfig) bound, devcontainerCliConfig, fruitGrower);
+            case QEMU_LOCAL -> new QemuGroveProvider(id, name,
+                ((QemuConfig) bound).withWoodshedDefaults(woodshedDefaults), devcontainerCliConfig, fruitGrower);
             case AWS_EC2 -> buildEc2(id, name, (Ec2Config) bound);
             case GCP_COMPUTE -> new GoogleComputeGroveProvider(id, name, (GoogleComputeConfig) bound, fruitGrower);
             case AZURE_VM -> new AzureVmGroveProvider(id, name, (AzureConfig) bound, fruitGrower);

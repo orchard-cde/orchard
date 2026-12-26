@@ -116,7 +116,7 @@ Limitations:
 
 ## Providers
 
-A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured; nothing reads provider settings from `application.yml`. You create, change, and remove them with `trowel provider` while the server runs.
+A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured; the one provider setting read from the server's `application.yml` or environment is the deployment's [Woodshed](woodshed.md), which `qemu-local` instances fall back to. You create, change, and remove them with `trowel provider` while the server runs.
 
 On first start with no instances, the server seeds two from platform defaults: `qemu-local` (type `qemu-local`, the default) and `container` (type `container`). The default is the instance `trowel grove plant` uses without `--provider`; exactly one instance is the default at a time. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance.
 
@@ -170,8 +170,8 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `serialOutput` | string | |
 | `autoProvision` | boolean | |
 | `sshKeyPath` | path | |
-| `woodshedUrl` | string | `http(s)://host[:port]` (port 1-65535) of the Woodshed image cache as the VM reaches it. Optional: omitted, null or blank turns it off. See [Woodshed](woodshed.md). |
-| `woodshedRegistries` | string | Comma-separated lowercase `host[:port]` (port 1-65535), no spaces; each dot-separated label starts and ends with a letter or digit. Optional: omitted or null means `docker.io,mcr.microsoft.com,ghcr.io`. |
+| `woodshedUrl` | string | `http(s)://host[:port]` (port 1-65535) of the Woodshed image cache as the VM reaches it. Optional: omitted, null or blank uses the server's `orchard.woodshed.url`, and is off if that is unset. See [Woodshed](woodshed.md). |
+| `woodshedRegistries` | string | Comma-separated lowercase `host[:port]` (port 1-65535), no spaces; each dot-separated label starts and ends with a letter or digit. Optional: omitted or null uses the server's `orchard.woodshed.registries`, and `docker.io,mcr.microsoft.com,ghcr.io` if that is unset. |
 
 #### aws-ec2
 
