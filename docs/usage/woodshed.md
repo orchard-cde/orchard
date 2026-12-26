@@ -79,16 +79,12 @@ Two settings on a `qemu-local` [provider instance](using-orchard.md#providers):
 | `woodshedUrl` | unset (off) | `http(s)://host[:port]` of Woodshed as the VM reaches it, for example `http://10.0.2.2:5050`. |
 | `woodshedRegistries` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries the VM pulls through Woodshed. Comma-separated, no spaces. |
 
-`trowel provider add` and `edit` have no options for them. Set them through the provider API, which replaces the whole config on update, so send back the stored config with the change. With `jq`, for the seeded `qemu-local` instance on a local server without authentication:
+For the seeded `qemu-local` instance:
 
 ```bash
-api=http://localhost:8080/api/nursery/providers
-body=$(curl -fsS "$api" | jq '.[] | select(.name == "qemu-local")
-    | {id, name, type, config: (.config + {woodshedUrl: "http://10.0.2.2:5050"})}')
-curl -fsS -X PUT "$api/$(jq -r .id <<<"$body")" \
-    -H 'Content-Type: application/json' -d "$(jq 'del(.id)' <<<"$body")"
+trowel provider edit qemu-local qemu-local --woodshed-url http://10.0.2.2:5050
 ```
 
-On a server with OAuth2 enabled, add an `Authorization: Bearer` header to both requests. A later `trowel provider edit qemu-local` keeps the stored values. Set `woodshedUrl` to `null` to turn it off.
+`trowel provider add qemu-local` takes `--woodshed-url` and `--woodshed-registries` too. `--clear-woodshed-url` turns it off; `--clear-woodshed-registries` returns to the default list.
 
 The settings apply to groves planted afterwards; an existing VM keeps what it was given at first boot. At boot the VM requests `<woodshedUrl>/v2/` with a 5 second limit and drops the mirror configuration if that fails, so a Woodshed that is down at that moment does not stop the grove.

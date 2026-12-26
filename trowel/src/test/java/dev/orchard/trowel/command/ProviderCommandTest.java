@@ -235,7 +235,21 @@ class ProviderCommandTest {
             + "\"sshPortRangeStart\":\"10022\",\"sshPortRangeEnd\":\"10099\",\"vncPortRangeStart\":\"5900\","
             + "\"machineTypeMapping\":{\"2\":{\"memoryMb\":\"4096\",\"diskGb\":\"50\"}},"
             + "\"enableKvm\":\"false\",\"sshPublicKey\":\"ssh-ed25519 AAAA\",\"serialOutput\":\"file\","
-            + "\"autoProvision\":\"true\",\"sshKeyPath\":null}}");
+            + "\"autoProvision\":\"true\",\"sshKeyPath\":null,"
+            + "\"woodshedUrl\":null,\"woodshedRegistries\":null}}");
+    }
+
+    @Test
+    void add_qemu_woodshedOptionsSent() {
+        int exit = run("add", "qemu-local", "--name", "lab",
+            "--qemu-binary", "q", "--qemu-img-binary", "i", "--base-image-path", "b", "--vm-storage-path", "v",
+            "--cloud-init-template-path", "c", "--ssh-port-range-start", "1", "--ssh-port-range-end", "2",
+            "--vnc-port-range-start", "3", "--ssh-public-key", "k", "--serial-output", "s", "--enable-kvm",
+            "--auto-provision", "--woodshed-url", "http://10.0.2.2:5050", "--woodshed-registries", "docker.io");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains(
+            "\"woodshedUrl\":\"http://10.0.2.2:5050\",\"woodshedRegistries\":\"docker.io\"");
     }
 
     @Test
@@ -556,6 +570,18 @@ class ProviderCommandTest {
         assertThat(requests).containsExactly("GET " + BASE, "PUT " + BASE + "/" + AWS_ID);
         assertThat(body.get()).isEqualTo("{\"name\":\"local\",\"type\":\"container\","
             + "\"config\":{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":null}}");
+    }
+
+    @Test
+    void edit_clearWoodshedOptions_sendsNull() {
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"qemu-local\",\"name\":\"lab\",\"isDefault\":false,"
+            + "\"config\":{\"woodshedUrl\":\"http://10.0.2.2:5050\",\"woodshedRegistries\":\"docker.io\"},"
+            + STAMPS + "}]";
+
+        int exit = run("edit", "qemu-local", "lab", "--clear-woodshed-url", "--clear-woodshed-registries");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains("\"config\":{\"woodshedUrl\":null,\"woodshedRegistries\":null}");
     }
 
     @Test
