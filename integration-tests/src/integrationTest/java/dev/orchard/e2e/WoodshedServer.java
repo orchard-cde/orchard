@@ -35,7 +35,7 @@ final class WoodshedServer implements AutoCloseable {
             "--server.address=127.0.0.1",
             "--server.port=" + port,
             "--spring.threads.virtual.enabled=true",
-            "--orchard.woodshed.storage-path=" + directory.resolve("cache"),
+            "--orchard.woodshed.storage.file.base-path=" + directory.resolve("cache"),
             "--orchard.woodshed.upstreams.[docker.io].url=https://registry-1.docker.io",
             "--orchard.woodshed.upstreams.[mcr.microsoft.com].url=https://mcr.microsoft.com",
             "--orchard.woodshed.upstreams.[ghcr.io].url=https://ghcr.io",

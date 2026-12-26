@@ -23,7 +23,7 @@ public class FileManifestStore implements ManifestStore {
 
     @Autowired
     public FileManifestStore(WoodshedProperties properties) {
-        this(properties.storagePath());
+        this(properties.storage().file().basePath());
     }
 
     public FileManifestStore(Path root) {

@@ -17,7 +17,7 @@ public class FileBlobStore implements BlobStore {
 
     @Autowired
     public FileBlobStore(WoodshedProperties properties) throws IOException {
-        this(properties.storagePath());
+        this(properties.storage().file().basePath());
     }
 
     public FileBlobStore(Path root) throws IOException {

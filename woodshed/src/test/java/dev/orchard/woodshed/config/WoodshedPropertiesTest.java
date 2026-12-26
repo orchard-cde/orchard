@@ -39,13 +39,22 @@ class WoodshedPropertiesTest {
     void shippedDefaultsAreLoopbackWithBoundedTimeouts() {
         runner.run(context -> {
             var props = context.getBean(WoodshedProperties.class);
-            assertThat(props.storagePath())
+            assertThat(props.storage().type()).isEqualTo(WoodshedProperties.StorageType.FILE);
+            assertThat(props.storage().file().basePath())
                     .isEqualTo(Path.of(System.getProperty("user.home"), ".orchard", "woodshed"));
             assertThat(props.connectTimeout()).isEqualTo(Duration.ofSeconds(5));
             assertThat(props.idleReadTimeout()).isEqualTo(Duration.ofSeconds(30));
             var environment = context.getEnvironment();
             assertThat(environment.getProperty("server.address")).isEqualTo("127.0.0.1");
             assertThat(environment.getProperty("server.port")).isEqualTo("5050");
+        });
+    }
+
+    @Test
+    void storageTypeWithNoImplementationFailsStartup() {
+        runner.withPropertyValues("orchard.woodshed.storage.type=s3").run(context -> {
+            assertThat(context).hasFailed();
+            assertThat(context.getStartupFailure()).rootCause().hasMessageContaining("s3");
         });
     }
 }

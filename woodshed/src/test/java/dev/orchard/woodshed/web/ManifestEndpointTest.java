@@ -51,7 +51,7 @@ class ManifestEndpointTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("orchard.woodshed.storage-path", storage::toString);
+        registry.add("orchard.woodshed.storage.file.base-path", storage::toString);
         registry.add("orchard.woodshed.upstreams.[docker.io].url", () -> REGISTRY.url().toString());
         registry.add("orchard.woodshed.upstreams.[ghcr.io].url", () -> REGISTRY.url() + "/ghcr");
     }
@@ -531,7 +531,7 @@ class ManifestEndpointTest {
         // A second application on the same storage, with nothing listening at its upstream.
         try (var restarted = new SpringApplicationBuilder(WoodshedApplication.class).run(
                 "--server.port=0",
-                "--orchard.woodshed.storage-path=" + storage,
+                "--orchard.woodshed.storage.file.base-path=" + storage,
                 "--orchard.woodshed.upstreams.[docker.io].url=http://127.0.0.1:1")) {
             String restartedPort = restarted.getEnvironment().getProperty("local.server.port");
             var response = http.send(HttpRequest.newBuilder(

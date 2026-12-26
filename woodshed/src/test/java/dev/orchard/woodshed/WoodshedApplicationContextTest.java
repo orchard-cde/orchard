@@ -21,7 +21,7 @@ class WoodshedApplicationContextTest {
 
     @DynamicPropertySource
     static void storagePath(DynamicPropertyRegistry registry) {
-        registry.add("orchard.woodshed.storage-path", storage::toString);
+        registry.add("orchard.woodshed.storage.file.base-path", storage::toString);
     }
 
     @Autowired

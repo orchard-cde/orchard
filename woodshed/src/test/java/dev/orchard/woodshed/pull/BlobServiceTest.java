@@ -31,7 +31,7 @@ class BlobServiceTest {
         Digest digest = Digest.of(bytes);
         try (FakeRegistry registry = FakeRegistry.start()) {
             registry.stub("/v2/library/a/blobs/" + digest, Reply.ok(bytes));
-            var properties = new WoodshedProperties(storage,
+            var properties = new WoodshedProperties(null,
                     Map.of("docker.io", new WoodshedProperties.Upstream(registry.url())),
                     Duration.ofSeconds(5), Duration.ofSeconds(5));
             AtomicBoolean failing = new AtomicBoolean(true);

@@ -28,13 +28,13 @@ By default it listens on `127.0.0.1:5050`. A QEMU guest reaches the host's loopb
 
 ### In a container
 
-The container needs `SERVER_ADDRESS=0.0.0.0`, because a loopback bind inside the container is unreachable from outside it, and `ORCHARD_WOODSHED_STORAGE_PATH` on a volume writable by uid 10001. Publish the port on the host's loopback only:
+The container needs `SERVER_ADDRESS=0.0.0.0`, because a loopback bind inside the container is unreachable from outside it, and `ORCHARD_WOODSHED_STORAGE_FILE_BASE_PATH` on a volume writable by uid 10001. Publish the port on the host's loopback only:
 
 ```bash
 sudo install -d -o 10001 -g 10001 /srv/woodshed
 docker run -d --name woodshed -p 127.0.0.1:5050:5050 \
     -e SERVER_ADDRESS=0.0.0.0 \
-    -e ORCHARD_WOODSHED_STORAGE_PATH=/var/lib/woodshed \
+    -e ORCHARD_WOODSHED_STORAGE_FILE_BASE_PATH=/var/lib/woodshed \
     -v /srv/woodshed:/var/lib/woodshed \
     ghcr.io/orchard-cde/orchard-woodshed:vX.Y.Z
 ```
@@ -47,7 +47,8 @@ With rootless podman, use a named volume with the `U` option (`-v woodshed:/var/
 |----------|---------|---------|
 | `server.address` | `127.0.0.1` | Bind address. Binding wider exposes an unauthenticated service. |
 | `server.port` | `5050` | |
-| `orchard.woodshed.storage-path` | `${user.home}/.orchard/woodshed` | Cache directory. It survives restarts. |
+| `orchard.woodshed.storage.type` | `file` | Storage backend. Only `file` (local disk) exists. |
+| `orchard.woodshed.storage.file.base-path` | `${user.home}/.orchard/woodshed` | Cache directory. It survives restarts. |
 | `orchard.woodshed.upstreams` | `docker.io`, `mcr.microsoft.com`, `ghcr.io` | Registry name to `url`. Requests for any other registry get 404. |
 | `orchard.woodshed.connect-timeout` | `5s` | Upstream connect timeout. |
 | `orchard.woodshed.idle-read-timeout` | `30s` | Upstream idle-read timeout. |

@@ -82,7 +82,7 @@ class BlobEndpointTest {
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
-        registry.add("orchard.woodshed.storage-path", storage::toString);
+        registry.add("orchard.woodshed.storage.file.base-path", storage::toString);
         registry.add("orchard.woodshed.upstreams.[docker.io].url", () -> REGISTRY.url().toString());
         registry.add("orchard.woodshed.upstreams.[ghcr.io].url", () -> REGISTRY.url() + "/ghcr");
     }

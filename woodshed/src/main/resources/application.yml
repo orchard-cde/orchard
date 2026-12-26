@@ -11,7 +11,10 @@ spring:
 
 orchard:
   woodshed:
-    storage-path: ${user.home}/.orchard/woodshed
+    storage:
+      type: file
+      file:
+        base-path: ${user.home}/.orchard/woodshed
     # The bracketed keys keep Spring from stripping the dots.
     upstreams:
       "[docker.io]":
