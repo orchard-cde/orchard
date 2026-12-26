@@ -1,5 +1,6 @@
 package dev.orchard.gateway.api;
 
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.auth.FenceTokenClient;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;

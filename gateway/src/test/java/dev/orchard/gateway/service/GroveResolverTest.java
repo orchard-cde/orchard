@@ -1,7 +1,7 @@
 package dev.orchard.gateway.service;
 
-import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteKind;
+import dev.orchard.core.model.RouteConnectionDetails.Vm;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.api.TrellisApiClient;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +20,7 @@ class GroveResolverTest {
     void resolve_delegatesForValidUuid() {
         TrellisApiClient trellis = mock(TrellisApiClient.class);
         UUID groveId = UUID.randomUUID();
-        GatewayRoute route = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", RouteKind.VM, "127.0.0.1", 22, null, null, null, null, null);
+        GatewayRoute route = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", new Vm("127.0.0.1", 22));
         when(trellis.resolveGrove(groveId)).thenReturn(Optional.of(route));
 
         GroveResolver resolver = new GroveResolver(trellis);

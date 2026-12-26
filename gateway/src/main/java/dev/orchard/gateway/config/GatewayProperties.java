@@ -1,8 +1,10 @@
 package dev.orchard.gateway.config;
 
+import dev.orchard.vine.KubernetesRetry;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.nio.file.Path;
+import java.time.Duration;
 
 @ConfigurationProperties("orchard.gateway")
 public class GatewayProperties {
@@ -10,9 +12,12 @@ public class GatewayProperties {
     private int sshPort = 2222;
     private String hostKeyPath = Path.of(System.getProperty("user.home"), ".orchard", "gateway-host-key").toString();
     private String internalSshKeyPath = Path.of(System.getProperty("user.home"), ".ssh", "orchard_ed25519").toString();
+    /** How long a relay waits for a client that is not taking output, while its channel stays open. */
+    private Duration waitForSpaceTimeout = Duration.ofDays(365);
     private final Fence fence = new Fence();
     private final OAuth2 oauth2 = new OAuth2();
     private final Trellis trellis = new Trellis();
+    private final Kubernetes kubernetes = new Kubernetes();
 
     public static class Fence {
         private String issuerUri = "http://localhost:7779";
@@ -29,6 +34,20 @@ public class GatewayProperties {
         public void setClientSecret(String clientSecret) { this.clientSecret = clientSecret; }
     }
 
+    /** How Kubernetes API calls that may be made again are repeated. */
+    public static class Kubernetes {
+        private int apiRetries = KubernetesRetry.DEFAULT.retries();
+        private Duration apiRetryDelay = KubernetesRetry.DEFAULT.firstDelay();
+        private Duration apiRetryTimeout = KubernetesRetry.DEFAULT.timeout();
+        public int getApiRetries() { return apiRetries; }
+        public void setApiRetries(int apiRetries) { this.apiRetries = apiRetries; }
+        public Duration getApiRetryDelay() { return apiRetryDelay; }
+        public void setApiRetryDelay(Duration apiRetryDelay) { this.apiRetryDelay = apiRetryDelay; }
+        public Duration getApiRetryTimeout() { return apiRetryTimeout; }
+        public void setApiRetryTimeout(Duration apiRetryTimeout) { this.apiRetryTimeout = apiRetryTimeout; }
+        public KubernetesRetry retry() { return new KubernetesRetry(apiRetries, apiRetryDelay, apiRetryTimeout); }
+    }
+
     public static class Trellis {
         private String baseUrl = "http://localhost:8080";
         public String getBaseUrl() { return baseUrl; }
@@ -41,7 +60,10 @@ public class GatewayProperties {
     public void setHostKeyPath(String hostKeyPath) { this.hostKeyPath = hostKeyPath; }
     public String getInternalSshKeyPath() { return internalSshKeyPath; }
     public void setInternalSshKeyPath(String internalSshKeyPath) { this.internalSshKeyPath = internalSshKeyPath; }
+    public Duration getWaitForSpaceTimeout() { return waitForSpaceTimeout; }
+    public void setWaitForSpaceTimeout(Duration waitForSpaceTimeout) { this.waitForSpaceTimeout = waitForSpaceTimeout; }
     public Fence getFence() { return fence; }
     public OAuth2 getOauth2() { return oauth2; }
     public Trellis getTrellis() { return trellis; }
+    public Kubernetes getKubernetes() { return kubernetes; }
 }

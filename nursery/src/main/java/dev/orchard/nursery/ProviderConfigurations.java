@@ -5,6 +5,7 @@ import dev.orchard.nursery.aws.Ec2Config;
 import dev.orchard.nursery.azure.AzureConfig;
 import dev.orchard.nursery.container.ContainerConfig;
 import dev.orchard.nursery.gcp.GoogleComputeConfig;
+import dev.orchard.nursery.kubernetes.KubernetesConfig;
 import dev.orchard.nursery.qemu.QemuConfig;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.type.TypeReference;
@@ -44,6 +45,11 @@ public final class ProviderConfigurations {
             }))
         .build();
 
+    /** For Kubernetes, whose record defaults or rejects an absent value itself. */
+    private static final JsonMapper OPTIONAL_KEYS_MAPPER = MAPPER.rebuild()
+        .disable(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+        .build();
+
     private ProviderConfigurations() {
     }
 
@@ -54,6 +60,7 @@ public final class ProviderConfigurations {
             case AZURE_VM -> AzureConfig.class;
             case GCP_COMPUTE -> GoogleComputeConfig.class;
             case CONTAINER -> ContainerConfig.class;
+            case KUBERNETES -> KubernetesConfig.class;
         };
     }
 
@@ -67,7 +74,8 @@ public final class ProviderConfigurations {
             complete.putIfAbsent("woodshedRegistries", null);
         }
         try {
-            return MAPPER.convertValue(complete, configClass);
+            JsonMapper mapper = type == ProviderType.KUBERNETES ? OPTIONAL_KEYS_MAPPER : MAPPER;
+            return mapper.convertValue(complete, configClass);
         } catch (DatabindException e) {
             String path = e.getPath().stream()
                 .map(ref -> ref.getPropertyName() != null ? ref.getPropertyName() : "[" + ref.getIndex() + "]")

@@ -876,6 +876,18 @@ class FruitGrowerTest {
             "'docker' 'exec' 'cid1' '/bin/sh' '-c' 'echo '\\''hi'\\''; touch /tmp/x'");
     }
 
+    @Test
+    void inContainer_argvCommand_isJoinedWithSpaces() throws Exception {
+        var runner = new RecordingRunner();
+        var seed = Seed.devcontainer().name("n").image("img")
+            .postStartCommand(new LifecycleCommand.Sequential(List.of("echo", "$HOME")))
+            .build();
+
+        plainGrower().ripen(target(runner, "/h/ws", ContainerRuntime.DOCKER), runningFruit(seed)).join();
+
+        assertThat(runner.commands).contains("'docker' 'exec' 'cid1' '/bin/sh' '-c' 'echo $HOME'");
+    }
+
     private static ExecTarget atWorkspace(String workspacePath) {
         return argThat(t -> t != null && workspacePath.equals(t.workspacePath()));
     }

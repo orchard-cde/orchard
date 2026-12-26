@@ -25,6 +25,11 @@ public final class StubCommandRunner implements CommandRunner {
     }
 
     @Override
+    public String execute(String command, byte[] stdin, long timeoutSeconds) {
+        return STDOUT;
+    }
+
+    @Override
     public void executeStreaming(String command, Consumer<String> lineConsumer, long timeoutSeconds) {
         lineConsumer.accept(STDOUT);
     }

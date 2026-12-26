@@ -11,9 +11,12 @@ import dev.orchard.nursery.container.ContainerConfig;
 import dev.orchard.nursery.container.ContainerGroveProvider;
 import dev.orchard.nursery.gcp.GoogleComputeConfig;
 import dev.orchard.nursery.gcp.GoogleComputeGroveProvider;
+import dev.orchard.nursery.kubernetes.KubernetesConfig;
+import dev.orchard.nursery.kubernetes.KubernetesGroveProvider;
 import dev.orchard.nursery.qemu.QemuConfig;
 import dev.orchard.nursery.qemu.QemuGroveProvider;
 import dev.orchard.vine.ContainerCommandRunner;
+import dev.orchard.vine.KubernetesClients;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.ec2.Ec2Client;
@@ -44,6 +47,11 @@ public class ProviderFactory {
                 ContainerConfig cfg = (ContainerConfig) bound;
                 yield new ContainerGroveProvider(id, name, cfg, fruitGrower,
                     new ContainerCommandRunner(cfg.engineUrl()));
+            }
+            case KUBERNETES -> {
+                KubernetesConfig cfg = (KubernetesConfig) bound;
+                yield new KubernetesGroveProvider(id, name, cfg, devcontainerCliConfig, fruitGrower,
+                    KubernetesClients.create(cfg.kubeconfig()));
             }
         };
     }

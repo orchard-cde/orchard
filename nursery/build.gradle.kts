@@ -13,6 +13,8 @@ configurations.all {
 dependencies {
     api(project(":core"))
     api(project(":vine"))
+    // PodDevcontainer reads devcontainer.metadata entries with the devcontainer.json parser.
+    implementation(project(":harvest"))
 
     // DevcontainerCliConfig is a Spring @ConfigurationProperties record; spring-boot provides the annotation.
     // Versions resolved via the Spring Boot BOM applied in the root build.
@@ -27,6 +29,7 @@ dependencies {
     runtimeOnly("software.amazon.awssdk:sts") // for default credential chain (web-identity tokens)
 
     testImplementation("org.yaml:snakeyaml")
+    testImplementation(testFixtures(project(":vine")))
     testRuntimeOnly("org.slf4j:slf4j-simple")
 
     // Cloud provider SDK dependencies will be added when implementations are ready:
@@ -40,3 +43,4 @@ jmh {
     resultFormat.set("JSON")
     resultsFile.set(layout.buildDirectory.file("results/jmh/results.json").get().asFile)
 }
+

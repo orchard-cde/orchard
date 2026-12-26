@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Configuration for the local container provider: the host directory under which each plot's workspace
+ * Configuration for the container provider: the host directory under which each plot's workspace
  * lives (default {@code ${user.home}/.orchard/plots}), and the engine endpoint ({@code unix://} or
  * {@code tcp://}), null to use the environment's engine, and the memory per CPU count.
  */

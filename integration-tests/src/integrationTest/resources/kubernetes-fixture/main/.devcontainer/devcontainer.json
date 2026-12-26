@@ -1,0 +1,16 @@
+{
+  "name": "orchard-k8s-e2e",
+  // The build pod does not give the host's network: the option is dropped, or the build fails.
+  "build": { "dockerfile": "Dockerfile", "options": ["--network=host"] },
+  "features": { "./hello": {} },
+  "containerEnv": { "E2E_CONTAINER_ENV": "from-container-env" },
+  "remoteEnv": { "E2E_REMOTE_ENV": "${containerEnv:E2E_CONTAINER_ENV}-remote" },
+  "initializeCommand": "echo initialized > initialized",
+  "onCreateCommand": "echo on-create >> \"$HOME/lifecycle\"",
+  "updateContentCommand": "git rev-parse HEAD > \"$HOME/head\"",
+  "postCreateCommand": "echo post-create >> \"$HOME/lifecycle\"",
+  "postStartCommand": "echo post-start >> \"$HOME/lifecycle\"; sleep 86400 &",
+  "secrets": {
+    "ORCHARD_E2E_SECRET": { "description": "Set by the Orchard e2e suite." }
+  }
+}

@@ -206,6 +206,12 @@ public class ProviderCommand implements Callable<Integer> {
             return create(options, args.name);
         }
 
+        @CommandLine.Command(name = "kubernetes", description = "Create a kubernetes instance")
+        int kubernetes(@CommandLine.Mixin(name = "options") ProviderOptions.Kubernetes options,
+                       @CommandLine.Mixin AddArgs args) {
+            return create(options, args.name);
+        }
+
         private int create(ProviderOptions options, String name) {
             Map<String, Object> config;
             try {
@@ -261,6 +267,81 @@ public class ProviderCommand implements Callable<Integer> {
                       @CommandLine.Mixin EditArgs args,
                       @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null") boolean clearEngineUrl) {
             return update(options, args, args.cleared(clearEngineUrl, "engineUrl"));
+        }
+
+        @CommandLine.Command(name = "kubernetes", description = "Edit a kubernetes instance")
+        int kubernetes(@CommandLine.Mixin(name = "options") ProviderOptions.Kubernetes options,
+                       @CommandLine.Mixin EditArgs args,
+                       @CommandLine.Mixin KubernetesClearFlags flags) {
+            Set<String> cleared = args.cleared(flags.storageClass, "storageClass");
+            Map.ofEntries(
+                    Map.entry("builderImage", flags.builderImage),
+                    Map.entry("buildkitImage", flags.buildkitImage),
+                    Map.entry("pauseImage", flags.pauseImage),
+                    Map.entry("kubeconfig", flags.kubeconfig),
+                    Map.entry("readyTimeoutSeconds", flags.readyTimeoutSeconds),
+                    Map.entry("setupTimeoutSeconds", flags.setupTimeoutSeconds),
+                    Map.entry("buildTimeoutSeconds", flags.buildTimeoutSeconds),
+                    Map.entry("deleteTimeoutSeconds", flags.deleteTimeoutSeconds),
+                    Map.entry("closeDrainTimeoutSeconds", flags.closeDrainTimeoutSeconds),
+                    Map.entry("apiRetries", flags.apiRetries),
+                    Map.entry("apiRetryDelayMillis", flags.apiRetryDelayMillis),
+                    Map.entry("apiRetryTimeoutSeconds", flags.apiRetryTimeoutSeconds))
+                .forEach((field, clear) -> {
+                    if (clear) {
+                        cleared.add(field);
+                    }
+                });
+            return update(options, args, cleared);
+        }
+
+        static final class KubernetesClearFlags {
+
+            @CommandLine.Option(names = "--clear-builder-image", description = "Set builderImage to null")
+            boolean builderImage;
+
+            @CommandLine.Option(names = "--clear-buildkit-image", description = "Set buildkitImage to null")
+            boolean buildkitImage;
+
+            @CommandLine.Option(names = "--clear-pause-image", description = "Set pauseImage to null")
+            boolean pauseImage;
+
+            @CommandLine.Option(names = "--clear-storage-class", description = "Set storageClass to null")
+            boolean storageClass;
+
+            @CommandLine.Option(names = "--clear-kubeconfig", description = "Set kubeconfig to null")
+            boolean kubeconfig;
+
+            @CommandLine.Option(names = "--clear-ready-timeout-seconds",
+                description = "Set readyTimeoutSeconds to null")
+            boolean readyTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-setup-timeout-seconds",
+                description = "Set setupTimeoutSeconds to null")
+            boolean setupTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-build-timeout-seconds",
+                description = "Set buildTimeoutSeconds to null")
+            boolean buildTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-delete-timeout-seconds",
+                description = "Set deleteTimeoutSeconds to null")
+            boolean deleteTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-close-drain-timeout-seconds",
+                description = "Set closeDrainTimeoutSeconds to null")
+            boolean closeDrainTimeoutSeconds;
+
+            @CommandLine.Option(names = "--clear-api-retries", description = "Set apiRetries to null")
+            boolean apiRetries;
+
+            @CommandLine.Option(names = "--clear-api-retry-delay-millis",
+                description = "Set apiRetryDelayMillis to null")
+            boolean apiRetryDelayMillis;
+
+            @CommandLine.Option(names = "--clear-api-retry-timeout-seconds",
+                description = "Set apiRetryTimeoutSeconds to null")
+            boolean apiRetryTimeoutSeconds;
         }
 
         private int update(ProviderOptions options, EditArgs args, Set<String> cleared) {

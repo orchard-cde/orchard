@@ -1,9 +1,11 @@
 package dev.orchard.vine;
 
 import dev.orchard.core.model.ContainerPlot;
+import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.PlotState;
+import dev.orchard.core.model.PodPlot;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -23,7 +25,7 @@ class ContainerVineTest {
     private final UUID plotId = UUID.randomUUID();
 
     private ContainerPlot plot(ContainerRuntime runtime) {
-        return new ContainerPlot(plotId, UUID.randomUUID(), UUID.randomUUID(), "c-1", PlotState.ROOTED, Instant.now(),
+        return new EngineContainerPlot(plotId, UUID.randomUUID(), UUID.randomUUID(), "c-1", PlotState.ROOTED, Instant.now(),
             Instant.now(), Path.of("/ws"), runtime, new ContainerSpec(1, 512), null);
     }
 
@@ -157,6 +159,24 @@ class ContainerVineTest {
             "'podman' 'exec' 'abc' '/bin/sh' '-c' 'id'");
     }
 
+    private ContainerPlot podPlot() {
+        return new PodPlot(plotId, UUID.randomUUID(), UUID.randomUUID(), "grove-1", PlotState.ROOTED, Instant.now(),
+            Instant.now(), Path.of("/ws"), new ContainerSpec(1, 512), null, "groves", "grove-1", 20);
+    }
+
+    @Test
+    void podPlot_entersWithoutLookingUpAContainer() throws Exception {
+        RecordingRunner pod = new RecordingRunner();
+        new ContainerVine(podPlot(), pod).commands().execute("id");
+        new ContainerVine(podPlot().withRemoteUser("dev"), pod).commands()
+            .execute("cat", "v".getBytes(java.nio.charset.StandardCharsets.UTF_8), 5);
+
+        assertThat(pod.commands).containsExactly(
+            "'/.orchard/enter' '/bin/sh' '-c' 'id'",
+            "'/.orchard/enter' '-u' 'dev' '/bin/sh' '-c' 'cat'");
+        assertThat(pod.stdinSeen).containsExactly('v');
+    }
+
     @Test
     void quotesSingleQuotes() throws Exception {
         RecordingRunner local = new RecordingRunner();
@@ -182,7 +202,11 @@ class ContainerVineTest {
 
         assertThat(vine.commands().readFile("/etc/a b")).contains("out");
         assertThat(local.commands.get(1))
-            .isEqualTo("'docker' 'exec' 'abc' '/bin/sh' '-c' " + ShellQuote.quote("cat '/etc/a b'"));
+            .isEqualTo("'docker' 'exec' 'abc' '/bin/sh' '-c' " + ShellQuote.quote("cat '/etc/a b' 2>/dev/null"));
+
+        vine.commands().readFile("~/a b");
+        assertThat(local.commands.getLast())
+            .isEqualTo("'docker' 'exec' 'abc' '/bin/sh' '-c' " + ShellQuote.quote("cat ~/'a b' 2>/dev/null"));
 
         local.psFailure = new IOException("down");
         assertThat(vine.commands().readFile("/etc/x")).isEmpty();

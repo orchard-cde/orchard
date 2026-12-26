@@ -12,7 +12,8 @@ public enum ProviderType {
     AWS_EC2("aws-ec2"),
     AZURE_VM("azure-vm"),
     GCP_COMPUTE("gcp-compute"),
-    CONTAINER("container");
+    CONTAINER("container"),
+    KUBERNETES("kubernetes");
 
     private final String id;
 

@@ -51,6 +51,18 @@ class GroveFileInstallerTest {
     }
 
     @Test
+    void installSecrets_fruitThatIsThePod_entersAsRoot() throws Exception {
+        ExecTarget inPod = new ExecTarget(runner, "/ws", UUID.randomUUID(), null);
+
+        installer.installSecrets(inPod, "grove-1", Target.FRUIT, "vscode", CONTENT);
+
+        verify(runner).execute(cmd.capture(), stdin.capture(), eq(60L));
+        assertThat(cmd.getValue()).startsWith("'/.orchard/enter' '-u' 'root' '/bin/sh' '-c'")
+            .doesNotContain("hunter2");
+        assertThat(stdin.getValue()).isEqualTo(CONTENT);
+    }
+
+    @Test
     void fruitSecretsScript_hardensParentThenWritesWithGroupBeforeChown() {
         String script = GroveFileInstaller.secretsScript(Target.FRUIT, "vscode");
 

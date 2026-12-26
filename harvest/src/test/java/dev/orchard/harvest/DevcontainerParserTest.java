@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -418,6 +419,33 @@ class DevcontainerParserTest {
         assertThat(result.get().remoteEnv())
             .containsEntry("NODE_ENV", "development")
             .containsKey("PATH");
+    }
+
+    /** null unsets the variable, which the empty string does not. */
+    @Test
+    void parseJson_remoteEnvKeepsANull() {
+        DevcontainerSeed seed = parser.parseJson("""
+                {"remoteEnv": {"GONE": null, "EMPTY": ""}}""").orElseThrow();
+
+        assertThat(seed.remoteEnv()).containsEntry("GONE", null).containsEntry("EMPTY", "");
+    }
+
+    @Test
+    void parseJson_tellsAOneElementArrayCommandFromAString() {
+        DevcontainerSeed seed = parser.parseJson("""
+                {"onCreateCommand": ["/opt/My Tool/setup"],
+                 "postCreateCommand": "echo a && echo b",
+                 "updateContentCommand": ["make", "all"],
+                 "postStartCommand": {"tool": ["/opt/My Tool/b"], "line": "echo $HOME"}}""").orElseThrow();
+
+        assertThat(seed.onCreateCommand())
+            .isEqualTo(new LifecycleCommand.Sequential(List.of("/opt/My Tool/setup"), true));
+        assertThat(seed.postCreateCommand())
+            .isEqualTo(new LifecycleCommand.Sequential(List.of("echo a && echo b")));
+        assertThat(seed.updateContentCommand())
+            .isEqualTo(new LifecycleCommand.Sequential(List.of("make", "all")));
+        assertThat(seed.postStartCommand()).isEqualTo(new LifecycleCommand.Parallel(
+            Map.of("tool", List.of("/opt/My Tool/b"), "line", List.of("echo $HOME")), Set.of("tool")));
     }
 
     @Test

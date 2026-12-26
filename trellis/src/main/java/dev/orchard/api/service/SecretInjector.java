@@ -77,7 +77,7 @@ public final class SecretInjector {
                 null);
         }
         ExecTarget exec = provider.execTarget(plot);
-        if (plot instanceof ContainerPlot && "host".equals(ipcMode(exec, fruit.containerId()))) {
+        if (plot instanceof ContainerPlot && exec.runtime() != null && "host".equals(ipcMode(exec, fruit.containerId()))) {
             throw new SecretDeliveryException(
                 "declared secrets cannot be delivered to a container started with --ipc=host", null);
         }

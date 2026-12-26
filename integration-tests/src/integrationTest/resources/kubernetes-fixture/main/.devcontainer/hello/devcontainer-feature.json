@@ -1,0 +1,7 @@
+{
+  "id": "hello",
+  "version": "1.0.0",
+  "name": "hello",
+  "entrypoint": "/usr/local/share/hello-entrypoint.sh",
+  "mounts": [{ "source": "hello-${devcontainerId}", "target": "/var/lib/hello", "type": "volume" }]
+}

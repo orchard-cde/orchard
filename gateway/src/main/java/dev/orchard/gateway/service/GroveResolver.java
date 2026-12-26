@@ -1,6 +1,6 @@
 package dev.orchard.gateway.service;
 
-import dev.orchard.gateway.api.GatewayRoute;
+import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.gateway.api.TrellisApiClient;
 import org.springframework.stereotype.Component;
 

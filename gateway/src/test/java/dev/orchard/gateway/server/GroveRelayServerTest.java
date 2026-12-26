@@ -1,14 +1,18 @@
 package dev.orchard.gateway.server;
 
+import org.apache.sshd.core.CoreModuleProperties;
+import org.apache.sshd.server.SshServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -35,6 +39,7 @@ class GroveRelayServerTest {
         registry.add("orchard.gateway.host-key-path", () -> TEST_DIR.resolve("gateway-host-key").toString());
         registry.add("orchard.gateway.ssh-port", () -> 0);
         registry.add("orchard.gateway.oauth2.client-secret", () -> "dev-secret");
+        registry.add("orchard.gateway.wait-for-space-timeout", () -> "2d");
     }
 
     @Autowired
@@ -44,5 +49,13 @@ class GroveRelayServerTest {
     void contextLoadsAndSshListenerIsUp() {
         assertThat(relayServer).isNotNull();
         assertThat(relayServer.getBoundPort()).isGreaterThan(0);
+    }
+
+    /** What the wait does to a slow client is covered by PausedClientTest. */
+    @Test
+    void listenerWaitsForASlowClientInsteadOfDroppingOutput() {
+        assertThat(CoreModuleProperties.WAIT_FOR_SPACE_TIMEOUT
+                .getRequired((SshServer) ReflectionTestUtils.getField(relayServer, "server")))
+                .isEqualTo(Duration.ofDays(2));
     }
 }

@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-Orchard is a cloud development environment (CDE) platform - a competitor to Gitpod/Ona. It provisions VMs with devcontainers for developers, with planned integration into the Moderne ecosystem (code modernization via OpenRewrite).
+Orchard is a cloud development environment (CDE) platform - a competitor to Gitpod/Ona. It provisions VMs, containers or Kubernetes pods with devcontainers for developers, with planned integration into the Moderne ecosystem (code modernization via OpenRewrite).
 
 ## Themed Naming Convention
 
@@ -13,7 +13,7 @@ Everything in this project uses orchard/gardening terminology:
 | **Orchard** | The entire platform | Root project name |
 | **Grove** | A workspace | A plot plus the fruit growing on it |
 | **Cultivator** | A user/developer | Who tends the groves |
-| **Plot** | The substrate a grove is planted in: a VM, or the local container engine | `Plot` — sealed: `VmPlot`, `ContainerPlot`; holds one or more fruit |
+| **Plot** | The substrate a grove is planted in: a VM, a container engine, or a Kubernetes pod | `Plot` — sealed: `VmPlot`, `ContainerPlot` (`EngineContainerPlot`, `PodPlot`); holds one or more fruit |
 | **Seedling** | What is planted into a plot | Described by `SeedlingSpec` (plot configuration plus metadata) |
 | **Sapling** | A `ROOTED` plot, ready to grow fruit | `PlotState.ROOTED` — the provider has an operational substrate |
 | **Fruit** | A devcontainer instance | Running development environment, grown on a plot |
@@ -28,8 +28,8 @@ Everything in this project uses orchard/gardening terminology:
 | **Trellis** | The Spring Boot application server | Support structure wiring all modules together |
 | **Greenhouse** | Prebuild service | Pre-built images and caching |
 | **Woodshed** | Image cache | Pull-through OCI cache for QEMU VM groves; its own Spring Boot app |
-| **Vine** | Substrate-agnostic exec seam | `GroveProvider.vine(Plot)`: carries commands into the grove; `docker exec`/`podman exec` for container groves, SSH for VMs |
-| **Host** | Where git and the docker/devcontainer CLIs run | `GroveProvider.host(Plot)`: the VM over SSH, or the local machine for a container grove. `vine` reaches into the grove, `host` runs beside it |
+| **Vine** | Substrate-agnostic exec seam | `GroveProvider.vine(Plot)`: carries commands into the grove; `docker exec`/`podman exec` for container groves, `/.orchard/enter` over the Kubernetes exec API for pod groves, SSH for VMs |
+| **Host** | Where git and the docker/devcontainer CLIs run | `GroveProvider.host(Plot)`: the VM over SSH, the local machine for a container grove, or a pod over the Kubernetes exec API (the plant pod until the grove pod exists). `vine` reaches into the grove, `host` runs beside it |
 | **Apiary** | AI assistant integration | BeeKeeper extension point — OpenCode, Claude, Gemini, Codex |
 | **Knothole** | Secret store | `SecretVault` seam; `FileSecretVault` encrypts values with AES-GCM under a local master key; `SecretInjector` delivers a devcontainer's declared secrets into the grove |
 | **Fence** | Authentication subsystem | The boundary; OAuth2/OIDC device flow + token issuance |
@@ -42,14 +42,14 @@ orchard/
 ├── core/       # Domain models (records, enums)
 ├── roots/      # JPA entities, Spring Data repos, Flyway migrations
 ├── harvest/    # DevcontainerParser - parses .devcontainer/devcontainer.json
-├── nursery/    # GroveProvider (the substrate seam), QemuGroveProvider, FruitGrower
-├── vine/       # Substrate-agnostic exec abstraction - Vine, CommandRunner, SshVine
+├── nursery/    # GroveProvider (the substrate seam), QemuGroveProvider, KubernetesGroveProvider, FruitGrower
+├── vine/       # Substrate-agnostic exec abstraction - Vine, CommandRunner, SshVine, PodExec, KubernetesClients
 ├── greenhouse/ # Prebuild service - ImageBuilder, PrebuildScheduler, PrebuildService
 ├── apiary/     # AI assistant integration - BeeKeeper extension point
 ├── fence/      # Authentication subsystem - OAuth2/OIDC device flow + token issuance
 ├── knothole/   # Secret store - SecretVault seam, AES-GCM file vault
 ├── trellis/    # Spring Boot app entry point (port 8080) + REST controllers, services, DTOs
-├── gateway/    # SSH gateway - MINA SSHD jumphost relaying SSH to VM plots and exec sessions into container groves
+├── gateway/    # SSH gateway - MINA SSHD jumphost relaying SSH to VM plots and exec sessions into container and pod groves
 ├── woodshed/   # Pull-through OCI image cache (port 5050), its own Spring Boot app
 └── trowel/     # Picocli CLI application
 ```
@@ -62,11 +62,11 @@ path looks like two modules but is one. `integration-tests/` also exists, holdin
 ## Tech Stack
 
 - **Language**: Java 25 (records, virtual threads, pattern matching)
-- **Build**: Gradle 8.12 with Kotlin DSL
+- **Build**: Gradle 9 with Kotlin DSL
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
-- **Grove providers**: QEMU (local VM), container (local docker/podman via the devcontainer CLI), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`. Nothing reads provider settings from `application.yml`
+- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one unprivileged pod per grove that is the dev container, on a volume holding its filesystem; images are built and unpacked in one plant pod with no registry; nothing is `privileged`, the grove namespace must hold the admission policy in `deploy/kubernetes/`, and what a devcontainer asks that a pod cannot give is ignored with a warning; a compose devcontainer is built from its one service; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
 
 ## Key Patterns
 
@@ -104,7 +104,7 @@ java -jar trowel/build/libs/trowel-0.1.0-SNAPSHOT-all.jar status
 
 CI runs `./gradlew build compileIntegrationTestJava`, which compiles the integration tests, and a
 separate "Container e2e" job that runs `ContainerGroveE2ETest` on a hosted runner; the QEMU
-suites, `FruitGrowerIT` among them, never run in CI. Before declaring a feature complete, run both of these
+suites, `FruitGrowerIT` among them, and `KubernetesGroveE2ETest` never run in CI. Before declaring a feature complete, run both of these
 locally and report the results:
 
 ```bash
@@ -122,24 +122,36 @@ downloads the base image on first run. Prerequisites: `qemu-system-*` and `qemu-
 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock` — LocalStack bind-mounts the socket,
 and the path must be the one inside the podman machine, not the host-side `DOCKER_HOST` path).
 `ContainerGroveE2ETest` plants the same fixture on the container provider; `-Porchard.e2e.require-container=true` makes a missing prerequisite fail instead of skipping. Prerequisites: a reachable docker or podman engine and `npm install -g @devcontainers/cli@0.93.0`.
+`KubernetesGroveE2ETest` plants its own fixture (`integration-tests/src/integrationTest/resources/kubernetes-fixture`,
+served by a git pod in the cluster; this repository's devcontainer uses docker-in-docker, which pod
+groves ignore with a warning, so it would have no Docker daemon) on kind and reaches it over SSH through a real gateway. It reads only the kubeconfig the setup script writes (`ORCHARD_E2E_KUBECONFIG`, default
+`~/.kube/orchard-e2e.config`), so run the script first; without the cluster the test is skipped unless
+`-Porchard.e2e.require-kubernetes=true`. Prerequisites: `kind`, `kubectl`, docker or podman, and the
+OpenSSH client. Cluster DNS fails on a host that has run out of inotify instances
+(`fs.inotify.max_user_instances`). On a rootless engine the script gives the node a BuildKit image with
+user ID ranges that fit it.
+
+```bash
+sh scripts/setup-kind-e2e.sh
+./gradlew :integration-tests:integrationTest --tests '*KubernetesGroveE2ETest' --rerun -Porchard.e2e.require-kubernetes=true
+```
+
 Every test must pass; any failure is a regression.
 
 Any change that builds an OCI image must test the built image before it is published: start it and confirm it reaches a healthy state. Report what that test covered in the PR.
 
 ## Database
 
-Schema is in `roots/src/main/resources/db/migration/V1__initial_schema.sql`. Main tables:
+Schema is in the Flyway migrations under `roots/src/main/resources/db/migration/`. Main tables:
 - `cultivators` - users
 - `groves` - workspaces; each grove stores its plot as JSON
 - `provider_instances` - provider instances (type, name, config as JSON, default flag, version); seeded with `qemu-local` and `container` on first start
 
 ## Future Work
 
-- Authentication (OAuth2/OIDC)
-- Cloud providers (AWS EC2, GCP Compute)
+- Cloud providers: GCP Compute and Azure VMs are stubs
 - Moderne SaaS integration for OpenRewrite recipes
 - Prebuilds and image caching
-- WebSocket for real-time status updates
 
 ## Documentation
 

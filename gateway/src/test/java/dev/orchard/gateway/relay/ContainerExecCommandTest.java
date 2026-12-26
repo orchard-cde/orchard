@@ -1,8 +1,8 @@
 package dev.orchard.gateway.relay;
 
+import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.core.model.ContainerRuntime;
-import dev.orchard.gateway.api.GatewayRoute;
-import dev.orchard.gateway.api.RouteKind;
+import dev.orchard.core.model.GatewayRoute;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.channel.ChannelSession;
 import org.junit.jupiter.api.Test;
@@ -33,16 +33,14 @@ import static org.mockito.Mockito.when;
 class ContainerExecCommandTest {
 
     private static GatewayRoute podmanRoute(String user, String workspaceFolder) {
-        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, ContainerRuntime.PODMAN, "c0ffee", user, workspaceFolder, null);
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Container(ContainerRuntime.PODMAN, "c0ffee", user, workspaceFolder, null));
     }
 
     @Test
     @Timeout(10)
     void argv_shellWithPty_userAndWorkdir() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        Run run = Run.start(new ContainerExecCommand(podmanRoute("vscode", "/workspaces/app"),
-                RelayCommand.Mode.SHELL, null, launcher), "", "xterm-256color");
+        Run run = Run.start(new ContainerExecCommand(podmanRoute("vscode", "/workspaces/app"), (Container) podmanRoute("vscode", "/workspaces/app").details(), RelayCommand.Mode.SHELL, null, launcher), "", "xterm-256color");
 
         run.awaitExit();
 
@@ -55,8 +53,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void argv_podmanShellWithPty_hasTtyFlag() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.SHELL, null, launcher), "", "xterm");
+        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.SHELL, null, launcher), "", "xterm");
 
         run.awaitExit();
 
@@ -68,8 +65,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void argv_dockerShellWithPty_noTtyFlag_interactiveShell() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        Run run = Run.start(new ContainerExecCommand(dockerRoute(),
-                RelayCommand.Mode.SHELL, null, launcher), "", "xterm-256color");
+        Run run = Run.start(new ContainerExecCommand(dockerRoute(), (Container) dockerRoute().details(), RelayCommand.Mode.SHELL, null, launcher), "", "xterm-256color");
 
         run.awaitExit();
 
@@ -82,8 +78,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void argv_dockerShellWithoutPty_interactiveShell() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        Run run = Run.start(new ContainerExecCommand(dockerRoute(),
-                RelayCommand.Mode.SHELL, null, launcher), "", null);
+        Run run = Run.start(new ContainerExecCommand(dockerRoute(), (Container) dockerRoute().details(), RelayCommand.Mode.SHELL, null, launcher), "", null);
 
         run.awaitExit();
 
@@ -94,10 +89,9 @@ class ContainerExecCommandTest {
     @Test
     @Timeout(10)
     void engineUrl_setsBothEngineVariablesForTheLauncher() throws Exception {
-        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
-                RouteKind.CONTAINER, null, null, ContainerRuntime.PODMAN, "c0ffee", null, null, "tcp://10.0.0.5:2375");
+        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Container(ContainerRuntime.PODMAN, "c0ffee", null, null, "tcp://10.0.0.5:2375"));
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        Run run = Run.start(new ContainerExecCommand(route, RelayCommand.Mode.EXEC, "true", launcher), "", null);
+        Run run = Run.start(new ContainerExecCommand(route, (Container) route.details(), RelayCommand.Mode.EXEC, "true", launcher), "", null);
 
         run.awaitExit();
 
@@ -109,7 +103,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void noEngineUrl_launcherGetsEmptyEnv() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null), RelayCommand.Mode.EXEC, "true", launcher),
+        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.EXEC, "true", launcher),
                 "", null);
 
         run.awaitExit();
@@ -121,10 +115,9 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void nullRuntime_exits255WithMessage() throws Exception {
         UUID groveId = UUID.randomUUID();
-        GatewayRoute route = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, null, "c0ffee", null, null, null);
+        GatewayRoute route = new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING", new Container(null, "c0ffee", null, null, null));
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        Run run = Run.start(new ContainerExecCommand(route, RelayCommand.Mode.EXEC, "true", launcher), "", null);
+        Run run = Run.start(new ContainerExecCommand(route, (Container) route.details(), RelayCommand.Mode.EXEC, "true", launcher), "", null);
 
         assertThat(run.awaitExit()).isEqualTo(255);
         assertThat(run.err()).isEqualTo("container route for grove " + groveId + " has no runtime\n");
@@ -136,8 +129,7 @@ class ContainerExecCommandTest {
     void exitStatus_sentOnlyAfterAllOutputDelivered() throws Exception {
         String big = "x".repeat(80 * 1024);
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, big, ""));
-        ContainerExecCommand command = new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.EXEC, "cat big", launcher);
+        ContainerExecCommand command = new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.EXEC, "cat big", launcher);
         SlowStream slowClient = new SlowStream(300);
         CompletableFuture<Integer> deliveredAtExit = new CompletableFuture<>();
         command.setInputStream(new ByteArrayInputStream(new byte[0]));
@@ -156,8 +148,7 @@ class ContainerExecCommandTest {
     void argv_execWithoutPty_noUser() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
         String command = "echo 'a b' && ls \"$HOME\"; rm -rf /tmp/x";
-        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, "/workspaces/app"),
-                RelayCommand.Mode.EXEC, command, launcher), "", null);
+        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, "/workspaces/app"), (Container) podmanRoute(null, "/workspaces/app").details(), RelayCommand.Mode.EXEC, command, launcher), "", null);
 
         run.awaitExit();
 
@@ -169,9 +160,8 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void argv_noUserNoWorkdir_dockerRuntime() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING",
-                RouteKind.CONTAINER, null, null, ContainerRuntime.DOCKER, "abc123", null, null, null);
-        Run run = Run.start(new ContainerExecCommand(route, RelayCommand.Mode.EXEC, "true", launcher), "", null);
+        GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Container(ContainerRuntime.DOCKER, "abc123", null, null, null));
+        Run run = Run.start(new ContainerExecCommand(route, (Container) route.details(), RelayCommand.Mode.EXEC, "true", launcher), "", null);
 
         run.awaitExit();
 
@@ -183,8 +173,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void exitCode_propagates() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(7, "hello\n", ""));
-        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.EXEC, "exit 7", launcher), "", null);
+        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.EXEC, "exit 7", launcher), "", null);
 
         assertThat(run.awaitExit()).isEqualTo(7);
         assertThat(run.out()).isEqualTo("hello\n");
@@ -194,8 +183,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void stderr_isRelayed() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(1, "", "boom\n"));
-        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.EXEC, "false", launcher), "", null);
+        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.EXEC, "false", launcher), "", null);
 
         assertThat(run.awaitExit()).isEqualTo(1);
         assertThat(run.err()).isEqualTo("boom\n");
@@ -206,8 +194,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void stdin_isRelayed() throws Exception {
         ScriptedProcess process = ScriptedProcess.exitingAfterStdinCloses(0);
-        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.EXEC, "cat", new ScriptedLauncher(process)), "line one\n", null);
+        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.EXEC, "cat", new ScriptedLauncher(process)), "line one\n", null);
 
         assertThat(run.awaitExit()).isEqualTo(0);
         assertThat(process.stdin.flushed()).isEqualTo("line one\n");
@@ -217,8 +204,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void interactiveBytes_areFlushedWhileTheShellRuns() throws Exception {
         ScriptedProcess process = ScriptedProcess.printingThenRunning("$ ");
-        ContainerExecCommand command = new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.SHELL, null, new ScriptedLauncher(process));
+        ContainerExecCommand command = new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.SHELL, null, new ScriptedLauncher(process));
         Run run = Run.startWithInput(command, new ThenBlockingInputStream("ls\n"), "xterm");
 
         long deadline = System.currentTimeMillis() + 5_000;
@@ -239,8 +225,7 @@ class ContainerExecCommandTest {
         ProcessLauncher failing = (argv, env) -> {
             throw new IOException("Cannot run program \"podman\": error=2, No such file or directory");
         };
-        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.EXEC, "true", failing), "", null);
+        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.EXEC, "true", failing), "", null);
 
         assertThat(run.awaitExit()).isEqualTo(255);
         assertThat(run.err()).contains("No such file or directory");
@@ -250,8 +235,7 @@ class ContainerExecCommandTest {
     @Timeout(10)
     void subsystem_refusedWithoutLaunching() throws Exception {
         ScriptedLauncher launcher = new ScriptedLauncher(ScriptedProcess.exiting(0, "", ""));
-        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.SUBSYSTEM, "sftp", launcher), "", null);
+        Run run = Run.start(new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.SUBSYSTEM, "sftp", launcher), "", null);
 
         assertThat(run.awaitExit()).isEqualTo(1);
         assertThat(run.err()).isEqualTo("sftp is not available for container groves\n");
@@ -264,8 +248,7 @@ class ContainerExecCommandTest {
         ProcessHandle child = mock(ProcessHandle.class);
         ScriptedProcess process = ScriptedProcess.runningUntilKilled(child);
         ScriptedLauncher launcher = new ScriptedLauncher(process);
-        ContainerExecCommand command = new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.SHELL, null, launcher);
+        ContainerExecCommand command = new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.SHELL, null, launcher);
         Run run = Run.start(command, null, "xterm");
         assertThat(launcher.launched.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(process.isAlive()).isTrue();
@@ -291,8 +274,7 @@ class ContainerExecCommandTest {
             }
             return process;
         };
-        ContainerExecCommand command = new ContainerExecCommand(podmanRoute(null, null),
-                RelayCommand.Mode.EXEC, "sleep 1000", slow);
+        ContainerExecCommand command = new ContainerExecCommand(podmanRoute(null, null), (Container) podmanRoute(null, null).details(), RelayCommand.Mode.EXEC, "sleep 1000", slow);
         Run run = Run.start(command, null, null);
         assertThat(launching.await(5, TimeUnit.SECONDS)).isTrue();
 
@@ -312,8 +294,7 @@ class ContainerExecCommandTest {
     }
 
     private static GatewayRoute dockerRoute() {
-        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", RouteKind.CONTAINER,
-                null, null, ContainerRuntime.DOCKER, "abc123", "vscode", "/workspaces/app", null);
+        return new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Container(ContainerRuntime.DOCKER, "abc123", "vscode", "/workspaces/app", null));
     }
 
     /** A client that drains slowly: each write takes {@code delayMillis}. */

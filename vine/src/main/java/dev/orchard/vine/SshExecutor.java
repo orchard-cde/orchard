@@ -1,12 +1,8 @@
 package dev.orchard.vine;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -14,8 +10,6 @@ import java.util.UUID;
  * Shared utility for any component that needs to run remote commands.
  */
 class SshExecutor extends ProcessCommandRunner {
-
-    private static final Logger log = LoggerFactory.getLogger(SshExecutor.class);
 
     private final String host;
     private final int port;
@@ -43,8 +37,8 @@ class SshExecutor extends ProcessCommandRunner {
     }
 
     @Override
-    protected ProcessBuilder process(String command) {
-        return new ProcessBuilder(buildSshCommand(command));
+    protected Process start(String command, byte[] stdin, long timeoutSeconds) throws IOException {
+        return new ProcessBuilder(buildSshCommand(command)).start();
     }
 
     /**
@@ -62,25 +56,5 @@ class SshExecutor extends ProcessCommandRunner {
             .identityKey(sshKeyPath)
             .remoteCommand(remoteCommand)
             .build();
-    }
-
-    /**
-     * Reads a file from the remote target via SSH. Returns empty if the file does not exist.
-     *
-     * @param remotePath the absolute path of the file on the remote target
-     * @return the file contents, or empty if the file does not exist
-     */
-    @Override
-    public Optional<String> readFile(String remotePath) {
-        try {
-            String content = execute("cat " + remotePath + " 2>/dev/null");
-            if (content.isEmpty()) {
-                return Optional.empty();
-            }
-            return Optional.of(content);
-        } catch (IOException | InterruptedException e) {
-            log.debug("File not found or unreadable on target {}: {}", targetId, remotePath);
-            return Optional.empty();
-        }
     }
 }

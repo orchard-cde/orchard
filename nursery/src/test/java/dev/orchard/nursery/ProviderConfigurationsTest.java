@@ -5,6 +5,7 @@ import dev.orchard.nursery.aws.Ec2Config;
 import dev.orchard.nursery.azure.AzureConfig;
 import dev.orchard.nursery.container.ContainerConfig;
 import dev.orchard.nursery.gcp.GoogleComputeConfig;
+import dev.orchard.nursery.kubernetes.KubernetesConfig;
 import dev.orchard.nursery.qemu.QemuConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -37,6 +38,7 @@ class ProviderConfigurationsTest {
             case CONTAINER -> assertThat(((ContainerConfig) bound).workspaceRoot()).isEqualTo(Path.of("/var/lib/orchard/plots"));
             case GCP_COMPUTE -> assertThat(((GoogleComputeConfig) bound).project()).isEqualTo("orchard-project");
             case AZURE_VM -> assertThat(((AzureConfig) bound).subscriptionId()).isEqualTo("00000000-0000-0000-0000-000000000000");
+            case KUBERNETES -> assertThat(((KubernetesConfig) bound).namespace()).isEqualTo("orchard-groves");
         }
     }
 
@@ -279,7 +281,8 @@ class ProviderConfigurationsTest {
     @EnumSource(ProviderType.class)
     void bind_eachComponentRemoved_rejectedNamingIt(ProviderType type) {
         for (var component : ProviderConfigurations.configClass(type).getRecordComponents()) {
-            if (type == ProviderType.QEMU_LOCAL && OPTIONAL_QEMU_KEYS.contains(component.getName())) {
+            if (type == ProviderType.QEMU_LOCAL && OPTIONAL_QEMU_KEYS.contains(component.getName())
+                || type == ProviderType.KUBERNETES && !component.getName().equals("namespace")) {
                 continue;
             }
             Map<String, Object> map = TestProviderConfigs.full(type);

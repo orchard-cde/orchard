@@ -11,6 +11,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -74,6 +75,26 @@ public class DevcontainerParser {
 
         log.info("No devcontainer.json found in {}", repositoryRoot);
         return Optional.empty();
+    }
+
+    /**
+     * {@code jsonContent} with these as its build options: those of its {@code build} object, or, in the
+     * legacy form that has none, the config's own.
+     */
+    public String withBuildOptions(String jsonContent, List<String> options) {
+        ObjectNode config = (ObjectNode) objectMapper.readTree(jsonContent);
+        ObjectNode build = config.get("build") instanceof ObjectNode object ? object : config;
+        build.set("options", objectMapper.valueToTree(options));
+        return objectMapper.writeValueAsString(config);
+    }
+
+    /** {@code jsonContent} with {@code replacement} in place of compose and of what else names an image. */
+    public String withoutCompose(String jsonContent, Map<String, ?> replacement) {
+        ObjectNode config = (ObjectNode) objectMapper.readTree(jsonContent);
+        config.remove(List.of("dockerComposeFile", "service", "runServices", "image", "build", "dockerFile",
+            "context"));
+        replacement.forEach((name, value) -> config.set(name, objectMapper.valueToTree(value)));
+        return objectMapper.writeValueAsString(config);
     }
 
     /**

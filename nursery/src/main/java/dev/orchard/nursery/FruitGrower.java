@@ -862,12 +862,15 @@ public class FruitGrower {
     private void runLifecycleCommand(LifecycleCommand cmd, CommandStep step)
             throws IOException, InterruptedException {
         switch (cmd) {
-            case LifecycleCommand.Sequential s ->
-                step.run(String.join(" ", s.args()));
+            case LifecycleCommand.Sequential s -> {
+                for (String line : s.shellLines()) {
+                    step.run(line);
+                }
+            }
             case LifecycleCommand.Parallel p -> {
-                List<CompletableFuture<Void>> futures = p.steps().values().stream()
-                    .map(args -> CompletableFuture.runAsync(() -> {
-                        try { step.run(String.join(" ", args)); }
+                List<CompletableFuture<Void>> futures = p.shellLines().stream()
+                    .map(line -> CompletableFuture.runAsync(() -> {
+                        try { step.run(line); }
                         catch (Exception e) { throw new RuntimeException(e); }
                     }, executor))
                     .toList();

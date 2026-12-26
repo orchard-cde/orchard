@@ -42,6 +42,7 @@ dependencies {
     implementation(project(":trowel"))
     implementation(project(":core"))
     implementation(project(":nursery"))
+    implementation(project(":vine"))
     implementation(project(":fence"))
     // After trellis: both ship an application.yml, and the first on the classpath wins.
     implementation(project(":woodshed"))
@@ -64,10 +65,17 @@ tasks.register<Test>("integrationTest") {
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
-    dependsOn(prepareQemuBaseImage)
+    dependsOn(prepareQemuBaseImage, ":gateway:bootJar")
     systemProperty("junit.jupiter.execution.timeout.default", "15m")
     systemProperty("orchard.e2e.require-qemu", providers.gradleProperty("orchard.e2e.require-qemu").getOrElse("false"))
     systemProperty("orchard.e2e.require-container", providers.gradleProperty("orchard.e2e.require-container").getOrElse("false"))
+    systemProperty("orchard.e2e.require-kubernetes", providers.gradleProperty("orchard.e2e.require-kubernetes").getOrElse("false"))
+    // The same default as scripts/setup-kind-e2e.sh.
+    systemProperty("orchard.e2e.kubeconfig", providers.environmentVariable("ORCHARD_E2E_KUBECONFIG")
+        .getOrElse("${System.getProperty("user.home")}/.kube/orchard-e2e.config"))
+    // Run as a subprocess, so the gateway's application.yml stays off the test classpath.
+    systemProperty("orchard.e2e.gateway-jar", project(":gateway").layout.buildDirectory
+        .file("libs/gateway-${project(":gateway").version}.jar").get().asFile.absolutePath)
     systemProperty("orchard.qemu.base-image-path", qemuBaseImage.absolutePath)
     val knotholeDir = layout.buildDirectory.dir("integration-test-knothole").get().asFile
     systemProperty("orchard.knothole.vault-path", File(knotholeDir, "vault").absolutePath)

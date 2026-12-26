@@ -267,6 +267,23 @@ class GroveReconcilerTest {
     }
 
     @Test
+    void dormantGroveWithDormantPlot_thatMayHoldCompute_isReleased() {
+        VmPlot plot = closedPortPlot(OWNER);
+        VmPlot off = (VmPlot) plot.withState(PlotState.DORMANT);
+        GroveEntity entity = dormantGrove(plot);
+        when(registry.provider(OWNER)).thenReturn(provider);
+        when(provider.inspect(any())).thenReturn(CompletableFuture.completedFuture(off));
+        when(provider.dormantMayHoldCompute()).thenReturn(true);
+        when(provider.dormant(any())).thenReturn(CompletableFuture.completedFuture(off));
+
+        reconcileDormant(entity);
+
+        verify(provider).dormant(off);
+        assertThat(entity.getState()).isEqualTo(GroveState.DORMANT);
+        assertThat(entity.plot().state()).isEqualTo(PlotState.DORMANT);
+    }
+
+    @Test
     void dormantGrove_dormantFails_blighted() {
         VmPlot plot = closedPortPlot(OWNER);
         GroveEntity entity = dormantGrove(plot);

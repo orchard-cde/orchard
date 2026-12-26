@@ -1,13 +1,12 @@
 package dev.orchard.nursery;
 
-import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.Fruit;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.PlotState;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.PlotSizes;
 import dev.orchard.core.model.ProviderType;
-import dev.orchard.core.model.VmPlot;
+import dev.orchard.core.model.RouteConnectionDetails;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.Vine;
@@ -70,6 +69,23 @@ public interface GroveProvider {
     CompletableFuture<Plot> dormant(Plot plot);
 
     /**
+     * True when a plot that inspects {@link PlotState#DORMANT} may still hold compute, so callers
+     * meaning to power it off must call {@link #dormant} all the same.
+     */
+    default boolean dormantMayHoldCompute() {
+        return false;
+    }
+
+    /**
+     * How a client outside this provider reaches the fruit of a container grove.
+     *
+     * @throws UnsupportedOperationException if this provider's groves are not containers
+     */
+    default RouteConnectionDetails route(Plot plot, Fruit fruit) {
+        throw new UnsupportedOperationException(type() + " groves have no container route");
+    }
+
+    /**
      * Releases the substrate (e.g. terminates the underlying VM/instance).
      *
      * <p>The returned future completes exceptionally if the substrate could not be released.
@@ -79,6 +95,13 @@ public interface GroveProvider {
     CompletableFuture<Void> uproot(Plot plot);
 
     CompletableFuture<Plot> inspect(Plot plot);
+
+    /**
+     * Releases whatever a plant holds only until its fruit is grown. Called when a plant fails before
+     * {@link #growFruit} or in {@link #plantSubstrate}; the plot and its disk are kept. Does not throw.
+     */
+    default void abandonPlant(Plot plot) {
+    }
 
     /** Materializes one fruit on an already-planted substrate. */
     CompletableFuture<Fruit> growFruit(Plot plot, Fruit fruit);
@@ -149,9 +172,10 @@ public interface GroveProvider {
      * path — it takes the {@link CommandRunner} as a plain per-call argument, the same seam
      * {@link DevcontainerCli} uses.
      *
+     * @param remedy what the error says to do when the CLI is missing
      * @throws SeedlingProvisioningException if the CLI is missing or the version mismatches.
      */
-    static void verifyDevcontainerCli(Plot plot, String expectedVersion, CommandRunner runner) {
+    static void verifyDevcontainerCli(Plot plot, String expectedVersion, CommandRunner runner, String remedy) {
         try {
             String version = runner.execute("devcontainer --version").trim();
             if (!expectedVersion.equals(version)) {
@@ -162,11 +186,6 @@ public interface GroveProvider {
         } catch (SeedlingProvisioningException sse) {
             throw sse;
         } catch (Exception e) {
-            String remedy = switch (plot) {
-                case VmPlot vm -> "check cloud-init logs";
-                case ContainerPlot container ->
-                    "install it with: npm install -g @devcontainers/cli@" + expectedVersion;
-            };
             throw new SeedlingProvisioningException(
                 "Plot " + plot.id() + " missing devcontainer CLI — " + remedy, e);
         }

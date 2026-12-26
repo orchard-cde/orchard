@@ -65,7 +65,11 @@ final class GroveClient {
     }
 
     UUID plant(String provider) {
-        var request = new CreateGroveRequest(TEST_REPO_URL, TEST_REPO_BRANCH, null, "small", null, null, provider);
+        return plant(TEST_REPO_URL, TEST_REPO_BRANCH, provider);
+    }
+
+    UUID plant(String repositoryUrl, String branch, String provider) {
+        var request = new CreateGroveRequest(repositoryUrl, branch, null, "small", null, null, provider);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
 
@@ -89,6 +93,25 @@ final class GroveClient {
             .filter(instance -> name.equals(instance.name()))
             .findFirst()
             .orElseThrow(() -> new AssertionError("no provider instance named " + name));
+    }
+
+    ProviderInstanceResponse createProvider(String name, String type, Map<String, Object> config) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<ProviderInstanceResponse> response = restTemplate.exchange(
+            baseUrl + "/api/nursery/providers", HttpMethod.POST,
+            new HttpEntity<>(Map.of("name", name, "type", type, "config", config), headers),
+            ProviderInstanceResponse.class);
+        assertThat(response.getStatusCode()).as("create provider %s: status", name).isEqualTo(HttpStatus.CREATED);
+        return response.getBody();
+    }
+
+    void registerSshKey(String name, String publicKey) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<Void> response = restTemplate.exchange(baseUrl + "/api/ssh-keys", HttpMethod.POST,
+            new HttpEntity<>(Map.of("name", name, "publicKey", publicKey), headers), Void.class);
+        assertThat(response.getStatusCode()).as("register ssh key: status").isEqualTo(HttpStatus.CREATED);
     }
 
     void updateProvider(ProviderInstanceResponse current, Map<String, Object> config) {

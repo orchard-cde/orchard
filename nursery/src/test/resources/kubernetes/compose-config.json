@@ -1,0 +1,64 @@
+{
+  "name": "devcontainer",
+  "secrets": {
+    "token": {
+      "name": "devcontainer_token",
+      "file": "/w/main/.devcontainer/nope.txt"
+    }
+  },
+  "services": {
+    "app": {
+      "profiles": [
+        "dev"
+      ],
+      "build": {
+        "context": "/w/main",
+        "dockerfile": "docker/Dockerfile",
+        "args": {
+          "DEFAULTED": "fallback",
+          "DOLLARS": "$$HOME and $${x}",
+          "FROM_DOTENV": "from dotenv",
+          "HOSTVAR": "/usr/bin:/bin",
+          "INHERITED": "yes",
+          "SET_HERE": "overridden"
+        },
+        "target": "dev"
+      },
+      "command": [
+        "echo",
+        "$$HOME"
+      ],
+      "entrypoint": null,
+      "networks": {
+        "undeclared": null
+      },
+      "secrets": [
+        {
+          "source": "token",
+          "target": "/run/secrets/token"
+        }
+      ],
+      "volumes": [
+        {
+          "type": "volume",
+          "source": "undeclared",
+          "target": "/data",
+          "volume": {}
+        }
+      ]
+    }
+  },
+  "x-base": {
+    "build": {
+      "args": {
+        "DEFAULTED": "fallback",
+        "DOLLARS": "$$HOME and $${x}",
+        "FROM_DOTENV": "from dotenv",
+        "HOSTVAR": "/usr/bin:/bin",
+        "NOVALUE": null,
+        "SET_HERE": "here"
+      },
+      "context": ".."
+    }
+  }
+}

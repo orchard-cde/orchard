@@ -239,6 +239,102 @@ class ProviderCommandTest {
     }
 
     @Test
+    void add_kubernetes_sendsEveryFieldWithNullForOmittedOptionals() {
+        int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
+            + "{\"namespace\":\"groves\",\"builderImage\":null,"
+            + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
+            + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
+            + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null,\"apiRetries\":null,"
+            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null}}");
+    }
+
+    @Test
+    void add_kubernetes_sendsImagesAndTimeouts() {
+        int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves",
+            "--buildkit-image", "buildkit:1", "--pause-image", "pause:1", "--ready-timeout-seconds", "1",
+            "--setup-timeout-seconds", "2", "--build-timeout-seconds", "3", "--delete-timeout-seconds", "4",
+            "--close-drain-timeout-seconds", "5", "--api-retries", "6", "--api-retry-delay-millis", "7",
+            "--api-retry-timeout-seconds", "8");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains("\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\"",
+            "\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\",\"buildTimeoutSeconds\":\"3\","
+                + "\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\",\"apiRetries\":\"6\","
+                + "\"apiRetryDelayMillis\":\"7\",\"apiRetryTimeoutSeconds\":\"8\"");
+    }
+
+    @Test
+    void edit_kubernetes_clearsImagesAndTimeouts() {
+        storedKubernetes();
+
+        int exit = run("edit", "kubernetes", "lab", "--clear-buildkit-image", "--clear-pause-image",
+            "--clear-ready-timeout-seconds", "--clear-setup-timeout-seconds", "--clear-build-timeout-seconds",
+            "--clear-delete-timeout-seconds", "--clear-close-drain-timeout-seconds", "--clear-kubeconfig",
+            "--clear-api-retries", "--clear-api-retry-delay-millis", "--clear-api-retry-timeout-seconds");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains("\"builderImage\":\"builder:1\"", "\"storageClass\":\"fast\"",
+            "\"kubeconfig\":null", "\"buildkitImage\":null", "\"pauseImage\":null",
+            "\"readyTimeoutSeconds\":null", "\"setupTimeoutSeconds\":null", "\"buildTimeoutSeconds\":null",
+            "\"deleteTimeoutSeconds\":null", "\"closeDrainTimeoutSeconds\":null", "\"apiRetries\":null",
+            "\"apiRetryDelayMillis\":null", "\"apiRetryTimeoutSeconds\":null");
+    }
+
+    @Test
+    void add_kubernetes_sendsBuilderImage() {
+        int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves",
+            "--builder-image", "builder:1");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
+            + "{\"namespace\":\"groves\",\"builderImage\":\"builder:1\","
+            + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
+            + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
+            + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null,\"apiRetries\":null,"
+            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null}}");
+    }
+
+    private void storedKubernetes() {
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"kubernetes\",\"name\":\"lab\",\"isDefault\":false,"
+            + "\"config\":{\"namespace\":\"groves\",\"builderImage\":\"builder:1\","
+            + "\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\",\"storageClass\":\"fast\","
+            + "\"kubeconfig\":\"/k\",\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\","
+            + "\"buildTimeoutSeconds\":\"3\",\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\"},"
+            + STAMPS + "}]";
+    }
+
+    @Test
+    void edit_kubernetes_overlaysOneKeyAndClearsStorageClass() {
+        storedKubernetes();
+
+        int exit = run("edit", "kubernetes", "lab", "--builder-image", "builder:2", "--clear-storage-class");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
+            + "{\"namespace\":\"groves\",\"builderImage\":\"builder:2\","
+            + "\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\",\"storageClass\":null,"
+            + "\"kubeconfig\":\"/k\",\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\","
+            + "\"buildTimeoutSeconds\":\"3\",\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\"}}");
+    }
+
+    @Test
+    void edit_kubernetes_clearsBuilderImage() {
+        storedKubernetes();
+
+        int exit = run("edit", "kubernetes", "lab", "--clear-builder-image");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"kubernetes\",\"config\":"
+            + "{\"namespace\":\"groves\",\"builderImage\":null,"
+            + "\"buildkitImage\":\"buildkit:1\",\"pauseImage\":\"pause:1\",\"storageClass\":\"fast\","
+            + "\"kubeconfig\":\"/k\",\"readyTimeoutSeconds\":\"1\",\"setupTimeoutSeconds\":\"2\","
+            + "\"buildTimeoutSeconds\":\"3\",\"deleteTimeoutSeconds\":\"4\",\"closeDrainTimeoutSeconds\":\"5\"}}");
+    }
+
+    @Test
     void add_gcpCompute_sendsEveryField() {
         int exit = run("add", "gcp-compute", "--name", "g", "--project", "p", "--zone", "us-central1-a",
             "--image-family", "ubuntu-2204-lts", "--image-project", "ubuntu-os-cloud",

@@ -1,5 +1,7 @@
 package dev.orchard.vine;
 
+import org.slf4j.LoggerFactory;
+
 import java.io.IOException;
 import java.util.Optional;
 import java.util.function.Consumer;
@@ -61,7 +63,22 @@ public interface CommandRunner {
         throws IOException, InterruptedException;
 
     /**
-     * Reads a file from the remote target. Returns empty if the file does not exist.
+     * Reads a file from the remote target with {@code cat}. Empty when the file is empty, does not exist or
+     * cannot be read. A leading {@code ~/} is the remote home directory; the rest of the path is literal.
      */
-    Optional<String> readFile(String remotePath);
+    default Optional<String> readFile(String remotePath) {
+        String path = remotePath.startsWith("~/")
+            ? "~/" + ShellQuote.quote(remotePath.substring(2))
+            : ShellQuote.quote(remotePath);
+        try {
+            String content = execute("cat " + path + " 2>/dev/null");
+            return content.isEmpty() ? Optional.empty() : Optional.of(content);
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            LoggerFactory.getLogger(getClass()).debug("File not found or unreadable: {}", remotePath);
+            return Optional.empty();
+        }
+    }
 }

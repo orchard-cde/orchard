@@ -406,7 +406,7 @@ public class GroveCommand implements Callable<Integer> {
                     System.out.println("    Service:   " + fruit.serviceName());
                 }
                 if (fruit.containerId() != null) {
-                    System.out.println("    ID:        " + fruit.containerId().substring(0, 12));
+                    System.out.println("    ID:        " + shortId(fruit.containerId()));
                 }
             } else {
                 System.out.println("  Fruits (" + grove.fruits().size() + " containers):");
@@ -417,7 +417,7 @@ public class GroveCommand implements Callable<Integer> {
                         (fruit.serviceName() != null ? fruit.serviceName() : fruit.containerName()));
                     System.out.println("        State:     " + fruit.state());
                     if (fruit.containerId() != null) {
-                        System.out.println("        ID:        " + fruit.containerId().substring(0, 12));
+                        System.out.println("        ID:        " + shortId(fruit.containerId()));
                     }
                 }
             }
@@ -442,6 +442,11 @@ public class GroveCommand implements Callable<Integer> {
             System.out.println();
             System.out.println("  Connect: " + grove.sshConnectionString());
         }
+    }
+
+    /** A container's id as docker shortens it; a pod's {@code namespace/name} is kept whole. */
+    private static String shortId(String containerId) {
+        return containerId.contains("/") || containerId.length() <= 12 ? containerId : containerId.substring(0, 12);
     }
 
     private static String getStateIcon(String state) {

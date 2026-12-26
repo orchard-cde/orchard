@@ -23,8 +23,10 @@ import tools.jackson.databind.type.LogicalType;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 
 /**
@@ -163,7 +165,7 @@ final class LenientBinding {
     }
 
     /** A scalar's text; an explicit {@code null} is {@code ""}. */
-    static final class NullAsBlankString extends ValueDeserializer<String> {
+    static class NullAsBlankString extends ValueDeserializer<String> {
         @Override
         public String deserialize(JsonParser p, DeserializationContext ctxt) throws JacksonException {
             if (p.currentToken().isScalarValue()) {
@@ -179,6 +181,14 @@ final class LenientBinding {
 
         @Override
         public Object getAbsentValue(DeserializationContext ctxt) {
+            return null;
+        }
+    }
+
+    /** A scalar's text; an explicit {@code null} stays {@code null}, where it means something. */
+    static final class NullableString extends NullAsBlankString {
+        @Override
+        public String getNullValue(DeserializationContext ctxt) {
             return null;
         }
     }
@@ -345,15 +355,26 @@ final class LenientBinding {
         @Override
         public LifecycleCommand deserialize(JsonParser p, DeserializationContext ctxt) throws JacksonException {
             return switch (p.currentToken()) {
-                case VALUE_STRING, START_ARRAY -> new LifecycleCommand.Sequential(stringOrList(p, ctxt));
+                case VALUE_STRING -> new LifecycleCommand.Sequential(stringOrList(p, ctxt));
+                case START_ARRAY -> {
+                    List<String> args = stringOrList(p, ctxt);
+                    yield new LifecycleCommand.Sequential(args, args.size() == 1);
+                }
                 case START_OBJECT -> {
                     Map<String, List<String>> steps = new LinkedHashMap<>();
+                    Set<String> arrays = new LinkedHashSet<>();
                     while (p.nextToken() == JsonToken.PROPERTY_NAME) {
                         String step = p.currentName();
-                        p.nextToken();
-                        steps.put(step, stringOrList(p, ctxt));
+                        boolean array = p.nextToken() == JsonToken.START_ARRAY;
+                        List<String> args = stringOrList(p, ctxt);
+                        steps.put(step, args);
+                        if (array && args.size() == 1) {
+                            arrays.add(step);
+                        } else {
+                            arrays.remove(step);
+                        }
                     }
-                    yield new LifecycleCommand.Parallel(steps);
+                    yield new LifecycleCommand.Parallel(steps, arrays);
                 }
                 default -> {
                     log.warn("Unrecognised lifecycle command node type, ignoring");

@@ -32,6 +32,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
@@ -157,6 +158,7 @@ public class GroveService {
             updateGroveState(grove);
 
             if (plantedPlot.state() == PlotState.BLIGHTED) {
+                abandonPlant(plantedPlot);
                 grove = grove.withState(GroveState.BLIGHTED);
                 updateGroveState(grove);
                 return;
@@ -174,6 +176,7 @@ public class GroveService {
             CloneResult clone = cloneRepository(provider, plantedPlot, grove.cultivatorId(),
                 grove.repositoryUrl(), grove.branch());
             if (clone.failureReason() != null) {
+                abandonPlant(plantedPlot);
                 grove = grove.withState(GroveState.BLIGHTED).withFailureReason(clone.failureReason());
                 updateGroveState(grove);
                 return;
@@ -195,8 +198,17 @@ public class GroveService {
 
         } catch (Exception e) {
             log.error("Failed to provision grove {}", grove.id(), e);
+            abandonPlant(grove.plot());
             grove = grove.withState(GroveState.BLIGHTED);
             updateGroveState(grove);
+        }
+    }
+
+    private void abandonPlant(Plot plot) {
+        try {
+            registry.provider(plot.providerId()).abandonPlant(plot);
+        } catch (RuntimeException e) {
+            log.warn("Could not abandon the plant of plot {}", plot.id(), e);
         }
     }
 
@@ -357,7 +369,7 @@ public class GroveService {
 
     private static boolean isGithubHttps(String repoUrl) {
         try {
-            java.net.URI uri = java.net.URI.create(repoUrl);
+            URI uri = URI.create(repoUrl);
             return "https".equalsIgnoreCase(uri.getScheme()) && "github.com".equalsIgnoreCase(uri.getHost());
         } catch (IllegalArgumentException e) {
             return false;
@@ -450,7 +462,7 @@ public class GroveService {
 
     /** Shared defaults for a synthesized seed when a repo ships no workspace config. */
     private static final String DEFAULT_SEED_NAME = "orchard-workspace";
-    private static final String DEFAULT_SEED_IMAGE = "mcr.microsoft.com/devcontainers/base:ubuntu";
+    private static final String DEFAULT_SEED_IMAGE = DevcontainerSeed.DEFAULT_IMAGE;
     private static final List<String> DEFAULT_SEED_PORTS = List.of("8080", "3000");
 
     private Seed discoverSeed(GroveProvider provider, Plot plot, SeedSpec spec) {
@@ -557,18 +569,18 @@ public class GroveService {
     }
 
     /**
-     * Ensures a devcontainer.json exists at <workspace>/.devcontainer/devcontainer.json
-     * on the plot. If the cloned repo already has one, this is a no-op (the file
-     * test returns fast). Otherwise it serialises the given Seed to a valid
-     * devcontainer.json so that {@code devcontainer up --workspace-folder <workspace>}
-     * does not fail with "Config not found".
+     * Ensures the workspace on the plot has a devcontainer.json. If the cloned repo has
+     * {@code .devcontainer/devcontainer.json} or {@code .devcontainer.json}, this is a no-op.
+     * Otherwise it serialises the given Seed to the former, so that
+     * {@code devcontainer up --workspace-folder <workspace>} does not fail with "Config not found".
      */
     private void ensureDevcontainerConfig(GroveProvider provider, Plot plot, DevcontainerSeed seed) {
         CommandRunner host = provider.host(plot);
         String configPath = ShellQuote.quote(provider.workspacePath(plot) + "/.devcontainer/devcontainer.json");
+        String rootConfigPath = ShellQuote.quote(provider.workspacePath(plot) + "/.devcontainer.json");
         String configDir = ShellQuote.quote(provider.workspacePath(plot) + "/.devcontainer");
         try {
-            if (host.execute("test -f " + configPath + " && echo yes || echo no")
+            if (host.execute("test -f " + configPath + " || test -f " + rootConfigPath + " && echo yes || echo no")
                     .trim().equals("yes")) {
                 return;
             }
@@ -748,7 +760,9 @@ public class GroveService {
      * Stops a grove without destroying it: the grove becomes {@link GroveState#DORMANT} at once,
      * then its fruits are picked and its plot powered off, keeping disk and containers. Allowed
      * from {@link GroveState#GROWING}, {@link GroveState#FLOURISHING}, or {@link GroveState#BLIGHTED}
-     * with a {@link PlotState#ROOTED} plot.
+     * with a {@link PlotState#ROOTED} plot, or with a {@link PlotState#DORMANT} one that
+     * {@link GroveProvider#dormantMayHoldCompute}. That last plot is persisted {@code ROOTED} until
+     * it is released, so a start cannot run against the release.
      *
      * @throws IllegalStateException if the grove cannot be stopped in its current state
      */
@@ -759,12 +773,15 @@ public class GroveService {
             Plot plot = entity.plot();
             boolean running = state == GroveState.GROWING || state == GroveState.FLOURISHING;
             boolean blightedButRooted = state == GroveState.BLIGHTED && plot.state() == PlotState.ROOTED;
-            if (!running && !blightedButRooted) {
+            boolean blightedHoldingCompute = state == GroveState.BLIGHTED && plot.state() == PlotState.DORMANT
+                && registry.provider(plot.providerId()).dormantMayHoldCompute();
+            if (!running && !blightedButRooted && !blightedHoldingCompute) {
                 throw refusal("stop", groveId, state, plot);
             }
 
             log.info("Stopping grove {}", groveId);
-            Grove grove = transitionNow(entity, plot, GroveState.DORMANT, "stop");
+            Plot accepted = blightedHoldingCompute ? plot.withState(PlotState.ROOTED) : plot;
+            Grove grove = transitionNow(entity, accepted, GroveState.DORMANT, "stop").withPlot(accepted);
             beeService.hibernateAll(groveId);
             runAfterCommit(() -> completeStop(grove));
             return grove;
@@ -828,9 +845,10 @@ public class GroveService {
 
     /**
      * The async half of {@link #stopGrove}. Package-private so tests can drive it directly.
-     * A plot that already inspects {@link PlotState#DORMANT} has nothing left to stop and is
-     * recorded as such. Any other failure leaves the grove {@link GroveState#BLIGHTED} with its
-     * plot as last persisted, still {@link PlotState#ROOTED}, so stop can be retried.
+     * A plot that already inspects {@link PlotState#DORMANT} has no fruit to pick; it is
+     * powered off only if {@link GroveProvider#dormantMayHoldCompute}, then recorded. Any failure
+     * leaves the grove {@link GroveState#BLIGHTED} with its plot as last persisted, still
+     * {@link PlotState#ROOTED}, so stop can be retried.
      */
     void completeStop(Grove grove) {
         Grove current = grove;
@@ -838,7 +856,14 @@ public class GroveService {
             GroveProvider provider = registry.provider(grove.plot().providerId());
             Plot inspected = inspectQuietly(provider, current.plot());
             if (inspected != null && inspected.state() == PlotState.DORMANT) {
-                if (advance(grove.id(), GroveState.DORMANT, current.withPlot(inspected))) {
+                Plot off = inspected;
+                if (provider.dormantMayHoldCompute()) {
+                    if (!advance(grove.id(), GroveState.DORMANT, current)) {
+                        return;
+                    }
+                    off = provider.dormant(inspected).join();
+                }
+                if (advance(grove.id(), GroveState.DORMANT, current.withPlot(off))) {
                     log.info("Grove {} is DORMANT; its plot was already powered off", grove.id());
                 }
                 return;

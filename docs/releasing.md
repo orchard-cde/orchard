@@ -27,7 +27,7 @@ A single urgent fix may be released as a patch at any time. Skip a window when `
 ## Procedure
 
 1. Check the CI run for the commit you will tag: `gh run list --workflow=ci.yml --branch main --limit 10 --json headSha,conclusion,status,databaseId`, then find the entry whose `headSha` is that commit. Every job in that run must be `success`, including the container e2e job; `gh run view <databaseId>` lists the jobs. CI runs `./gradlew build compileIntegrationTestJava` on pushes to `main` that change code, so it is the build and unit-test gate. `ci.yml` skips docs-only pushes. If the tip of `main` is docs-only, it has no CI run: tag the latest commit that has a green run instead. Do not tag a commit whose CI run is missing, pending, cancelled or red.
-2. Run the QEMU integration suite locally on that commit, from `AGENTS.md`: `./gradlew :integration-tests:integrationTest -Porchard.e2e.require-qemu=true -Porchard.e2e.require-container=true`. Record what was covered. CI does not run the QEMU suites, so this is their only coverage.
+2. Run the integration suite locally on that commit, from `AGENTS.md`: `sh scripts/setup-kind-e2e.sh`, then `./gradlew :integration-tests:integrationTest -Porchard.e2e.require-qemu=true -Porchard.e2e.require-container=true -Porchard.e2e.require-kubernetes=true`. Record what was covered. CI runs neither the QEMU suites nor the Kubernetes one, so this is their only coverage.
 3. Re-derive the release facts: the commit list since the last tag, the tag gaps for the cadence rule, the packages' state and the ruleset requirements. Do not carry numbers over from an earlier release.
 4. Create an annotated tag `vX.Y.Z` on the `main` commit that passed steps 1 and 2, and push it. Never move or re-point a tag after it is pushed.
 5. Watch the `Release` run. The workflow does the rest: it compiles the trowel binaries and the service jars, builds and pushes the four images for both platforms, and creates the GitHub release with checksums. It runs no tests. The `release` job needs both `build` and `images`, so a failed image publish prevents the GitHub release from being created.
@@ -36,13 +36,14 @@ A single urgent fix may be released as a patch at any time. Skip a window when `
 
 ## Verification
 
-Before the tag: the green CI runs on the tagged commit (Procedure step 1) and the QEMU suite run (Procedure step 2). `release.yml` runs no tests, so the CI run is the only build and test evidence for the release commit.
+Before the tag: the green CI runs on the tagged commit (Procedure step 1) and the integration suite run (Procedure step 2). `release.yml` runs no tests, so the CI run is the only build and test evidence for the release commit.
 
 After publish:
 
 - `gh release view vX.Y.Z` lists all expected assets; the workflow checks `checksums-sha256.txt`.
 - For each service, `docker buildx imagetools inspect ghcr.io/orchard-cde/orchard-<svc>:vX.Y.Z` shows both linux/amd64 and linux/arm64, and the digest matches the one in the run's step summary.
-- Each package is public: `gh api /orgs/orchard-cde/packages/container/orchard-<svc> --jq .visibility` must print `public`. The command needs the `read:packages` scope. If it prints `private`, stop and get the owner's go-ahead. Then make the package public on its page (Package settings, Danger Zone, Change visibility, Public) and tell the owner. Once public, a package cannot be made private again.- Functional test: install the published image. The images are built and pushed in one step, so none is started before publish.
+- Each package is public: `gh api /orgs/orchard-cde/packages/container/orchard-<svc> --jq .visibility` must print `public`. The command needs the `read:packages` scope. If it prints `private`, stop and get the owner's go-ahead. Then make the package public on its page (Package settings, Danger Zone, Change visibility, Public) and tell the owner. Once public, a package cannot be made private again.
+- Functional test: install the published image. The images are built and pushed in one step, so none is started before publish.
 
 This does not cover the images' runtime behaviour before publish, or the macOS trowel build, which the workflow excludes.
 

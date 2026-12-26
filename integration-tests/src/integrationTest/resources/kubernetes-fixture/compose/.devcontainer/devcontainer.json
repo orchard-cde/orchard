@@ -1,0 +1,10 @@
+{
+  "name": "orchard-k8s-e2e-compose",
+  "dockerComposeFile": "compose.yml",
+  "service": "app",
+  "runServices": ["db"],
+  "workspaceFolder": "/workspaces/project",
+  "features": { "./marker": {} },
+  "containerEnv": { "E2E_CONTAINER_ENV": "from-container-env" },
+  "remoteUser": "vscode"
+}
