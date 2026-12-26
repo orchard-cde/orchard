@@ -37,7 +37,10 @@ import static org.assertj.core.api.Assertions.assertThat;
  * QEMU groves with the default seed and a real Woodshed on the host, which the guest reaches at
  * {@code 10.0.2.2}. The guest is the only container engine that talks to it.
  */
-@SpringBootTest(classes = OrchardApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// The property is read by nothing. It keeps this class out of the context cache it would otherwise share, where
+// groves that earlier classes left behind stop the provider from being moved to this class's VM storage.
+@SpringBootTest(classes = OrchardApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = "orchard.e2e.context=woodshed")
 @ActiveProfiles({"devserver", "e2etest"})
 @ExtendWith(QemuPrerequisiteExtension.class)
 class WoodshedGroveE2ETest {
