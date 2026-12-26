@@ -150,5 +150,29 @@
     "allDeclaredMethods" : true,
     "allPublicMethods" : true,
     "allRecordComponents" : true
+  },
+  {
+    "name" : "dev.orchard.trowel.auth.FenceClient$DeviceAuthorizationResponse",
+    "allDeclaredConstructors" : true,
+    "allPublicConstructors" : true,
+    "allDeclaredMethods" : true,
+    "allPublicMethods" : true,
+    "allRecordComponents" : true
+  },
+  {
+    "name" : "dev.orchard.trowel.auth.FenceClient$TokenResponse",
+    "allDeclaredConstructors" : true,
+    "allPublicConstructors" : true,
+    "allDeclaredMethods" : true,
+    "allPublicMethods" : true,
+    "allRecordComponents" : true
+  },
+  {
+    "name" : "dev.orchard.trowel.auth.FenceClient$ErrorResponse",
+    "allDeclaredConstructors" : true,
+    "allPublicConstructors" : true,
+    "allDeclaredMethods" : true,
+    "allPublicMethods" : true,
+    "allRecordComponents" : true
   }
 ]
