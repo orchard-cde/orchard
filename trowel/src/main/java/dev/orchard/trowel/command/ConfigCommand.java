@@ -59,7 +59,9 @@ public class ConfigCommand implements Callable<Integer> {
                         String marker = name.equals(config.active()) ? "* " : "  ";
                         System.out.println("    " + marker + name + (name.equals(config.active()) ? " (active)" : ""));
                         System.out.println("        server     = " + target.server());
-                        System.out.println("        cultivator = " + target.cultivator());
+                        if (target.cultivator() != null) {
+                            System.out.println("        cultivator = " + target.cultivator());
+                        }
                     });
                 }
             } else if (Files.exists(ConfigLoader.legacyFile())) {
@@ -85,7 +87,6 @@ public class ConfigCommand implements Callable<Integer> {
             System.out.println();
             System.out.println("Current effective settings:");
             System.out.println("  server     = " + parent.parent.getServerUrl());
-            System.out.println("  cultivator = " + parent.parent.getCultivatorId());
             System.out.println();
 
             return 0;
@@ -100,9 +101,6 @@ public class ConfigCommand implements Callable<Integer> {
 
         @Option(names = "--server", description = "Orchard server URL")
         String server;
-
-        @Option(names = "--cultivator", description = "Your cultivator ID")
-        String cultivatorId;
 
         @Option(names = {"-t", "--target"}, description = "Target to update (default: active target)")
         String targetName;
@@ -123,10 +121,9 @@ public class ConfigCommand implements Callable<Integer> {
             }
 
             String newServer = server != null ? server : existing.server();
-            String newCultivator = cultivatorId != null ? cultivatorId : existing.cultivator();
             var updated = new LinkedHashMap<>(config.targets());
             updated.put(name, new OrchardConfig.Target(
-                newServer, newCultivator, existing.fenceServer(), existing.accessToken(),
+                newServer, existing.cultivator(), existing.fenceServer(), existing.accessToken(),
                 existing.refreshToken(), existing.expiresAt(), existing.sshKey()));
             OrchardConfig newConfig = new OrchardConfig(config.active(), updated);
 
@@ -139,9 +136,6 @@ public class ConfigCommand implements Callable<Integer> {
 
             if (server != null) {
                 System.out.println("Set server = " + server + " on target '" + name + "'");
-            }
-            if (cultivatorId != null) {
-                System.out.println("Set cultivator = " + cultivatorId + " on target '" + name + "'");
             }
             return 0;
         }
@@ -214,7 +208,6 @@ public class ConfigCommand implements Callable<Integer> {
             System.out.println("  Active target: " + config.active());
             config.targets().forEach((name, t) -> {
                 System.out.println("  server     = " + t.server());
-                System.out.println("  cultivator = " + t.cultivator());
             });
             System.out.println();
         }

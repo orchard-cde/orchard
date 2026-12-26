@@ -57,9 +57,6 @@ public class Trowel implements Callable<Integer> {
     @Option(names = {"-s", "--server"}, description = "Orchard server URL")
     private String serverUrl;
 
-    @Option(names = {"--cultivator"}, description = "Cultivator ID")
-    private String cultivatorId;
-
     @Option(names = {"-t", "--target"}, description = "Named config target to use (overrides active target in config)")
     private String targetName;
 
@@ -105,18 +102,6 @@ public class Trowel implements Callable<Integer> {
             return target.server();
         }
         return "http://localhost:17778";
-    }
-
-    public String getCultivatorId() {
-        if (cultivatorId != null) {
-            return cultivatorId;
-        }
-        String env = System.getenv("ORCHARD_CULTIVATOR_ID");
-        if (env != null) {
-            return env;
-        }
-        OrchardConfig.Target target = resolveConfigTarget();
-        return target != null ? target.cultivator() : null;
     }
 
     public AuthProvider getAuthProvider() {
