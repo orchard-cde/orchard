@@ -6,9 +6,11 @@ Woodshed is a pull-through OCI image cache for QEMU groves. A new VM starts with
 
 - **Pulls only, anonymous, no authentication.** `GET` and `HEAD` are served; other methods on `/v2/` get 405. Woodshed asks for no credentials and uses none upstream, so private images are not available through it. Anyone who can reach the port can pull through it and read its health, info and metrics endpoints.
 - **No eviction: disk grows without limit.** Woodshed does not start storing a new blob, and only passes it through, when less than 1 GiB is free, or when the blob's declared size would leave less than that. The floor is best effort: space is not reserved, a blob of unknown length counts as 0 bytes, and manifests and tags are still written. To reclaim space, stop it and delete the storage directory.
+- **Wrong bytes from upstream fail that pull.** On a miss the blob streams to the client while it is being verified, so a mismatch is found only after most of it has been sent: Woodshed cuts the response, stores nothing, and that first pull fails. A retry succeeds. A stored blob is checked before any of it is served; a damaged one is discarded and fetched again.
 - **The real registry must still be reachable.** Docker sends some requests (referrers) straight to it even when the mirror is healthy, and `devcontainer up` queries registries directly. Woodshed therefore does not carry groves through an upstream outage, and does not solve Docker Hub rate limits.
 - **Devcontainer features are not cached.** `@devcontainers/cli` downloads them itself, not through Docker.
 - **The VM's health check runs once, at first boot.** It is not repeated on stop and start. A stopped Woodshed refuses the connection and Docker falls back to the real registry, but Docker does not give up on a mirror that accepts a request and never answers: a Woodshed that wedges during a pull fails the grove at the `devcontainer up` timeout.
+- **An unreachable Woodshed on another host slows pulls.** If packets to it are dropped, not refused, after the VM's first boot, Docker waits on the mirror before falling back to the real registry: about 150 s was measured for a small image.
 - **A custom base image's `/etc/docker/daemon.json` is overwritten** when `woodshedUrl` is set.
 
 ## Running it
