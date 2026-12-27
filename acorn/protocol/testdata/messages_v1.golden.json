@@ -203,6 +203,18 @@
       "error": null
     },
     {
+      "name": "window",
+      "description": "WINDOW: credit u32",
+      "type": "WINDOW",
+      "type_code": 19,
+      "payload_hex": "00040000",
+      "fields": {
+        "credit": 262144
+      },
+      "valid": true,
+      "error": null
+    },
+    {
       "name": "truncated_u32",
       "description": "EXIT with only 3 of 4 bytes",
       "type": "EXIT",

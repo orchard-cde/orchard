@@ -419,3 +419,14 @@ func (m *StreamErr) decode(d *decoder) {
 	m.Code = d.u32()
 	m.Message = d.string()
 }
+
+// Window returns flow-control credit, in payload bytes, to a stream's sender.
+type Window struct {
+	Credit uint32 `json:"credit"`
+}
+
+func (*Window) Type() FrameType { return TypeWindow }
+
+func (m *Window) encode(e *encoder) { e.u32(m.Credit) }
+
+func (m *Window) decode(d *decoder) { m.Credit = d.u32() }

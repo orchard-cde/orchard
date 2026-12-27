@@ -18,7 +18,8 @@
     "CLOSE_WRITE": 15,
     "CLOSE_READ": 16,
     "CLOSE": 17,
-    "STREAM_ERR": 18
+    "STREAM_ERR": 18,
+    "WINDOW": 19
   },
   "vectors": [
     {
@@ -198,6 +199,24 @@
       },
       "payload_hex": "6661696c",
       "full_wire_hex": "4f5243310112000000000011000000046661696c",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "window_stream_19",
+      "description": "WINDOW on stream 19 returning 256 KiB of credit as a big-endian u32",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "WINDOW",
+        "type_code": 19,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 19,
+        "payload_len": 4
+      },
+      "payload_hex": "00040000",
+      "full_wire_hex": "4f52433101130000000000130000000400040000",
       "valid": true,
       "error": null
     },

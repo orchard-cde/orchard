@@ -269,8 +269,8 @@ func TestGoldenVectors(t *testing.T) {
 			t.Fatalf("type_codes %q=%d does not match codec (%v)", name, code, ft)
 		}
 	}
-	if len(gf.TypeCodes) != 18 {
-		t.Fatalf("type_codes has %d entries, want 18", len(gf.TypeCodes))
+	if len(gf.TypeCodes) != 19 {
+		t.Fatalf("type_codes has %d entries, want 19", len(gf.TypeCodes))
 	}
 
 	if len(gf.Vectors) == 0 {
@@ -390,6 +390,7 @@ func TestTypeConstantsStable(t *testing.T) {
 		"CLOSE_READ":  16,
 		"CLOSE":       17,
 		"STREAM_ERR":  18,
+		"WINDOW":      19,
 	}
 	for name, code := range want {
 		ft := protocol.FrameType(code)

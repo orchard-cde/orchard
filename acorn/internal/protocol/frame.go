@@ -26,6 +26,10 @@ const (
 	MaxFramePayload = 1 << 20 // 1 MiB
 	MaxString       = 64 << 10
 	MaxMapEntries   = 1024
+
+	// InitialWindow is the payload bytes of DATA and STDERR either side may send
+	// on a stream before the receiver returns credit with WINDOW.
+	InitialWindow = 256 << 10
 )
 
 // FrameType identifies the kind of frame on the wire. Values are fixed for v1
@@ -51,10 +55,11 @@ const (
 	TypeCloseRead  FrameType = 16
 	TypeClose      FrameType = 17
 	TypeStreamErr  FrameType = 18
+	TypeWindow     FrameType = 19
 )
 
 func (t FrameType) Valid() bool {
-	return t >= TypeHello && t <= TypeStreamErr
+	return t >= TypeHello && t <= TypeWindow
 }
 
 func (t FrameType) String() string {
@@ -95,6 +100,8 @@ func (t FrameType) String() string {
 		return "CLOSE"
 	case TypeStreamErr:
 		return "STREAM_ERR"
+	case TypeWindow:
+		return "WINDOW"
 	default:
 		return fmt.Sprintf("UNKNOWN(%d)", uint8(t))
 	}

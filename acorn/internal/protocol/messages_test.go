@@ -43,6 +43,8 @@ func newMessage(t protocol.FrameType) protocol.Message {
 		return &protocol.Exit{}
 	case protocol.TypeStreamErr:
 		return &protocol.StreamErr{}
+	case protocol.TypeWindow:
+		return &protocol.Window{}
 	}
 	return nil
 }
@@ -70,6 +72,7 @@ func TestMessageRoundTrip(t *testing.T) {
 		&protocol.Winch{Cols: 1, Rows: 2},
 		&protocol.Signal{Name: "TERM"},
 		&protocol.StreamErr{Code: 2, Message: "boom"},
+		&protocol.Window{Credit: 0xffffffff},
 	}
 	for _, want := range messages {
 		t.Run(want.Type().String(), func(t *testing.T) {

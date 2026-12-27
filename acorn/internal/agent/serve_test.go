@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -154,6 +155,7 @@ func TestServeRefusesStreamsItCannotHandle(t *testing.T) {
 		protocol.NewFrame(protocol.TypeCloseRead, 1, nil),
 		protocol.NewFrame(protocol.TypeClose, 1, nil),
 		frame(t, 1, &protocol.StreamErr{Code: 2}),
+		frame(t, 1, &protocol.Window{Credit: 1}),
 		frame(t, 11, &protocol.OpenSftp{}),
 	))
 	if err != nil {
@@ -190,6 +192,12 @@ func TestServeEndsSessionOnProtocolViolation(t *testing.T) {
 		{"data_on_stream_0", []protocol.Frame{protocol.NewFrame(protocol.TypeData, 0, nil)}, 0},
 		{"second_hello", []protocol.Frame{hello(t)}, 0},
 		{"agent_only_type", []protocol.Frame{frame(t, 1, &protocol.Exit{})}, 0},
+		{"data_on_never_opened_stream", []protocol.Frame{protocol.NewFrame(protocol.TypeData, 3, nil)}, 0},
+		{"data_past_last_opened_stream", []protocol.Frame{open(1), protocol.NewFrame(protocol.TypeData, 3, nil)}, 1},
+		{"data_on_even_stream", []protocol.Frame{open(3), protocol.NewFrame(protocol.TypeData, 2, nil)}, 1},
+		{"close_on_never_opened_stream", []protocol.Frame{protocol.NewFrame(protocol.TypeClose, 1, nil)}, 0},
+		{"window_on_stream_0", []protocol.Frame{frame(t, 0, &protocol.Window{Credit: 1})}, 0},
+		{"window_on_never_opened_stream", []protocol.Frame{frame(t, 1, &protocol.Window{Credit: 1})}, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -203,6 +211,44 @@ func TestServeEndsSessionOnProtocolViolation(t *testing.T) {
 			}
 			var got protocol.SessionError
 			decode(t, out[len(out)-1], &got)
+			if got.Code != protocol.CodeProtocol {
+				t.Fatalf("ERROR code = %d, want %d", got.Code, protocol.CodeProtocol)
+			}
+		})
+	}
+}
+
+func TestServeEndsSessionOnMalformedStreamFrame(t *testing.T) {
+	bad := func(ft protocol.FrameType, payload ...byte) protocol.Frame {
+		return protocol.NewFrame(ft, 1, payload)
+	}
+	cases := []struct {
+		name  string
+		frame protocol.Frame
+		want  error
+	}{
+		{"winch", bad(protocol.TypeWinch, 0, 0, 0, 80), protocol.ErrTruncatedMessage},
+		{"signal", bad(protocol.TypeSignal, 0, 0, 0, 3), protocol.ErrTruncatedMessage},
+		{"stream_err", bad(protocol.TypeStreamErr, 0), protocol.ErrTruncatedMessage},
+		{"window", bad(protocol.TypeWindow, 0, 0, 1), protocol.ErrTruncatedMessage},
+		{"window_trailing", bad(protocol.TypeWindow, 0, 0, 0, 1, 0), protocol.ErrTrailingData},
+		{"close_write", bad(protocol.TypeCloseWrite, 0), protocol.ErrTrailingData},
+		{"close_read", bad(protocol.TypeCloseRead, 0), protocol.ErrTrailingData},
+		{"close", bad(protocol.TypeClose, 0), protocol.ErrTrailingData},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := serve(t, wire(t, hello(t), frame(t, 1, &protocol.OpenSftp{}), tc.frame,
+				frame(t, 3, &protocol.OpenSftp{})))
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Serve error = %v, want %v", err, tc.want)
+			}
+			// HELLO_OK, OPEN_ERR, ERROR and nothing for the later open.
+			if len(out) != 3 || out[2].Header.StreamID != 0 {
+				t.Fatalf("output = %+v, want an ERROR on stream 0 last of three", out)
+			}
+			var got protocol.SessionError
+			decode(t, out[2], &got)
 			if got.Code != protocol.CodeProtocol {
 				t.Fatalf("ERROR code = %d, want %d", got.Code, protocol.CodeProtocol)
 			}
@@ -256,9 +302,29 @@ func TestServeStopsWhenContextIsCancelled(t *testing.T) {
 	}
 }
 
+// overlapWriter records whether two Write calls were ever in progress at once.
+// Its own lock keeps the buffer intact, so that the overlap is what fails.
+type overlapWriter struct {
+	inFlight   atomic.Int32
+	overlapped atomic.Bool
+	mu         sync.Mutex
+	buf        bytes.Buffer
+}
+
+func (w *overlapWriter) Write(p []byte) (int, error) {
+	if w.inFlight.Add(1) > 1 {
+		w.overlapped.Store(true)
+	}
+	defer w.inFlight.Add(-1)
+	time.Sleep(time.Millisecond)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
 func TestFrameWriterSerializesConcurrentSends(t *testing.T) {
-	var buf bytes.Buffer
-	w := &frameWriter{w: &buf}
+	out := &overlapWriter{}
+	w := &frameWriter{w: out}
 	const senders = 50
 	var wg sync.WaitGroup
 	for i := 0; i < senders; i++ {
@@ -271,7 +337,10 @@ func TestFrameWriterSerializesConcurrentSends(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if got := len(readAll(t, &buf)); got != senders {
+	if out.overlapped.Load() {
+		t.Error("Write calls overlapped")
+	}
+	if got := len(readAll(t, &out.buf)); got != senders {
 		t.Fatalf("got %d frames, want %d", got, senders)
 	}
 }

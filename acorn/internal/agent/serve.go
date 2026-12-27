@@ -152,14 +152,22 @@ func (s *session) dispatch(f protocol.Frame) error {
 		return s.open(f, &protocol.OpenSftp{})
 	case protocol.TypeOpenTcp:
 		return s.open(f, &protocol.OpenTcp{})
-	case protocol.TypeData, protocol.TypeWinch, protocol.TypeSignal, protocol.TypeCloseWrite,
-		protocol.TypeCloseRead, protocol.TypeClose, protocol.TypeStreamErr:
-		if id == 0 {
-			return s.violation(f)
+	case protocol.TypeData:
+		return s.streamFrame(f, nil)
+	case protocol.TypeWindow:
+		return s.streamFrame(f, &protocol.Window{})
+	case protocol.TypeWinch:
+		return s.streamFrame(f, &protocol.Winch{})
+	case protocol.TypeSignal:
+		return s.streamFrame(f, &protocol.Signal{})
+	case protocol.TypeStreamErr:
+		return s.streamFrame(f, &protocol.StreamErr{})
+	case protocol.TypeCloseWrite, protocol.TypeCloseRead, protocol.TypeClose:
+		if len(f.Payload) != 0 {
+			return s.abort(protocol.CodeProtocol,
+				fmt.Errorf("%s: %w: %d extra bytes", f.Header.Type, protocol.ErrTrailingData, len(f.Payload)))
 		}
-		// No stream is ever live yet, and the gateway may have sent these
-		// before it saw OPEN_ERR.
-		return nil
+		return s.streamFrame(f, nil)
 	case protocol.TypeError:
 		if id != 0 {
 			return s.violation(f)
@@ -172,6 +180,23 @@ func (s *session) dispatch(f protocol.Frame) error {
 	default:
 		return s.violation(f)
 	}
+}
+
+// streamFrame checks a frame for an existing stream; message is nil when the
+// payload needs no decoding. Ids only grow, so every odd id up to the highest
+// opened one counts as opened.
+func (s *session) streamFrame(f protocol.Frame, message protocol.Message) error {
+	if id := f.Header.StreamID; id%2 == 0 || id > s.lastStreamID {
+		return s.violation(f)
+	}
+	if message != nil {
+		if err := protocol.Unmarshal(f.Payload, message); err != nil {
+			return s.abort(protocol.CodeProtocol, err)
+		}
+	}
+	// No stream is ever live yet, and the gateway may have sent this before it
+	// saw OPEN_ERR.
+	return nil
 }
 
 // open validates an open request. No stream type is implemented yet, so every
