@@ -1,0 +1,394 @@
+{
+  "format": "acorn-frames-v1",
+  "type_codes": {
+    "HELLO": 1,
+    "HELLO_OK": 2,
+    "ERROR": 3,
+    "OPEN_SHELL": 4,
+    "OPEN_EXEC": 5,
+    "OPEN_SFTP": 6,
+    "OPEN_TCP": 7,
+    "OPEN_OK": 8,
+    "OPEN_ERR": 9,
+    "DATA": 10,
+    "STDERR": 11,
+    "WINCH": 12,
+    "SIGNAL": 13,
+    "EXIT": 14,
+    "CLOSE_WRITE": 15,
+    "CLOSE_READ": 16,
+    "CLOSE": 17,
+    "STREAM_ERR": 18
+  },
+  "vectors": [
+    {
+      "name": "hello_control",
+      "description": "Session control HELLO on stream 0; frame payload is opaque at this layer",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "HELLO",
+        "type_code": 1,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 0,
+        "payload_len": 2
+      },
+      "payload_hex": "7631",
+      "full_wire_hex": "4f5243310101000000000000000000027631",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "data_stream_1",
+      "description": "DATA on gateway-opened odd stream 1",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "DATA",
+        "type_code": 10,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 1,
+        "payload_len": 5
+      },
+      "payload_hex": "68656c6c6f",
+      "full_wire_hex": "4f524331010a0000000000010000000568656c6c6f",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "stderr_stream_3",
+      "description": "STDERR on stream 3",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "STDERR",
+        "type_code": 11,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 3,
+        "payload_len": 3
+      },
+      "payload_hex": "657272",
+      "full_wire_hex": "4f524331010b00000000000300000003657272",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "winch_stream_5",
+      "description": "WINCH on stream 5 with 80x24 big-endian u32 cols/rows",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "WINCH",
+        "type_code": 12,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 5,
+        "payload_len": 8
+      },
+      "payload_hex": "0000005000000018",
+      "full_wire_hex": "4f524331010c000000000005000000080000005000000018",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "close_write_stream_7",
+      "description": "Half-close CLOSE_WRITE with zero-length payload",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "CLOSE_WRITE",
+        "type_code": 15,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 7,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331010f00000000000700000000",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "close_read_stream_9",
+      "description": "Half-close CLOSE_READ with zero-length payload",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "CLOSE_READ",
+        "type_code": 16,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 9,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331011000000000000900000000",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "close_stream_11",
+      "description": "Full CLOSE with zero-length payload",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "CLOSE",
+        "type_code": 17,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 11,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331011100000000000b00000000",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "flags_preserved",
+      "description": "Flags bits are carried through unchanged (reserved still zero)",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "DATA",
+        "type_code": 10,
+        "flags": 3,
+        "reserved": 0,
+        "stream_id": 13,
+        "payload_len": 2
+      },
+      "payload_hex": "7879",
+      "full_wire_hex": "4f524331010a03000000000d000000027879",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "binary_payload_256",
+      "description": "Binary payload of 256 bytes (0x00..0xff), two-byte big-endian length",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "DATA",
+        "type_code": 10,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 15,
+        "payload_len": 256
+      },
+      "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "full_wire_hex": "4f524331010a00000000000f00000100000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "stream_err_stream_17",
+      "description": "STREAM_ERR on stream 17",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "STREAM_ERR",
+        "type_code": 18,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 17,
+        "payload_len": 4
+      },
+      "payload_hex": "6661696c",
+      "full_wire_hex": "4f5243310112000000000011000000046661696c",
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "bad_magic",
+      "description": "Wrong magic ORC2 must be a hard error",
+      "header": {
+        "magic": "ORC2",
+        "version": 1,
+        "type": "DATA",
+        "type_code": 10,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 1,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524332010a00000000000100000000",
+      "valid": false,
+      "error": "bad_magic"
+    },
+    {
+      "name": "unknown_version_2",
+      "description": "Unsupported version 2 must be a hard error (no silent downgrade)",
+      "header": {
+        "magic": "ORC1",
+        "version": 2,
+        "type": "HELLO",
+        "type_code": 1,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 0,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331020100000000000000000000",
+      "valid": false,
+      "error": "unsupported_version"
+    },
+    {
+      "name": "unknown_version_0",
+      "description": "Unsupported version 0 must be rejected",
+      "header": {
+        "magic": "ORC1",
+        "version": 0,
+        "type": "HELLO",
+        "type_code": 1,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 0,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331000100000000000000000000",
+      "valid": false,
+      "error": "unsupported_version"
+    },
+    {
+      "name": "unknown_type_0",
+      "description": "Unknown frame type 0 is malformed in v1",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "UNKNOWN(0)",
+        "type_code": 0,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 1,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331010000000000000100000000",
+      "valid": false,
+      "error": "unknown_type"
+    },
+    {
+      "name": "unknown_type_255",
+      "description": "Unknown frame type 255 is malformed in v1",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "UNKNOWN(255)",
+        "type_code": 255,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 1,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f52433101ff00000000000100000000",
+      "valid": false,
+      "error": "unknown_type"
+    },
+    {
+      "name": "nonzero_reserved",
+      "description": "Reserved byte must be zero",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "CLOSE_WRITE",
+        "type_code": 15,
+        "flags": 0,
+        "reserved": 1,
+        "stream_id": 7,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331010f00010000000700000000",
+      "valid": false,
+      "error": "nonzero_reserved"
+    },
+    {
+      "name": "payload_over_limit",
+      "description": "Declared payload length 1 MiB + 1 exceeds the limit",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "DATA",
+        "type_code": 10,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 1,
+        "payload_len": 1048577
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331010a00000000000100100001",
+      "valid": false,
+      "error": "payload_too_large"
+    },
+    {
+      "name": "at_limit_truncated_payload",
+      "description": "Declared payload length exactly 1 MiB but no payload bytes follow",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "DATA",
+        "type_code": 10,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 1,
+        "payload_len": 1048576
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331010a00000000000100100000",
+      "valid": false,
+      "error": "truncated_payload"
+    },
+    {
+      "name": "truncated_header",
+      "description": "Only 12 of 16 header bytes present",
+      "header": null,
+      "payload_hex": "",
+      "full_wire_hex": "4f524331010a000000000001",
+      "valid": false,
+      "error": "truncated_header"
+    },
+    {
+      "name": "truncated_payload",
+      "description": "Header declares 5 payload bytes, only 3 follow",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "DATA",
+        "type_code": 10,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 1,
+        "payload_len": 5
+      },
+      "payload_hex": "68656c",
+      "full_wire_hex": "4f524331010a0000000000010000000568656c",
+      "valid": false,
+      "error": "truncated_payload"
+    },
+    {
+      "name": "trailing_bytes",
+      "description": "Valid CLOSE_WRITE frame followed by an extra trailing byte",
+      "header": {
+        "magic": "ORC1",
+        "version": 1,
+        "type": "CLOSE_WRITE",
+        "type_code": 15,
+        "flags": 0,
+        "reserved": 0,
+        "stream_id": 7,
+        "payload_len": 0
+      },
+      "payload_hex": "",
+      "full_wire_hex": "4f524331010f00000000000700000000ff",
+      "valid": false,
+      "error": "trailing_bytes"
+    }
+  ]
+}
