@@ -16,7 +16,7 @@ import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.ProviderFactory;
-import dev.orchard.nursery.qemu.WoodshedDefaults;
+import dev.orchard.nursery.woodshed.WoodshedDefaults;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.roots.entity.FruitEntity;
 import dev.orchard.roots.entity.GroveEntity;

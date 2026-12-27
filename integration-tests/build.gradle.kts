@@ -65,7 +65,7 @@ tasks.register<Test>("integrationTest") {
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
-    dependsOn(prepareQemuBaseImage, ":gateway:bootJar")
+    dependsOn(prepareQemuBaseImage, ":gateway:bootJar", ":woodshed:bootJar")
     systemProperty("junit.jupiter.execution.timeout.default", "15m")
     systemProperty("orchard.e2e.require-qemu", providers.gradleProperty("orchard.e2e.require-qemu").getOrElse("false"))
     systemProperty("orchard.e2e.require-container", providers.gradleProperty("orchard.e2e.require-container").getOrElse("false"))
@@ -76,6 +76,9 @@ tasks.register<Test>("integrationTest") {
     // Run as a subprocess, so the gateway's application.yml stays off the test classpath.
     systemProperty("orchard.e2e.gateway-jar", project(":gateway").layout.buildDirectory
         .file("libs/gateway-${project(":gateway").version}.jar").get().asFile.absolutePath)
+    // Run in the kind cluster, for pod groves to pull through.
+    systemProperty("orchard.e2e.woodshed-jar", project(":woodshed").layout.buildDirectory
+        .file("libs/woodshed-${project(":woodshed").version}.jar").get().asFile.absolutePath)
     systemProperty("orchard.qemu.base-image-path", qemuBaseImage.absolutePath)
     val knotholeDir = layout.buildDirectory.dir("integration-test-knothole").get().asFile
     systemProperty("orchard.knothole.vault-path", File(knotholeDir, "vault").absolutePath)

@@ -191,7 +191,27 @@ abstract class ProviderOptions {
         }
     }
 
-    static final class QemuLocal extends ProviderOptions {
+    /** The options of the provider types that can pull through Woodshed. */
+    abstract static class ThroughWoodshed extends ProviderOptions {
+
+        @CommandLine.Option(names = "--woodshed-url",
+            description = "Woodshed image cache as the grove's image pulls reach it; omitted on add uses the "
+                + "server's orchard.woodshed.url, off if that is unset")
+        String woodshedUrl;
+
+        @CommandLine.Option(names = "--woodshed-registries",
+            description = "Comma-separated registries pulled through Woodshed; "
+                + "omitted on add uses the server's orchard.woodshed.registries, "
+                + "else docker.io,mcr.microsoft.com,ghcr.io")
+        String woodshedRegistries;
+
+        void woodshed(Fields f) {
+            f.nullable("woodshedUrl", woodshedUrl);
+            f.nullable("woodshedRegistries", woodshedRegistries);
+        }
+    }
+
+    static final class QemuLocal extends ThroughWoodshed {
 
         @CommandLine.Option(names = "--qemu-binary", description = "qemu-system binary")
         Path qemuBinary;
@@ -237,17 +257,6 @@ abstract class ProviderOptions {
         @CommandLine.Option(names = "--ssh-key-path", description = "Orchard private SSH key")
         Path sshKeyPath;
 
-        @CommandLine.Option(names = "--woodshed-url",
-            description = "Woodshed image cache as the VM reaches it; omitted on add uses the server's "
-                + "orchard.woodshed.url, off if that is unset")
-        String woodshedUrl;
-
-        @CommandLine.Option(names = "--woodshed-registries",
-            description = "Comma-separated registries pulled through Woodshed; "
-                + "omitted on add uses the server's orchard.woodshed.registries, "
-                + "else docker.io,mcr.microsoft.com,ghcr.io")
-        String woodshedRegistries;
-
         @Override
         void collect(Fields f) {
             f.required("qemuBinary", qemuBinary);
@@ -264,12 +273,11 @@ abstract class ProviderOptions {
             f.required("serialOutput", serialOutput);
             f.flag("autoProvision", autoProvision);
             f.nullable("sshKeyPath", sshKeyPath);
-            f.nullable("woodshedUrl", woodshedUrl);
-            f.nullable("woodshedRegistries", woodshedRegistries);
+            woodshed(f);
         }
     }
 
-    static final class AwsEc2 extends ProviderOptions {
+    static final class AwsEc2 extends ThroughWoodshed {
 
         enum IpMode { AUTO, PUBLIC, PRIVATE }
 
@@ -308,6 +316,7 @@ abstract class ProviderOptions {
             f.machineTypes(machineTypes, MachineTypes.INSTANCE_TYPE);
             f.required("ipMode", ipMode);
             f.nullable("sshKeyPath", sshKeyPath);
+            woodshed(f);
         }
     }
 
@@ -384,7 +393,7 @@ abstract class ProviderOptions {
         }
     }
 
-    static final class Kubernetes extends ProviderOptions {
+    static final class Kubernetes extends ThroughWoodshed {
 
         @CommandLine.Option(names = "--namespace", description = "Namespace for grove pods and volumes")
         String namespace;
@@ -461,6 +470,7 @@ abstract class ProviderOptions {
             f.nullable("apiRetries", apiRetries);
             f.nullable("apiRetryDelayMillis", apiRetryDelayMillis);
             f.nullable("apiRetryTimeoutSeconds", apiRetryTimeoutSeconds);
+            woodshed(f);
         }
     }
 }

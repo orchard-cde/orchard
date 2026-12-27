@@ -1,4 +1,4 @@
-package dev.orchard.nursery.qemu;
+package dev.orchard.nursery.woodshed;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

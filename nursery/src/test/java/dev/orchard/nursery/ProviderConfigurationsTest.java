@@ -24,7 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ProviderConfigurationsTest {
 
     /** Added after rows were already stored, so a row without them must still bind. */
-    private static final Set<String> OPTIONAL_QEMU_KEYS = Set.of("woodshedUrl", "woodshedRegistries");
+    private static final Set<String> OPTIONAL_WOODSHED_KEYS = Set.of("woodshedUrl", "woodshedRegistries");
 
     @ParameterizedTest
     @EnumSource(ProviderType.class)
@@ -185,6 +185,38 @@ class ProviderConfigurationsTest {
         assertThat(config.woodshedRegistries()).isNull();
     }
 
+    @ParameterizedTest
+    @EnumSource(names = {"AWS_EC2", "KUBERNETES"})
+    void bind_rowStoredWithoutWoodshedKeys_leavesThemUnset(ProviderType type) {
+        Map<String, Object> map = TestProviderConfigs.full(type);
+        map.remove("woodshedUrl");
+        map.remove("woodshedRegistries");
+
+        assertThat(ProviderConfigurations.toConfig(ProviderConfigurations.bind(type, map)))
+            .containsEntry("woodshedUrl", null)
+            .containsEntry("woodshedRegistries", null);
+    }
+
+    @ParameterizedTest
+    @EnumSource(names = {"AWS_EC2", "KUBERNETES"})
+    void bind_woodshedValues_areNormalizedAndValidatedAsOnQemu(ProviderType type) {
+        Map<String, Object> map = TestProviderConfigs.full(type);
+        map.put("woodshedUrl", "http://cache:5050/");
+        assertThat(ProviderConfigurations.toConfig(ProviderConfigurations.bind(type, map)))
+            .containsEntry("woodshedUrl", "http://cache:5050");
+
+        map.put("woodshedUrl", "http://cache/path");
+        assertThatThrownBy(() -> ProviderConfigurations.bind(type, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("woodshedUrl");
+
+        map.put("woodshedUrl", null);
+        map.put("woodshedRegistries", "docker.io\"]");
+        assertThatThrownBy(() -> ProviderConfigurations.bind(type, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining("woodshedRegistries");
+    }
+
     @Test
     void toConfig_qemuPlatformDefaults_storesNoWoodshedValues() {
         assertThat(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()))
@@ -288,7 +320,8 @@ class ProviderConfigurationsTest {
     @EnumSource(ProviderType.class)
     void bind_eachComponentRemoved_rejectedNamingIt(ProviderType type) {
         for (var component : ProviderConfigurations.configClass(type).getRecordComponents()) {
-            if (type == ProviderType.QEMU_LOCAL && OPTIONAL_QEMU_KEYS.contains(component.getName())
+            if ((type == ProviderType.QEMU_LOCAL || type == ProviderType.AWS_EC2)
+                    && OPTIONAL_WOODSHED_KEYS.contains(component.getName())
                 || type == ProviderType.KUBERNETES && !component.getName().equals("namespace")) {
                 continue;
             }

@@ -117,7 +117,8 @@ class Ec2ProviderIntegrationTest {
             subnetId,
             Map.of(2, "t3.small"),
             Ec2Config.IpMode.AUTO,
-            keyPath
+            keyPath,
+            null, null
         );
 
         provider = new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter,

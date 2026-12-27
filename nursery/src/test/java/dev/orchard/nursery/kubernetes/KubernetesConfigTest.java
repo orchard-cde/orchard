@@ -44,7 +44,7 @@ class KubernetesConfigTest {
     void bindsEveryField() {
         assertThat(bind(map())).isEqualTo(new KubernetesConfig(
             "groves", "registry.example.com/builder:1", "registry.example.com/buildkit:1",
-            "registry.example.com/pause:1", "fast", Path.of("/etc/orchard/kubeconfig"), 1, 2, 3, 4, 5, 6, 7, 8));
+            "registry.example.com/pause:1", "fast", Path.of("/etc/orchard/kubeconfig"), 1, 2, 3, 4, 5, 6, 7, 8, null, null));
     }
 
     @Test
@@ -90,7 +90,7 @@ class KubernetesConfigTest {
     void onlyNamespaceIsRequired() {
         assertThat(bind(Map.of("namespace", "groves")))
             .isEqualTo(new KubernetesConfig("groves", "ubuntu:latest", "moby/buildkit:rootless",
-                "registry.k8s.io/pause:3.10.1", null, null, 300, 900, 3600, 120, 600, 5, 100, 8));
+                "registry.k8s.io/pause:3.10.1", null, null, 300, 900, 3600, 120, 600, 5, 100, 8, null, null));
     }
 
     @Test

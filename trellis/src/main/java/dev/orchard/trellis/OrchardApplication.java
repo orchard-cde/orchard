@@ -1,7 +1,7 @@
 package dev.orchard.trellis;
 
 import dev.orchard.nursery.DevcontainerCliConfig;
-import dev.orchard.nursery.qemu.WoodshedDefaults;
+import dev.orchard.nursery.woodshed.WoodshedDefaults;
 import dev.orchard.trellis.config.GatewayAddress;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

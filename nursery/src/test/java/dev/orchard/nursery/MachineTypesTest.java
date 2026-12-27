@@ -19,7 +19,7 @@ class MachineTypesTest {
     static Stream<Arguments> records() {
         Function<Map<Integer, String>, MachineTypes<String>> ec2 = mapping -> new Ec2Config(
             "us-east-1", "ami-test", "orchard-key", "sg-test", "subnet-test",
-            mapping, Ec2Config.IpMode.AUTO, Path.of("/tmp/orchard-key"));
+            mapping, Ec2Config.IpMode.AUTO, Path.of("/tmp/orchard-key"), null, null);
         Function<Map<Integer, String>, MachineTypes<String>> gcp = mapping -> new GoogleComputeConfig(
             "orchard-project", "us-central1-a", mapping, "ubuntu-2204-lts", "ubuntu-os-cloud");
         Function<Map<Integer, String>, MachineTypes<String>> azure = mapping -> new AzureConfig(

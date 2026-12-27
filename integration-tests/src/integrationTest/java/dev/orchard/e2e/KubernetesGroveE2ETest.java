@@ -299,6 +299,61 @@ class KubernetesGroveE2ETest {
         });
     }
 
+    /**
+     * A real Woodshed in the cluster. The control is a plant through an instance that names none, which
+     * must not reach it; the last plant is with the process frozen, accepting and never answering.
+     */
+    @Test
+    @Timeout(value = 45, unit = TimeUnit.MINUTES)
+    void aPlantPullsItsImageThroughWoodshedAndDoesNotFailWithIt() throws Exception {
+        try (var cluster = new Cluster(); var woodshed = WoodshedPod.start(cluster.api)) {
+            plantOnce(Map.of("woodshedUrl", WoodshedPod.URL));
+
+            List<String[]> blobs = woodshed.accessLog().stream()
+                .filter(line -> line.startsWith("GET /v2/devcontainers/base/blobs/"))
+                .map(line -> line.split(" ", 6))
+                .toList();
+            assertThat(blobs).as("BuildKit's blob requests").isNotEmpty().allSatisfy(request -> {
+                assertThat(request[1]).endsWith("?ns=mcr.microsoft.com");
+                assertThat(request[3]).as("status").isEqualTo("200");
+                assertThat(request[5]).as("user agent").startsWith("buildkit");
+            });
+            long served = blobs.stream().mapToLong(request -> Long.parseLong(request[4])).sum();
+            System.err.println("[woodshed-e2e] BuildKit pulled " + blobs.size() + " blobs, " + served + " bytes: "
+                + String.join(" ", blobs.getLast()));
+            assertThat(served).as("bytes served to BuildKit").isGreaterThan(50_000_000);
+
+            List<String> before = woodshed.accessLog();
+            plantOnce(Map.of());
+            assertThat(woodshed.accessLog()).as("no Woodshed named: nothing asked of it").isEqualTo(before);
+
+            woodshed.freeze();
+            try {
+                plantOnce(Map.of("woodshedUrl", WoodshedPod.URL));
+            } finally {
+                woodshed.resume();
+            }
+            await().atMost(Duration.ofMinutes(1)).untilAsserted(() ->
+                assertThat(woodshed.accessLog().subList(before.size(), woodshed.accessLog().size()))
+                    .as("only the check, answered once resumed")
+                    .isNotEmpty().allMatch(line -> line.startsWith("GET /v2/ ")));
+        }
+    }
+
+    /** Plants the devfile fixture through a new instance with {@code settings}, and clears it. */
+    private void plantOnce(Map<String, Object> settings) {
+        GroveClient groves = new GroveClient("http://localhost:" + port);
+        String name = "kind-" + UUID.randomUUID();
+        createProvider(groves, name, settings);
+        UUID groveId = groves.plant(FIXTURE_URL, "devfile", name);
+        try {
+            groves.awaitRooted(groveId, "devfile");
+            groves.clearAndAwaitCleared(groveId);
+        } finally {
+            groves.clearQuietly(groveId);
+        }
+    }
+
     private interface GroveCheck {
         void check(GroveClient groves, CoreV1Api cluster, UUID groveId, GroveProvider provider) throws Exception;
     }
@@ -335,6 +390,10 @@ class KubernetesGroveE2ETest {
     }
 
     private UUID createProvider(GroveClient groves) {
+        return createProvider(groves, providerName, Map.of());
+    }
+
+    private UUID createProvider(GroveClient groves, String name, Map<String, Object> settings) {
         // The API wants every key present: a null storageClass is the cluster's default, and a null
         // builderImage the provider's own default.
         Map<String, Object> config = new HashMap<>();
@@ -342,7 +401,8 @@ class KubernetesGroveE2ETest {
         config.put("builderImage", null);
         config.put("storageClass", null);
         config.put("kubeconfig", KubernetesPrerequisiteExtension.kubeconfig().toString());
-        return groves.createProvider(providerName, "kubernetes", config).id();
+        config.putAll(settings);
+        return groves.createProvider(name, "kubernetes", config).id();
     }
 
     private void exercise(GroveClient groves, CoreV1Api cluster, UUID groveId, UUID providerId,

@@ -1,4 +1,4 @@
-package dev.orchard.nursery.qemu;
+package dev.orchard.nursery.woodshed;
 
 import java.util.Arrays;
 import java.util.stream.Collectors;
@@ -6,16 +6,16 @@ import java.util.stream.Stream;
 
 /**
  * Cloud-init fragments that point a VM's Docker at the Woodshed image cache. Both arguments must
- * already be validated by {@link QemuConfig}: they are placed into YAML, TOML and shell unescaped.
+ * already be validated by {@link Woodshed}: they are placed into YAML, TOML and shell unescaped.
  */
-final class WoodshedCloudInit {
+public final class WoodshedCloudInit {
 
     private static final String CERTS_DIR = "/etc/docker/certs.d/";
 
     private WoodshedCloudInit() {}
 
     /** A {@code write_files:} block, or {@code ""} when {@code url} is null. */
-    static String writeFiles(String url, String registries) {
+    public static String writeFiles(String url, String registries) {
         if (url == null) {
             return "";
         }
@@ -36,7 +36,7 @@ final class WoodshedCloudInit {
      * Docker does not give up on a hung mirror by itself. It always exits 0. {@code ""} when
      * {@code url} is null.
      */
-    static String bootCheck(String url, String registries) {
+    public static String bootCheck(String url, String registries) {
         if (url == null) {
             return "";
         }

@@ -1,5 +1,6 @@
 package dev.orchard.nursery.qemu;
 
+import dev.orchard.nursery.woodshed.WoodshedDefaults;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.DevcontainerCliConfig;

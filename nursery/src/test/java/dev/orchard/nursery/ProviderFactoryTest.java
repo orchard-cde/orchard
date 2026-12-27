@@ -2,7 +2,7 @@ package dev.orchard.nursery;
 
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
-import dev.orchard.nursery.qemu.WoodshedDefaults;
+import dev.orchard.nursery.woodshed.WoodshedDefaults;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 

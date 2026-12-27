@@ -1,4 +1,4 @@
-package dev.orchard.nursery.qemu;
+package dev.orchard.nursery.woodshed;
 
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;

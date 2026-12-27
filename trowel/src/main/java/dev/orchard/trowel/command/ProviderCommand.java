@@ -8,6 +8,7 @@ import picocli.CommandLine;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
@@ -243,19 +244,20 @@ public class ProviderCommand implements Callable<Integer> {
         int qemuLocal(@CommandLine.Mixin(name = "options") ProviderOptions.QemuLocal options,
                       @CommandLine.Mixin EditArgs args,
                       @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath,
-                      @CommandLine.Option(names = "--clear-woodshed-url", description = "Set woodshedUrl to null, so the server's orchard.woodshed.url applies (off if unset)") boolean clearWoodshedUrl,
-                      @CommandLine.Option(names = "--clear-woodshed-registries", description = "Set woodshedRegistries to null, so the server's setting or the built-in list applies") boolean clearWoodshedRegistries) {
-            return update(options, args, args.cleared(Map.of(
-                    "sshKeyPath", clearSshKeyPath,
-                    "woodshedUrl", clearWoodshedUrl,
-                    "woodshedRegistries", clearWoodshedRegistries)));
+                      @CommandLine.Mixin WoodshedClearFlags woodshed) {
+            Map<String, Boolean> flags = woodshed.flags();
+            flags.put("sshKeyPath", clearSshKeyPath);
+            return update(options, args, args.cleared(flags));
         }
 
         @CommandLine.Command(name = "aws-ec2", description = "Edit an aws-ec2 instance")
         int awsEc2(@CommandLine.Mixin(name = "options") ProviderOptions.AwsEc2 options,
                    @CommandLine.Mixin EditArgs args,
-                   @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath) {
-            return update(options, args, args.cleared(Map.of("sshKeyPath", clearSshKeyPath)));
+                   @CommandLine.Option(names = "--clear-ssh-key-path", description = "Set sshKeyPath to null") boolean clearSshKeyPath,
+                   @CommandLine.Mixin WoodshedClearFlags woodshed) {
+            Map<String, Boolean> flags = woodshed.flags();
+            flags.put("sshKeyPath", clearSshKeyPath);
+            return update(options, args, args.cleared(flags));
         }
 
         @CommandLine.Command(name = "azure-vm", description = "Edit an azure-vm instance")
@@ -280,8 +282,10 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Command(name = "kubernetes", description = "Edit a kubernetes instance")
         int kubernetes(@CommandLine.Mixin(name = "options") ProviderOptions.Kubernetes options,
                        @CommandLine.Mixin EditArgs args,
-                       @CommandLine.Mixin KubernetesClearFlags flags) {
-            return update(options, args, args.cleared(Map.ofEntries(
+                       @CommandLine.Mixin KubernetesClearFlags flags,
+                       @CommandLine.Mixin WoodshedClearFlags woodshed) {
+            Map<String, Boolean> cleared = woodshed.flags();
+            cleared.putAll(Map.ofEntries(
                     Map.entry("storageClass", flags.storageClass),
                     Map.entry("builderImage", flags.builderImage),
                     Map.entry("buildkitImage", flags.buildkitImage),
@@ -294,7 +298,23 @@ public class ProviderCommand implements Callable<Integer> {
                     Map.entry("closeDrainTimeoutSeconds", flags.closeDrainTimeoutSeconds),
                     Map.entry("apiRetries", flags.apiRetries),
                     Map.entry("apiRetryDelayMillis", flags.apiRetryDelayMillis),
-                    Map.entry("apiRetryTimeoutSeconds", flags.apiRetryTimeoutSeconds))));
+                    Map.entry("apiRetryTimeoutSeconds", flags.apiRetryTimeoutSeconds)));
+            return update(options, args, args.cleared(cleared));
+        }
+
+        static final class WoodshedClearFlags {
+
+            @CommandLine.Option(names = "--clear-woodshed-url",
+                description = "Set woodshedUrl to null, so the server's orchard.woodshed.url applies (off if unset)")
+            boolean url;
+
+            @CommandLine.Option(names = "--clear-woodshed-registries",
+                description = "Set woodshedRegistries to null, so the server's setting or the built-in list applies")
+            boolean registries;
+
+            Map<String, Boolean> flags() {
+                return new HashMap<>(Map.of("woodshedUrl", url, "woodshedRegistries", registries));
+            }
         }
 
         static final class KubernetesClearFlags {

@@ -218,7 +218,7 @@ class KubernetesGroveProviderTest {
 
     private KubernetesGroveProvider provider(String storageClass) {
         return provider(new KubernetesConfig(NS, IMAGE, null, null, storageClass, null,
-            null, null, null, null, null, null, null, null));
+            null, null, null, null, null, null, null, null, null, null));
     }
 
     private KubernetesGroveProvider provider(KubernetesConfig config) {
@@ -229,7 +229,7 @@ class KubernetesGroveProviderTest {
     /** The defaults, but for the given timeouts in seconds. */
     private KubernetesGroveProvider withTimeouts(Integer ready, Integer setup, Integer build, Integer delete) {
         return provider(new KubernetesConfig(NS, IMAGE, null, null, null, null,
-            ready, setup, build, delete, null, null, null, null));
+            ready, setup, build, delete, null, null, null, null, null, null));
     }
 
     private KubernetesGroveProvider provider() {

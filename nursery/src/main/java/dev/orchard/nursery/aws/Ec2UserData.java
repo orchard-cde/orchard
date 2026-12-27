@@ -1,6 +1,7 @@
 package dev.orchard.nursery.aws;
 
 import dev.orchard.nursery.CloudInitTemplate;
+import dev.orchard.nursery.woodshed.WoodshedCloudInit;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -11,8 +12,7 @@ import java.util.Map;
 /**
  * Renders the cloud-init {@code #cloud-config} YAML used to bootstrap an EC2 instance.
  * Pure function — no SDK calls. Loads the YAML body from the classpath template
- * {@code /cloud-init/aws.yaml.tpl} and substitutes {@code ${ssh_authorized_keys_block}} /
- * {@code ${cli_version}}. The QEMU provider uses a sibling template
+ * {@code /cloud-init/aws.yaml.tpl} and substitutes its placeholders. The QEMU provider uses a sibling template
  * ({@code qemu.yaml.tpl}) via {@link CloudInitTemplate}.
  */
 public final class Ec2UserData {
@@ -46,6 +46,17 @@ public final class Ec2UserData {
      */
     public static String render(String publicKey, List<String> registeredKeys,
                                 String devcontainerCliVersion) {
+        return render(publicKey, registeredKeys, devcontainerCliVersion, null, null);
+    }
+
+    /**
+     * As {@link #render(String, List, String)}, with the instance's Docker pointed at Woodshed.
+     *
+     * @param woodshedUrl        null for no Woodshed
+     * @param woodshedRegistries the registries pulled through it; both already validated
+     */
+    static String render(String publicKey, List<String> registeredKeys, String devcontainerCliVersion,
+                         String woodshedUrl, String woodshedRegistries) {
         if (publicKey == null || publicKey.isBlank()) {
             throw new IllegalArgumentException("publicKey must not be null or blank");
         }
@@ -54,7 +65,9 @@ public final class Ec2UserData {
         }
         return CloudInitTemplate.render(TEMPLATE_PATH, Map.of(
             "ssh_authorized_keys_block", buildSshAuthorizedKeysBlock(publicKey, registeredKeys),
-            "cli_version", devcontainerCliVersion
+            "cli_version", devcontainerCliVersion,
+            "woodshed_write_files", WoodshedCloudInit.writeFiles(woodshedUrl, woodshedRegistries),
+            "woodshed_boot_check", WoodshedCloudInit.bootCheck(woodshedUrl, woodshedRegistries)
         ));
     }
 
@@ -72,8 +85,11 @@ public final class Ec2UserData {
      */
     public static String renderBase64(String publicKey, List<String> registeredKeys,
                                       String devcontainerCliVersion) {
-        String yaml = render(publicKey, registeredKeys, devcontainerCliVersion);
-        return Base64.getEncoder().encodeToString(yaml.getBytes(StandardCharsets.UTF_8));
+        return encode(render(publicKey, registeredKeys, devcontainerCliVersion));
+    }
+
+    static String encode(String userData) {
+        return Base64.getEncoder().encodeToString(userData.getBytes(StandardCharsets.UTF_8));
     }
 
     /**

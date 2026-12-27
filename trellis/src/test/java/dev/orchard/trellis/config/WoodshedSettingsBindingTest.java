@@ -1,6 +1,6 @@
 package dev.orchard.trellis.config;
 
-import dev.orchard.nursery.qemu.WoodshedDefaults;
+import dev.orchard.nursery.woodshed.WoodshedDefaults;
 import dev.orchard.trellis.OrchardApplication;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;

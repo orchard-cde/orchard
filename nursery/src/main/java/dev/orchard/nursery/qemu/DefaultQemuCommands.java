@@ -3,6 +3,7 @@ package dev.orchard.nursery.qemu;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.CloudInitTemplate;
 import dev.orchard.nursery.DevcontainerCliConfig;
+import dev.orchard.nursery.woodshed.WoodshedCloudInit;
 import dev.orchard.vine.SshCommandBuilder;
 import dev.orchard.vine.SshVine;
 import org.slf4j.Logger;

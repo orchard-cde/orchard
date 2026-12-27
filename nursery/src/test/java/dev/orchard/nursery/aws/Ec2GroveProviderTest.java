@@ -86,7 +86,7 @@ class Ec2GroveProviderTest {
             "us-east-1", "ami-1", "key-1", "sg-1", "subnet-1",
             Map.of(2, "t3.small"),
             mode,
-            keyPath
+            keyPath, null, null
         );
     }
 
@@ -497,7 +497,7 @@ class Ec2GroveProviderTest {
             "us-east-1", "ami-1", "key-1", "sg-1", "subnet-1",
             Map.of(2, "t3.small"),
             Ec2Config.IpMode.AUTO,
-            tempDir.resolve("nonexistent-key")
+            tempDir.resolve("nonexistent-key"), null, null
         );
 
         assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())
@@ -511,7 +511,8 @@ class Ec2GroveProviderTest {
             "us-east-1", "ami-1", "key-1", "sg-1", "subnet-1",
             Map.of(2, "t3.small"),
             Ec2Config.IpMode.AUTO,
-            (Path) null  // explicitly null sshKeyPath
+            (Path) null,  // explicitly null sshKeyPath
+            null, null
         );
 
         assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())
@@ -525,7 +526,7 @@ class Ec2GroveProviderTest {
             "us-east-1", "", "key-1", "sg-1", "subnet-1",
             Map.of(2, "t3.small"),
             Ec2Config.IpMode.AUTO,
-            keyPath
+            keyPath, null, null
         );
 
         assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())

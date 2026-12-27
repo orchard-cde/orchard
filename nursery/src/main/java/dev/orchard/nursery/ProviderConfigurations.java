@@ -68,7 +68,7 @@ public final class ProviderConfigurations {
         Class<? extends ProviderConfiguration<?>> configClass = configClass(type);
         requireStringLeaves(type, "", config);
         Map<String, Object> complete = new LinkedHashMap<>(config);
-        if (type == ProviderType.QEMU_LOCAL) {
+        if (type == ProviderType.QEMU_LOCAL || type == ProviderType.AWS_EC2) {
             // Rows stored before these settings existed lack the keys; absent means unset.
             complete.putIfAbsent("woodshedUrl", null);
             complete.putIfAbsent("woodshedRegistries", null);

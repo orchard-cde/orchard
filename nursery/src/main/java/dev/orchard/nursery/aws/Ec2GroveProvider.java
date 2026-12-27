@@ -58,6 +58,10 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
         this.devcontainerCliConfig = devcontainerCliConfig;
     }
 
+    Ec2Config config() {
+        return config;
+    }
+
     @Override
     protected Path vmSshKeyPath() {
         return config.sshKeyPath();
@@ -72,8 +76,9 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     protected String launch(VmPlot plot) {
         String publicKey = readPublicKey();
 
-        String userDataBase64 = Ec2UserData.renderBase64(
-            publicKey, plot.authorizedKeys(), devcontainerCliConfig.version());
+        String userDataBase64 = Ec2UserData.encode(Ec2UserData.render(
+            publicKey, plot.authorizedKeys(), devcontainerCliConfig.version(),
+            config.woodshedUrl(), config.woodshedRegistriesOrDefault()));
         String instanceType = config.machineType(plot.spec().cpuCores());
 
         Map<String, String> tags = Map.of(

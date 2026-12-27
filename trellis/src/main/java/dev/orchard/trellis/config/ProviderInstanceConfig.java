@@ -4,7 +4,7 @@ import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.ProviderFactory;
 import dev.orchard.nursery.ProviderInstanceRegistry;
-import dev.orchard.nursery.qemu.WoodshedDefaults;
+import dev.orchard.nursery.woodshed.WoodshedDefaults;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;

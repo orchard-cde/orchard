@@ -104,6 +104,9 @@ final class GrovePodSpec {
             .volumeMounts(List.of(
                 new V1VolumeMount().name("shared").mountPath("/shared"),
                 new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));
+        if (config.woodshedUrl() != null) {
+            WoodshedBuildKit.mirror(buildkit, config.woodshedUrl(), config.woodshedRegistriesOrDefault());
+        }
         V1ResourceRequirements little = resources(plot).requests(Map.of(
             "cpu", new Quantity(Math.min(100, plot.spec().cpuCores() * 1000) + "m"),
             "memory", new Quantity(Math.min(256, plot.spec().memoryMb()) + "Mi")));

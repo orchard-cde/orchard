@@ -3,6 +3,8 @@ package dev.orchard.nursery.aws;
 import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
 import dev.orchard.nursery.SshKeyed;
+import dev.orchard.nursery.woodshed.Woodshed;
+import dev.orchard.nursery.woodshed.WoodshedDefaults;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Map;
@@ -21,6 +23,10 @@ import java.util.Map;
  *                            ({@code <sshKeyPath>.pub}) is injected into cloud-init.
  *                            May be {@code null}; in that case {@code Ec2GroveProvider.isAvailable()}
  *                            returns false rather than throwing at construction time.
+ * @param woodshedUrl         base URL of the Woodshed image cache as the instance reaches it; null leaves it
+ *                            to {@link WoodshedDefaults}, and it is off when that is null too
+ * @param woodshedRegistries  comma-separated registry hosts to pull through Woodshed; null leaves it to
+ *                            {@link WoodshedDefaults}, then to {@link #woodshedRegistriesOrDefault()}
  */
 public record Ec2Config(
     String region,
@@ -30,7 +36,9 @@ public record Ec2Config(
     String subnetId,
     Map<Integer, String> machineTypeMapping,
     IpMode ipMode,
-    Path sshKeyPath
+    Path sshKeyPath,
+    String woodshedUrl,
+    String woodshedRegistries
 ) implements ProviderConfiguration<Ec2GroveProvider>, MachineTypes<String>, SshKeyed {
 
     static final Map<Integer, String> DEFAULT_MACHINE_TYPES = Map.of(
@@ -43,6 +51,20 @@ public record Ec2Config(
         if (machineTypeMapping == null) {
             machineTypeMapping = DEFAULT_MACHINE_TYPES;
         }
+        woodshedUrl = Woodshed.normalizeUrl("woodshedUrl", woodshedUrl);
+        woodshedRegistries = Woodshed.validateRegistries("woodshedRegistries", woodshedRegistries);
+    }
+
+    /** This configuration with each unset Woodshed value taken from the deployment; not for storing. */
+    public Ec2Config withWoodshedDefaults(WoodshedDefaults defaults) {
+        return new Ec2Config(region, amiId, keyPairName, securityGroupId, subnetId, machineTypeMapping, ipMode,
+            sshKeyPath,
+            woodshedUrl != null ? woodshedUrl : defaults.url(),
+            woodshedRegistries != null ? woodshedRegistries : defaults.registries());
+    }
+
+    public String woodshedRegistriesOrDefault() {
+        return Woodshed.registriesOrDefault(woodshedRegistries);
     }
 
     @Override

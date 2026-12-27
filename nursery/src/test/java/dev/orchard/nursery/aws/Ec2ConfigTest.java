@@ -19,7 +19,7 @@ class Ec2ConfigTest {
             "subnet-test",
             mapping,
             mode,
-            Path.of("/tmp/orchard-key")
+            Path.of("/tmp/orchard-key"), null, null
         );
     }
 

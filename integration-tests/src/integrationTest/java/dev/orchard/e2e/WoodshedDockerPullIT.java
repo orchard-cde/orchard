@@ -2,7 +2,7 @@ package dev.orchard.e2e;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
-import dev.orchard.nursery.qemu.WoodshedMirrorFiles;
+import dev.orchard.nursery.woodshed.WoodshedCloudInit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
@@ -122,7 +122,7 @@ class WoodshedDockerPullIT {
             .withAccessToHost(true)
             .waitingFor(Wait.forSuccessfulCommand("docker info").withStartupTimeout(Duration.ofMinutes(2)));
         Map<String, List<Map<String, String>>> cloudInit =
-            new Yaml().load(WoodshedMirrorFiles.writeFiles(mirrorUrl, "docker.io"));
+            new Yaml().load(WoodshedCloudInit.writeFiles(mirrorUrl, "docker.io"));
         for (Map<String, String> file : cloudInit.get("write_files")) {
             docker.withCopyToContainer(Transferable.of(file.get("content")), file.get("path"));
         }

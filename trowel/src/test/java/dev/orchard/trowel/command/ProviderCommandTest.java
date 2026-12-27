@@ -1,5 +1,8 @@
 package dev.orchard.trowel.command;
 
+import java.util.ArrayList;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.ParameterizedTest;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.orchard.trowel.Trowel;
@@ -202,7 +205,7 @@ class ProviderCommandTest {
             + "\"region\":\"us-east-1\",\"amiId\":\"ami-0abc\",\"keyPairName\":\"orchard\","
             + "\"securityGroupId\":\"sg-0abc\",\"subnetId\":\"subnet-0abc\","
             + "\"machineTypeMapping\":{\"2\":\"t3.small\",\"4\":\"t3.medium\"},"
-            + "\"ipMode\":\"PRIVATE\",\"sshKeyPath\":\"/home/me/.ssh/k\"}}");
+            + "\"ipMode\":\"PRIVATE\",\"sshKeyPath\":\"/home/me/.ssh/k\",\"woodshedUrl\":null,\"woodshedRegistries\":null}}");
         assertThat(stdout()).isEqualTo("Created provider instance " + CREATED_ID + System.lineSeparator());
     }
 
@@ -276,6 +279,36 @@ class ProviderCommandTest {
         assertThat(stderr()).startsWith("--woodshed-url and --clear-woodshed-url are mutually exclusive");
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"aws-ec2", "kubernetes"})
+    void add_woodshedOptionsSent(String type) {
+        List<String> args = new ArrayList<>(List.of("add", type, "--name", "lab",
+            "--woodshed-url", "http://cache:5050", "--woodshed-registries", "docker.io"));
+        args.addAll(type.equals("aws-ec2")
+            ? List.of("--region", "r", "--ami-id", "a", "--key-pair-name", "k", "--security-group-id", "s",
+                "--subnet-id", "n", "--ip-mode", "AUTO")
+            : List.of("--namespace", "groves"));
+
+        int exit = run(args.toArray(String[]::new));
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains(
+            "\"woodshedUrl\":\"http://cache:5050\",\"woodshedRegistries\":\"docker.io\"");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"aws-ec2", "kubernetes"})
+    void edit_clearsWoodshedSettings(String type) {
+        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"" + type + "\",\"name\":\"lab\",\"isDefault\":false,"
+            + "\"config\":{\"woodshedUrl\":\"http://cache:5050\",\"woodshedRegistries\":\"docker.io\"},"
+            + STAMPS + "}]";
+
+        int exit = run("edit", type, "lab", "--clear-woodshed-url", "--clear-woodshed-registries");
+
+        assertThat(exit).isZero();
+        assertThat(body.get()).contains("\"config\":{\"woodshedUrl\":null,\"woodshedRegistries\":null}");
+    }
+
     @Test
     void add_kubernetes_sendsEveryFieldWithNullForOmittedOptionals() {
         int exit = run("add", "kubernetes", "--name", "lab", "--namespace", "groves");
@@ -286,7 +319,8 @@ class ProviderCommandTest {
             + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
             + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
             + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null,\"apiRetries\":null,"
-            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null}}");
+            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null,"
+            + "\"woodshedUrl\":null,\"woodshedRegistries\":null}}");
     }
 
     @Test
@@ -332,7 +366,8 @@ class ProviderCommandTest {
             + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
             + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
             + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null,\"apiRetries\":null,"
-            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null}}");
+            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null,"
+            + "\"woodshedUrl\":null,\"woodshedRegistries\":null}}");
     }
 
     private void storedKubernetes() {

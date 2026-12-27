@@ -107,6 +107,10 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private record Unpacked(List<String> rootDirs) {
     }
 
+    KubernetesConfig config() {
+        return config;
+    }
+
     @Override
     public ProviderType type() {
         return ProviderType.KUBERNETES;
