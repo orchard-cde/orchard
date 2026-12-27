@@ -16,7 +16,7 @@ func main() {
 
 func run(args []string, out io.Writer, logger *slog.Logger) int {
 	if len(args) == 0 {
-		fmt.Fprintln(out, "usage: orchard-relay-agent <version|serve>")
+		fmt.Fprintln(out, "usage: orchard-acorn <version|serve>")
 		return 2
 	}
 	switch args[0] {

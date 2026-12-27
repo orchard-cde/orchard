@@ -20,6 +20,6 @@ include(
     "trowel",
     "fence",
     "gateway",
-    "relay-agent",
+    "acorn",
     "integration-tests"
 )
