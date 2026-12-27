@@ -7,11 +7,11 @@ Woodshed is Orchard's pull-through OCI image cache: a layer that one grove has p
 - **Pulls only, anonymous, no authentication.** `GET` and `HEAD` are served; other methods on `/v2/` get 405. Woodshed asks for no credentials and uses none upstream, so private images are not available through it. Anyone who can reach the port can pull through it and read its health, info and metrics endpoints.
 - **No eviction: disk grows without limit.** Woodshed does not start storing a new blob, and only passes it through, when less than 1 GiB is free, or when the blob's declared size would leave less than that. The floor is best effort: space is not reserved, a blob of unknown length counts as 0 bytes, and manifests and tags are still written. To reclaim space, stop it and delete the storage directory.
 - **Wrong bytes from upstream fail that pull.** On a miss the blob streams to the client while it is being verified, so a mismatch is found only after most of it has been sent: Woodshed cuts the response, stores nothing, and that first pull fails. A retry succeeds. A stored blob is checked before any of it is served; a damaged one is discarded and fetched again.
-- **The real registry must still be reachable.** Docker sends some requests (referrers) straight to it even when the mirror is healthy, and `devcontainer up` queries registries directly. Woodshed therefore does not carry groves through an upstream outage, and does not solve Docker Hub rate limits.
+- **The real registry must still be reachable.** Docker sends some requests (referrers) straight to it even when the mirror is healthy, and the devcontainer CLI queries registries directly. Woodshed therefore does not carry groves through an upstream outage, and does not solve Docker Hub rate limits.
 - **Devcontainer features are not cached.** `@devcontainers/cli` downloads them itself, not through Docker.
-- **The VM's health check runs once, at first boot.** It is not repeated on stop and start. A stopped Woodshed refuses the connection and Docker falls back to the real registry, but Docker does not give up on a mirror that accepts a request and never answers: a Woodshed that wedges during a pull fails the grove at the `devcontainer up` timeout.
-- **An unreachable Woodshed on another host slows pulls.** If packets to it are dropped, not refused, after the VM's first boot, Docker waits on the mirror before falling back to the real registry: about 150 s was measured for a small image.
-- **A custom base image's `/etc/docker/daemon.json` is overwritten** when Woodshed is on for the provider instance.
+- **Reachability is checked once per boot or plant.** A VM asks Woodshed for `/v2/` at its first boot, not again on stop and start; a Kubernetes plant pod asks before it starts BuildKit. Each waits 5 seconds and goes without the mirror if there is no answer. After the check, a stopped Woodshed refuses the connection and pulls fall back to the real registry, but neither Docker nor BuildKit gives up on a mirror that accepts a request and never answers: a Woodshed that wedges then holds the grove until its build times out (`devcontainer up` in a VM, `buildTimeoutSeconds` in a plant pod).
+- **An unreachable Woodshed on another host slows pulls.** If packets to it are dropped, not refused, after the check, Docker and BuildKit wait on the mirror before falling back to the real registry: about 150 s was measured for a small image with each.
+- **Configuration in the image is replaced.** With Woodshed on, a VM image's `/etc/docker/daemon.json` is overwritten, and a `buildkitImage`'s own `buildkitd.toml` is not read.
 
 ## Running it
 
@@ -24,7 +24,7 @@ curl -f http://localhost:5050/actuator/health
 
 A release also ships `woodshed-<version>.jar` (run with `java -jar`, Java 25) and the image `ghcr.io/orchard-cde/orchard-woodshed:vX.Y.Z`.
 
-By default it listens on `127.0.0.1:5050`. A QEMU guest reaches the host's loopback at `10.0.2.2`, so for VMs on the same host the guest-side address is `http://10.0.2.2:5050` and nothing needs to be exposed to the network.
+By default it listens on `127.0.0.1:5050`.
 
 ### In a container
 
@@ -53,7 +53,7 @@ With rootless podman, use a named volume with the `U` option (`-v woodshed:/var/
 | `orchard.woodshed.connect-timeout` | `5s` | Upstream connect timeout. |
 | `orchard.woodshed.idle-read-timeout` | `30s` | Upstream idle-read timeout. |
 
-To add a registry, pass a file with `--spring.config.additional-location=file:/path/to/woodshed.yml`, keeping the brackets so that Spring does not strip the dots, and add the same host to the registries the VMs pull through (below):
+To add a registry, pass a file with `--spring.config.additional-location=file:/path/to/woodshed.yml`, keeping the brackets so that Spring does not strip the dots, and add the same host to the registries pulled through Woodshed (below):
 
 ```yaml
 orchard:
@@ -77,8 +77,8 @@ Woodshed is normally one service for the whole deployment, so set it once on the
 
 | Server property | Environment variable | Default | Meaning |
 |-----------------|----------------------|---------|---------|
-| `orchard.woodshed.url` | `ORCHARD_WOODSHED_URL` | unset (off) | `http(s)://host[:port]` of Woodshed as the VM reaches it. For local QEMU with Woodshed on the same host: `http://10.0.2.2:5050`. |
-| `orchard.woodshed.registries` | `ORCHARD_WOODSHED_REGISTRIES` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries the VM pulls through Woodshed. Comma-separated, no spaces. Empty or blank counts as unset. |
+| `orchard.woodshed.url` | `ORCHARD_WOODSHED_URL` | unset (off) | `http(s)://host[:port]` of Woodshed as the groves' image pulls reach it (see [setup](#setup-by-provider)). |
+| `orchard.woodshed.registries` | `ORCHARD_WOODSHED_REGISTRIES` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries pulled through Woodshed. Comma-separated, no spaces. Empty or blank counts as unset. |
 
 ```bash
 ORCHARD_WOODSHED_URL=http://10.0.2.2:5050 ./gradlew :trellis:bootRun
@@ -86,14 +86,80 @@ ORCHARD_WOODSHED_URL=http://10.0.2.2:5050 ./gradlew :trellis:bootRun
 
 An empty or blank value of either counts as unset. The server does not start with any other value that a provider instance would refuse.
 
-These are defaults that every `qemu-local` [provider instance](using-orchard.md#providers) falls back to. An instance's own `woodshedUrl` or `woodshedRegistries` overrides the server's, each on its own. An instance cannot turn Woodshed off while the server sets `orchard.woodshed.url`: an unset or blank `woodshedUrl` means the server's. The fallback is not written into the instance, so `trowel provider show` prints only its own values.
+[Provider instances](using-orchard.md#providers) with `woodshedUrl` and `woodshedRegistries` settings fall back to these. An instance's own value overrides the server's, each on its own. An instance cannot turn Woodshed off while the server sets `orchard.woodshed.url`: an unset or blank `woodshedUrl` means the server's. The fallback is not written into the instance, so `trowel provider show` prints only its own values.
 
-For one instance only:
+The address differs by where the groves are, so a server with several kinds of provider instance may need it on each instead:
 
 ```bash
 trowel provider edit qemu-local qemu-local --woodshed-url http://10.0.2.2:5050
 ```
 
-`trowel provider add qemu-local` takes `--woodshed-url` and `--woodshed-registries` too. `--clear-woodshed-url` and `--clear-woodshed-registries` return the instance to the server's setting.
+`trowel provider add` takes `--woodshed-url` and `--woodshed-registries` too. `--clear-woodshed-url` and `--clear-woodshed-registries` return the instance to the server's setting. A change applies to groves planted afterwards; an existing VM keeps what it was given at first boot.
 
-A change applies to groves planted afterwards; an existing VM keeps what it was given at first boot. At boot the VM requests `<url>/v2/` with a 5 second limit and drops the mirror configuration if that fails, so a Woodshed that is down at that moment does not stop the grove.
+## Setup by provider
+
+Woodshed has no authentication. Wherever it listens beyond loopback, restrict who can reach its port with network controls (firewall, security group, `NetworkPolicy`).
+
+### QEMU
+
+A guest reaches the host's loopback at `10.0.2.2`, so with Woodshed on the same host the address is `http://10.0.2.2:5050` and nothing is exposed to the network.
+
+### AWS EC2
+
+Run Woodshed on a host the instances reach, such as one in the same VPC, with `SERVER_ADDRESS=0.0.0.0` (or that host's private address), and give its private name: `--woodshed-url http://woodshed.internal.example:5050`. Allow inbound TCP 5050 from the grove instances' security group only, and do not give the host a public route to the port.
+
+### Kubernetes
+
+Run Woodshed in the cluster behind a Service, or anywhere the plant pods can reach, bound with `SERVER_ADDRESS=0.0.0.0`, and give the address as a pod resolves it: `--woodshed-url http://woodshed.woodshed.svc.cluster.local:5050`. The plant pod's BuildKit uses it as a registry mirror. The pull is from the plant pod, not the node, so node-level mirror settings are not involved. If the check finds no answer, the `buildkitd` container's log says so while the plant pod runs.
+
+Only plant pods need to reach it. For a Woodshed in namespace `woodshed` with the label `app: woodshed`:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: woodshed-from-plant-pods
+  namespace: woodshed
+spec:
+  podSelector:
+    matchLabels:
+      app: woodshed
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              orchard.org/groves: "true"
+          podSelector:
+            matchLabels:
+              orchard.org/role: plant
+      ports:
+        - port: 5050
+```
+
+It takes effect only with a network plugin that enforces `NetworkPolicy`, and Woodshed still needs egress to the registries. Where the grove namespace restricts egress, also allow plant pods to reach Woodshed. The grove admission policy needs no change.
+
+### Container engine
+
+Container groves are built by the engine on the server's host, so set that engine up to pull through Woodshed. For a Docker engine on the same host as Woodshed (tested with Docker Engine 29):
+
+1. Merge this into `/etc/docker/daemon.json`. Switching an engine to the containerd image store hides the images and containers it already has until you switch back.
+
+    ```json
+    { "features": { "containerd-snapshotter": true } }
+    ```
+
+2. For each registry, create `/etc/docker/certs.d/<registry>/hosts.toml`. For `mcr.microsoft.com`:
+
+    ```toml
+    server = "https://mcr.microsoft.com"
+
+    [host."http://127.0.0.1:5050"]
+      capabilities = ["pull", "resolve"]
+    ```
+
+    For `docker.io`, `server` is `https://registry-1.docker.io`.
+
+3. Restart Docker.
+
+`docker pull` and `docker build` then go through Woodshed. The limits above about a mirror that never answers apply.

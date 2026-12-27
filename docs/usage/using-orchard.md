@@ -116,7 +116,7 @@ Limitations:
 
 ## Providers
 
-A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured; the one provider setting read from the server's `application.yml` or environment is the deployment's [Woodshed](woodshed.md), which `qemu-local` instances fall back to. You create, change, and remove them with `trowel provider` while the server runs.
+A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured; the one provider setting read from the server's `application.yml` or environment is the deployment's [Woodshed](woodshed.md), which instances with `woodshedUrl` and `woodshedRegistries` fields fall back to. You create, change, and remove them with `trowel provider` while the server runs.
 
 On first start with no instances, the server seeds two from platform defaults: `qemu-local` (type `qemu-local`, the default) and `container` (type `container`). The default is the instance `trowel grove plant` uses without `--provider`; exactly one instance is the default at a time. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance.
 
@@ -185,6 +185,8 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `machineTypeMapping` | map (int → string) | Keyed by CPU count; `--machine-type cpu-count=N,type=T` names the EC2 instance type. An unmapped count falls back to `t3.small`; null uses the defaults. |
 | `ipMode` | enum (AUTO, PUBLIC, PRIVATE) | `AUTO` prefers the public IP, `PUBLIC` requires one, `PRIVATE` always uses the private IP. |
 | `sshKeyPath` | path | Private key; the `.pub` beside it goes into cloud-init. Nullable: the provider then reports itself unavailable. |
+| `woodshedUrl` | string | `http(s)://host[:port]` of the Woodshed image cache as the instance reaches it. Optional: omitted, null or blank uses the server's `orchard.woodshed.url`, and is off if that is unset. See [Woodshed](woodshed.md). |
+| `woodshedRegistries` | string | Comma-separated lowercase `host[:port]`, as for `qemu-local`. Optional: omitted or null uses the server's `orchard.woodshed.registries`, and `docker.io,mcr.microsoft.com,ghcr.io` if that is unset. |
 
 #### azure-vm
 
@@ -231,6 +233,8 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `apiRetries` | int | How many times an API call that may safely be made again is repeated. `0` turns repeats off. Nullable: null uses `5`. |
 | `apiRetryDelayMillis` | int | The wait before the first repeat, doubled for each later one. A longer `Retry-After` from the server wins. Nullable: null uses `100`. |
 | `apiRetryTimeoutSeconds` | int | No repeat's wait starts that would take a call past this. Nullable: null uses `8`. |
+| `woodshedUrl` | string | `http(s)://host[:port]` of the Woodshed image cache as a plant pod reaches it. Optional: omitted, null or blank uses the server's `orchard.woodshed.url`, and is off if that is unset. See [Woodshed](woodshed.md). |
+| `woodshedRegistries` | string | Comma-separated lowercase `host[:port]`, as for `qemu-local`. Optional: omitted or null uses the server's `orchard.woodshed.registries`, and `docker.io,mcr.microsoft.com,ghcr.io` if that is unset. |
 
 A timeout or delay is a positive whole number.
 
