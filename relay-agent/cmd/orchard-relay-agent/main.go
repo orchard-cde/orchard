@@ -3,16 +3,18 @@ package main
 import (
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 )
 
 var version = "dev"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout))
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	os.Exit(run(os.Args[1:], os.Stdout, logger))
 }
 
-func run(args []string, out io.Writer) int {
+func run(args []string, out io.Writer, logger *slog.Logger) int {
 	if len(args) == 0 {
 		fmt.Fprintln(out, "usage: orchard-relay-agent <version|serve>")
 		return 2
@@ -22,11 +24,11 @@ func run(args []string, out io.Writer) int {
 		fmt.Fprintln(out, version)
 		return 0
 	case "serve":
-		// Protocol server is implemented in follow-up tasks. For now accept the
-		// command so the binary shape is stable.
+		logger.Info("serve requested", "status", "not_implemented")
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return 0
 	default:
+		logger.Error("unknown command", "command", args[0])
 		fmt.Fprintf(out, "unknown command: %s\n", args[0])
 		return 2
 	}
