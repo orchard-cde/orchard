@@ -20,5 +20,6 @@ include(
     "trowel",
     "fence",
     "gateway",
+    "acorn",
     "integration-tests"
 )
