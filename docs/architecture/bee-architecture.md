@@ -69,11 +69,12 @@ Defined in `apiary/src/main/java/dev/orchard/apiary/BeeKeeper.java`:
 ```java
 public interface BeeKeeper {
     BeeType getBeeType();
-    CompletableFuture<Bee> install(Bee bee, BeeSpec spec, CommandRunner runner);
-    CompletableFuture<Bee> release(Bee bee, CommandRunner runner);
+    CompletableFuture<Bee> install(Bee bee, BeeSpec spec, CommandRunner runner, String workspaceRoot);
+    CompletableFuture<Bee> release(Bee bee, CommandRunner runner, String workspaceRoot);
     CompletableFuture<Bee> smoke(Bee bee, CommandRunner runner);
     CompletableFuture<BeeHealth> inspect(Bee bee, CommandRunner runner);
     Map<String, String> prerequisites();
+    default boolean launchedByCultivator() { return false; }
 }
 ```
 
@@ -86,6 +87,7 @@ All operations return `CompletableFuture` for non-blocking async execution, foll
 | `smoke()` | Stop the agent process gracefully | → HIBERNATING |
 | `inspect()` | Health check, return BeeHealth status | (no transition) |
 | `prerequisites()` | Required software, keyed by name (e.g., `{"node": ">=18"}`) | (no transition) |
+| `launchedByCultivator()` | `true` when the cultivator starts the agent themselves; `BeeService` then skips `release()` after install and `wake` does nothing | (no transition) |
 
 ### 2.1 BeeKeeperRegistry
 
@@ -98,7 +100,7 @@ All operations return `CompletableFuture` for non-blocking async execution, foll
 
 | BeeKeeper | Type ID | Install Command | Prerequisites | Config Env |
 |-----------|---------|-----------------|---------------|------------|
-| Claude Code | `claude-code` | `npm install -g @anthropic-ai/claude-code` | Node.js 18+ | `ANTHROPIC_API_KEY` |
+| Claude Code | `claude-code` | Native installer (`curl -fsSL https://claude.ai/install.sh`), skipped if `claude` is already on `PATH` or at `~/.local/bin/claude` | `curl`, `bash` | `ANTHROPIC_API_KEY`, optional (§11) |
 | Gemini CLI | `gemini` | npm package (TBD) | Node.js 18+ | `GOOGLE_API_KEY` |
 | Codex | `codex` | npm package (TBD) | Node.js 18+ | `OPENAI_API_KEY` |
 | Kiro CLI | `kiro` | `curl -fsSL https://cli.kiro.dev/install \| bash` | macOS/Linux | TBD |
@@ -109,7 +111,9 @@ BeeKeepers are registered as Spring beans in `trellis/src/main/java/dev/orchard/
 
 ### 2.3 Headless vs. Interactive Mode
 
-`release()` defaults to starting the agent headless — as a background process/API server the Grove's own tooling talks to — so that `BeeService` can track a `processId` and move the Bee straight to `BUZZING` without a human present. For any BeeKeeper whose underlying CLI also supports an interactive/TUI mode, the convention is: a `"mode"` key in `BeeSpec.configOverrides()`, defaulting to `"headless"`, with `"interactive"` as the opt-in alternative. In interactive mode, `release()` skips starting a process itself — the cultivator launches the agent from a terminal (VS Code Remote/SSH pane) instead — and the Bee still transitions to `BUZZING` with no `processId`, on the same timing as headless. `OpencodeBeeKeeper` is the first adapter to implement this (see the OpenCode BeeKeeper adapter plan); other adapters should follow the same `"mode"` convention if/when their underlying CLI gains an equivalent interactive mode, rather than inventing a per-adapter config key. A `processId`-less `BUZZING` Bee will never satisfy `Bee.isReady()` (`state == BUZZING && processId != null`) — accepted for now since no production code currently calls `isReady()`.
+`release()` defaults to starting the agent headless — as a background process/API server the Grove's own tooling talks to — so that `BeeService` can track a `processId` and move the Bee straight to `BUZZING` without a human present. For any BeeKeeper whose underlying CLI also supports an interactive/TUI mode, the convention is: a `"mode"` key in `BeeSpec.configOverrides()`, defaulting to `"headless"`, with `"interactive"` as the opt-in alternative. In interactive mode, `release()` skips starting a process itself — the cultivator launches the agent from a terminal (VS Code Remote/SSH pane) instead — and the Bee still transitions to `BUZZING` with no `processId`, on the same timing as headless. `OpencodeBeeKeeper` is the first adapter to implement this (see the OpenCode BeeKeeper adapter plan); other adapters should follow the same `"mode"` convention if/when their underlying CLI gains an equivalent interactive mode, rather than inventing a per-adapter config key. `ClaudeCodeBeeKeeper` differs on purpose: it has no headless mode, accepts only `mode=interactive` (or no `mode`), and returns `launchedByCultivator() == true`. `BeeService` therefore never calls `release()` for it, `wake` is a no-op, and the Bee rests at `HIBERNATING` instead of reporting `BUZZING`. OpenCode's `mode=interactive` keeps reporting `BUZZING`. Detecting a manually launched `claude` so the Bee could show `BUZZING` is future work.
+
+A `processId`-less `BUZZING` Bee will never satisfy `Bee.isReady()` (`state == BUZZING && processId != null`) — accepted for now since no production code currently calls `isReady()`.
 
 ---
 
@@ -164,6 +168,8 @@ sequenceDiagram
         end
     end
 ```
+
+A keeper returning `launchedByCultivator() == true` skips the `release()` step: the Bee stays `HIBERNATING` after `install()`.
 
 ---
 
@@ -460,6 +466,8 @@ the publishing thread, so it is not a safe ordering key. Clients subscribe first
 ## 11. Security — Credential Storage
 
 Credentials are not stored. `BeeService.attachBee` calls `CredentialResolver.resolve(cultivatorId, beeType)` and merges the result into the request's `configOverrides` before the Bee is saved. The only implementation, `NoOpCredentialResolver`, returns an empty map. The merged config is never persisted (§6) and never returned by the API (`BeeResponse` carries no config), so `spec.configOverrides` must be treated as sensitive wherever it is logged or broadcast.
+
+`ClaudeCodeBeeKeeper` is the one adapter that writes a key into the grove. When `configOverrides` carries `ANTHROPIC_API_KEY`, `install()` writes it to `~/.orchard/claude-code/api-key` (directory `700`, file `600`) and sets `apiKeyHelper` in `~/.claude/settings.json` to `cat` that file, merging into any existing settings and replacing a previous `apiKeyHelper`. If the settings write fails, the key file is removed. The key stays in the grove until the grove is cleared; `smoke()` does not remove it. Claude Code prefers an `ANTHROPIC_API_KEY` already in the shell over the helper, and the helper over a `/login` sign-in.
 
 Encrypted per-cultivator credential storage is tracked in [#45](https://github.com/orchard-cde/orchard/issues/45).
 
