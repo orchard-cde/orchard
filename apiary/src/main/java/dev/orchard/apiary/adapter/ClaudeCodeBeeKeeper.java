@@ -32,6 +32,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
 
     private static final Logger log = LoggerFactory.getLogger(ClaudeCodeBeeKeeper.class);
 
+    private static final String INSTALL_SCRIPT_URL = "https://claude.ai/install.sh";
     private static final long INSTALL_TIMEOUT_SECONDS = 600;
     private static final long CONFIG_WRITE_TIMEOUT_SECONDS = 60;
     private static final String INSTALL_DIR_BIN = "$HOME/.local/bin/claude";
@@ -133,7 +134,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
             return;
         }
         String script = "/tmp/claude-code-install.sh";
-        String command = "curl -fsSL https://claude.ai/install.sh -o " + script
+        String command = "curl -fsSL " + INSTALL_SCRIPT_URL + " -o " + script
             + " && bash " + script + (version == null ? "" : " " + ShellQuote.quote(version));
         runner.execute(command, INSTALL_TIMEOUT_SECONDS);
         if (tryResolve(runner) == null) {
