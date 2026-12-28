@@ -419,6 +419,33 @@ class ClaudeCodeBeeKeeperTest {
     }
 
     @Test
+    void install_withKey_settingsWriteInterrupted_removesKeyAndKeepsCause() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("");
+        stubKeyWriteOk();
+        InterruptedException interrupted = new InterruptedException("stop");
+        when(runner.execute(eq(SETTINGS_WRITE), any(byte[].class), eq(60L))).thenThrow(interrupted);
+
+        BeeProvisioningException failure = provisioningFailure(beeWithKey(KEY));
+
+        assertThat(failure.getCause()).isSameAs(interrupted);
+        verify(runner).execute(REMOVE_KEY);
+    }
+
+    @Test
+    void install_withKey_homeWithTrailingNewline_isTrimmed() throws Exception {
+        stubBinaryPresent();
+        stubHome("/home/dev\n");
+        stubSettings("");
+
+        install(beeWithKey(KEY));
+
+        assertThat(parse(capturedStdins().get(1)).get("apiKeyHelper").asText())
+            .isEqualTo("cat '/home/dev/.orchard/claude-code/api-key'");
+    }
+
+    @Test
     void install_withKey_stripsWhitespace() throws Exception {
         stubBinaryPresent();
         stubHome(HOME);

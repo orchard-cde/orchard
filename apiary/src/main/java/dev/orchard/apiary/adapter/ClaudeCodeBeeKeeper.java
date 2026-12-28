@@ -166,7 +166,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         if (homeOutput == null || homeOutput.isBlank()) {
             throw new BeeProvisioningException("Could not determine the home directory for bee " + bee.id());
         }
-        String home = homeOutput;
+        String home = homeOutput.strip();
         ObjectNode settings = parseSettings(bee, runner.execute(READ_SETTINGS));
 
         writeWithStdin(bee, runner, WRITE_KEY, key.getBytes(StandardCharsets.UTF_8));
@@ -183,6 +183,10 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         } catch (IOException | RuntimeException e) {
             removeKeyFile(runner);
             throw e;
+        } catch (InterruptedException e) {
+            removeKeyFile(runner);
+            Thread.currentThread().interrupt();
+            throw new BeeProvisioningException("Interrupted while installing Claude Code for bee " + bee.id(), e);
         }
     }
 
