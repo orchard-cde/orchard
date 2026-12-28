@@ -16,6 +16,7 @@ fun registerBuild(os: String, arch: String) = tasks.register<Exec>("buildAgent${
     workingDir = projectDir
     val out = agentOutDir.map { it.file("orchard-acorn-$os-$arch") }
     inputs.dir("cmd")
+    inputs.dir("internal")
     inputs.file("go.mod")
     outputs.file(out)
     environment("CGO_ENABLED", "0")
