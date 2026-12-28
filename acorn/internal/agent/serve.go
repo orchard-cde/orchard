@@ -37,7 +37,12 @@ type Info struct {
 func Serve(ctx context.Context, r io.Reader, w io.Writer, info Info) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s := &session{in: readFrames(ctx, r), out: &frameWriter{w: w}}
+	s := &session{
+		in:      readFrames(ctx, r),
+		out:     &frameWriter{w: w},
+		streams: make(map[uint32]*streamEntry),
+		ctx:     ctx,
+	}
 
 	err := s.handshake(ctx, info)
 	for err == nil {
@@ -53,10 +58,12 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, info Info) error {
 }
 
 type session struct {
-	in  <-chan readResult
-	out *frameWriter
-	// lastStreamID is the highest id the gateway has opened.
+	in           <-chan readResult
+	out          *frameWriter
 	lastStreamID uint32
+	streams      map[uint32]*streamEntry
+	streamsMu    sync.Mutex
+	ctx          context.Context
 }
 
 type readResult struct {
@@ -145,29 +152,45 @@ func (s *session) dispatch(f protocol.Frame) error {
 	id := f.Header.StreamID
 	switch f.Header.Type {
 	case protocol.TypeOpenShell:
-		return s.open(f, &protocol.OpenShell{})
+		var req protocol.OpenShell
+		if err := protocol.Unmarshal(f.Payload, &req); err != nil {
+			return s.openErr(id, protocol.CodeProtocol, err.Error())
+		}
+		return s.handleOpen(f, id, &req)
 	case protocol.TypeOpenExec:
-		return s.open(f, &protocol.OpenExec{})
+		var req protocol.OpenExec
+		if err := protocol.Unmarshal(f.Payload, &req); err != nil {
+			return s.openErr(id, protocol.CodeProtocol, err.Error())
+		}
+		return s.handleOpen(f, id, &req)
 	case protocol.TypeOpenSftp:
-		return s.open(f, &protocol.OpenSftp{})
+		var req protocol.OpenSftp
+		if err := protocol.Unmarshal(f.Payload, &req); err != nil {
+			return s.openErr(id, protocol.CodeProtocol, err.Error())
+		}
+		return s.handleOpen(f, id, &req)
 	case protocol.TypeOpenTcp:
-		return s.open(f, &protocol.OpenTcp{})
+		var req protocol.OpenTcp
+		if err := protocol.Unmarshal(f.Payload, &req); err != nil {
+			return s.openErr(id, protocol.CodeProtocol, err.Error())
+		}
+		return s.handleOpen(f, id, &req)
 	case protocol.TypeData:
-		return s.streamFrame(f, nil)
+		return s.dispatchStream(f, nil)
 	case protocol.TypeWindow:
-		return s.streamFrame(f, &protocol.Window{})
+		return s.dispatchStream(f, nil)
 	case protocol.TypeWinch:
-		return s.streamFrame(f, &protocol.Winch{})
+		return s.dispatchStream(f, nil)
 	case protocol.TypeSignal:
-		return s.streamFrame(f, &protocol.Signal{})
+		return s.dispatchStream(f, nil)
 	case protocol.TypeStreamErr:
-		return s.streamFrame(f, &protocol.StreamErr{})
+		return s.dispatchStream(f, nil)
 	case protocol.TypeCloseWrite, protocol.TypeCloseRead, protocol.TypeClose:
 		if len(f.Payload) != 0 {
 			return s.abort(protocol.CodeProtocol,
 				fmt.Errorf("%s: %w: %d extra bytes", f.Header.Type, protocol.ErrTrailingData, len(f.Payload)))
 		}
-		return s.streamFrame(f, nil)
+		return s.dispatchStream(f, nil)
 	case protocol.TypeError:
 		if id != 0 {
 			return s.violation(f)
@@ -182,37 +205,149 @@ func (s *session) dispatch(f protocol.Frame) error {
 	}
 }
 
-// streamFrame checks a frame for an existing stream; message is nil when the
-// payload needs no decoding. Ids only grow, so every odd id up to the highest
-// opened one counts as opened.
-func (s *session) streamFrame(f protocol.Frame, message protocol.Message) error {
-	if id := f.Header.StreamID; id%2 == 0 || id > s.lastStreamID {
-		return s.violation(f)
-	}
-	if message != nil {
-		if err := protocol.Unmarshal(f.Payload, message); err != nil {
-			return s.abort(protocol.CodeProtocol, err)
-		}
-	}
-	// No stream is ever live yet, and the gateway may have sent this before it
-	// saw OPEN_ERR.
-	return nil
-}
-
-// open validates an open request. No stream type is implemented yet, so every
-// valid request is refused.
-func (s *session) open(f protocol.Frame, request protocol.Message) error {
-	id := f.Header.StreamID
+// handleOpen registers a new stream handler for the given stream ID and
+// sends OPEN_OK or OPEN_ERR back to the gateway.
+func (s *session) handleOpen(f protocol.Frame, id uint32, request protocol.Message) error {
 	if id%2 == 0 || id <= s.lastStreamID {
 		return s.violation(f)
 	}
 	s.lastStreamID = id
 
-	reply := &protocol.OpenErr{Code: protocol.CodeUnsupported, Message: request.Type().String() + " is not implemented"}
-	if err := protocol.Unmarshal(f.Payload, request); err != nil {
-		reply = &protocol.OpenErr{Code: protocol.CodeProtocol, Message: err.Error()}
+	var st stream
+	switch r := request.(type) {
+	case *protocol.OpenShell:
+		if err := validatePtyOpen(r); err != nil {
+			return s.openErr(id, protocol.CodeProtocol, err.Error())
+		}
+		st = newShellStream(id, r, s.out.writeFrame)
+	case *protocol.OpenExec:
+		if err := validateExecOpen(r); err != nil {
+			return s.openErr(id, protocol.CodeProtocol, err.Error())
+		}
+		st = newExecStream(id, r.Command, s.out.writeFrame)
+	default:
+		return s.openErr(id, protocol.CodeUnsupported, "stream type not implemented")
 	}
-	return s.out.send(id, reply)
+
+	e := &streamEntry{
+		s:    st,
+		f:    newFlow(),
+		done: make(chan struct{}),
+	}
+	s.streamsMu.Lock()
+	s.streams[id] = e
+	s.streamsMu.Unlock()
+
+	// Send initial window and open ok
+	_ = s.out.send(id, &protocol.Window{Budget: protocol.InitialWindow})
+	if err := s.out.send(id, &protocol.OpenOk{}); err != nil {
+		s.unregister(id)
+		return err
+	}
+
+	go func() {
+		st.start()
+		close(e.done)
+	}()
+
+	return nil
+}
+
+func (s *session) openErr(id uint32, code uint32, msg string) error {
+	return s.out.send(id, &protocol.OpenErr{Code: code, Message: msg})
+}
+
+// dispatchStream dispatches a non-open frame to the stream identified by id.
+func (s *session) dispatchStream(f protocol.Frame, _ protocol.Message) error {
+	id := f.Header.StreamID
+	if id%2 == 0 || id > s.lastStreamID {
+		return s.violation(f)
+	}
+
+	s.streamsMu.Lock()
+	e, ok := s.streams[id]
+	s.streamsMu.Unlock()
+	if !ok {
+		return s.violation(f)
+	}
+
+	switch f.Header.Type {
+	case protocol.TypeData:
+		return s.dispatchData(f, e)
+	case protocol.TypeWindow:
+		return s.dispatchWindow(f, e)
+	case protocol.TypeWinch:
+		if err := e.s.Control(f); err != nil {
+			return s.abort(protocol.CodeProtocol, err)
+		}
+		return nil
+	case protocol.TypeSignal:
+		if err := e.s.Control(f); err != nil {
+			return s.abort(protocol.CodeProtocol, err)
+		}
+		return nil
+	case protocol.TypeStreamErr:
+		// Stream error from the gateway — stop the stream.
+		var se protocol.StreamErr
+		if err := protocol.Unmarshal(f.Payload, &se); err != nil {
+			return s.abort(protocol.CodeProtocol, err)
+		}
+		e.s.Abort()
+		return nil
+	case protocol.TypeCloseWrite:
+		return e.s.CloseWrite()
+	case protocol.TypeCloseRead:
+		return nil // ignore
+	case protocol.TypeClose:
+		e.s.Abort()
+		s.closeStream(id)
+		return nil
+	}
+	return s.violation(f)
+}
+
+// dispatchData handles inbound DATA frames: track the inbound window,
+// deliver the payload, and send a WINDOW back.
+func (s *session) dispatchData(f protocol.Frame, e *streamEntry) error {
+	if err := e.f.Received(len(f.Payload)); err != nil {
+		s.streamErr(f.Header.StreamID, protocol.CodeUnsupported, "inbound flow: %v", err)
+		return err
+	}
+	if err := e.s.Data(f.Payload); err != nil {
+		return err
+	}
+	e.f.Consumed(len(f.Payload))
+	_ = s.out.send(f.Header.StreamID, &protocol.Window{Budget: uint32(len(f.Payload))})
+	return nil
+}
+
+// dispatchWindow handles inbound WINDOW frames: grant outbound budget.
+func (s *session) dispatchWindow(f protocol.Frame, e *streamEntry) error {
+	var w protocol.Window
+	if err := protocol.Unmarshal(f.Payload, &w); err != nil {
+		return s.abort(protocol.CodeProtocol, err)
+	}
+	return e.f.Grant(w.Budget)
+}
+
+// register adds a stream to the session's table.
+func (s *session) register(sid uint32, e *streamEntry) {
+	s.streamsMu.Lock()
+	s.streams[sid] = e
+	s.streamsMu.Unlock()
+}
+
+// unregister removes a stream from the session's table and waits for it to finish.
+func (s *session) unregister(sid uint32) {
+	s.streamsMu.Lock()
+	e, ok := s.streams[sid]
+	if ok {
+		delete(s.streams, sid)
+	}
+	s.streamsMu.Unlock()
+	if ok {
+		<-e.done
+	}
 }
 
 // frameWriter is the session's single writer: all frames go through it so that
@@ -230,4 +365,10 @@ func (w *frameWriter) send(streamID uint32, m protocol.Message) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return protocol.WriteFrame(w.w, protocol.NewFrame(m.Type(), streamID, payload))
+}
+
+func (w *frameWriter) writeFrame(f protocol.Frame) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return protocol.WriteFrame(w.w, f)
 }

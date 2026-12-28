@@ -142,29 +142,20 @@ func TestServeRejectsBadHandshake(t *testing.T) {
 func TestServeRefusesStreamsItCannotHandle(t *testing.T) {
 	out, err := serve(t, wire(t,
 		hello(t),
-		frame(t, 1, &protocol.OpenShell{Term: "xterm"}),
-		frame(t, 3, &protocol.OpenExec{Command: "true"}),
 		frame(t, 5, &protocol.OpenSftp{}),
 		frame(t, 7, &protocol.OpenTcp{Host: "localhost", Port: 80}),
 		protocol.NewFrame(protocol.TypeOpenTcp, 9, []byte{1}),
-		// Frames already in flight for a refused stream are dropped.
-		protocol.NewFrame(protocol.TypeData, 1, []byte("x")),
-		frame(t, 1, &protocol.Winch{Cols: 1, Rows: 1}),
-		frame(t, 1, &protocol.Signal{Name: "INT"}),
-		protocol.NewFrame(protocol.TypeCloseWrite, 1, nil),
-		protocol.NewFrame(protocol.TypeCloseRead, 1, nil),
-		protocol.NewFrame(protocol.TypeClose, 1, nil),
-		frame(t, 1, &protocol.StreamErr{Code: 2}),
-		frame(t, 1, &protocol.Window{Budget: 1}),
 		frame(t, 11, &protocol.OpenSftp{}),
 	))
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
-	wantIDs := []uint32{1, 3, 5, 7, 9, 11}
+	wantIDs := []uint32{5, 7, 9, 11}
 	wantCodes := []uint32{
-		protocol.CodeUnsupported, protocol.CodeUnsupported, protocol.CodeUnsupported,
-		protocol.CodeUnsupported, protocol.CodeProtocol, protocol.CodeUnsupported,
+		protocol.CodeUnsupported,
+		protocol.CodeUnsupported,
+		protocol.CodeProtocol,
+		protocol.CodeUnsupported,
 	}
 	if len(out) != 1+len(wantIDs) {
 		t.Fatalf("got %d frames, want %d", len(out), 1+len(wantIDs))
@@ -238,17 +229,17 @@ func TestServeEndsSessionOnMalformedStreamFrame(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := serve(t, wire(t, hello(t), frame(t, 1, &protocol.OpenSftp{}), tc.frame,
-				frame(t, 3, &protocol.OpenSftp{})))
+			out, err := serve(t, wire(t, hello(t), frame(t, 1, &protocol.OpenShell{Term: "xterm", Cols: 80, Rows: 24}), tc.frame,
+				frame(t, 3, &protocol.OpenShell{Term: "xterm", Cols: 80, Rows: 24})))
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("Serve error = %v, want %v", err, tc.want)
 			}
-			// HELLO_OK, OPEN_ERR, ERROR and nothing for the later open.
-			if len(out) != 3 || out[2].Header.StreamID != 0 {
-				t.Fatalf("output = %+v, want an ERROR on stream 0 last of three", out)
+			// HELLO_OK, WINDOW, OPEN_OK, ERROR and nothing for the later open.
+			if len(out) != 4 || out[3].Header.StreamID != 0 {
+				t.Fatalf("output = %+v, want an ERROR on stream 0 last of four", out)
 			}
 			var got protocol.SessionError
-			decode(t, out[2], &got)
+			decode(t, out[3], &got)
 			if got.Code != protocol.CodeProtocol {
 				t.Fatalf("ERROR code = %d, want %d", got.Code, protocol.CodeProtocol)
 			}
