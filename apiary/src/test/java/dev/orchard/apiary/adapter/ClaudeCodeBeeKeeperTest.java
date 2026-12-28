@@ -151,6 +151,15 @@ class ClaudeCodeBeeKeeperTest {
     }
 
     @Test
+    void install_blankVersion_meansNoVersionArgument() throws Exception {
+        stubBinaryMissingThenPresent();
+
+        install(bee(" ", Map.of()));
+
+        assertThat(capturedInstallCommand()).isEqualTo(INSTALL_COMMAND);
+    }
+
+    @Test
     void install_uppercaseLatest_isRejected() {
         Bee bee = bee("LATEST", Map.of());
 

@@ -106,7 +106,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
     }
 
     private String requireValidVersion(Bee bee, BeeSpec spec) {
-        if (spec.version() == null) {
+        if (spec.version() == null || spec.version().isBlank()) {
             return null;
         }
         String version = spec.version().strip();
