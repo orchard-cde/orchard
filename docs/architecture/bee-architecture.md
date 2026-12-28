@@ -203,24 +203,9 @@ stateDiagram-v2
 
 ---
 
-## 6. Database Schema
+## 6. Persistence
 
-**`bees` table:**
-
-| Column | Type | Constraints |
-|--------|------|-------------|
-| `id` | UUID | PK |
-| `grove_id` | UUID | FK → groves ON DELETE CASCADE, NOT NULL |
-| `type` | VARCHAR(20) | NOT NULL — Bee type name |
-| `state` | VARCHAR(20) | NOT NULL — Bee state name |
-| `spec_type` | VARCHAR(20) | NOT NULL — requested type |
-| `spec_version` | VARCHAR(50) | nullable |
-| `process_id` | VARCHAR(100) | nullable |
-| `hatched_at` | TIMESTAMP WITH TIME ZONE | NOT NULL |
-| `started_at` | TIMESTAMP WITH TIME ZONE | nullable |
-| `stopped_at` | TIMESTAMP WITH TIME ZONE | nullable |
-
-Indexed on `(grove_id, state)`.
+Each Bee is one row, owned by its Grove and deleted with it. The row holds the Bee's type, state, requested type and version, process ID, and the hatched, started and stopped timestamps. Bees are indexed by Grove and state.
 
 Config overrides are not persisted. A Bee read back from the database has an empty override map, so overrides, and any credentials merged into them (§11), exist only for the lifetime of the attach request.
 
@@ -348,20 +333,9 @@ Publishing after commit guarantees the commit precedes any listener. It does not
 
 Bee events are relayed onto the same per-Grove SSE stream that carries `grove-state-changed`, so one connection carries Grove and Bee activity.
 
-Payloads stringify UUIDs and enum names and render timestamps as ISO-8601:
+Payloads are JSON: identifiers and state names as strings, timestamps as ISO-8601.
 
-```
-event:bee-attached
-data:{"beeId":"...","groveId":"...","beeType":"OPENCODE","version":null,"state":"HATCHING","attachedAt":"2026-09-21T12:34:56Z"}
-
-event:bee-state-changed
-data:{"beeId":"...","groveId":"...","previousState":"HIBERNATING","newState":"BUZZING","changedAt":"2026-09-21T12:34:56Z"}
-
-event:bee-removed
-data:{"beeId":"...","groveId":"...","removedAt":"2026-09-21T12:34:56Z"}
-```
-
-**Ordering.** These events carry no monotonic revision, and `changedAt` is taken per-event on
+**Ordering.** These events carry no monotonic revision, and each event's timestamp is taken on
 the publishing thread, so it is not a safe ordering key. Clients subscribe first, then fetch
 `GET /api/groves/{groveId}/bees`, and treat the fetch as authoritative.
 
