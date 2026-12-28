@@ -3,7 +3,9 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -194,4 +196,119 @@ func TestConcurrentAcquireAndGrant(t *testing.T) {
 		}
 	}
 	wg.Wait()
+}
+
+// pieces collects what Send emits.
+type pieces struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (p *pieces) emit(b []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got = append(p.got, string(b))
+	return nil
+}
+
+func (p *pieces) list() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.got)
+}
+
+func sendAsync(ctx context.Context, f *flow, data string, p *pieces) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- f.Send(ctx, []byte(data), p.emit) }()
+	return done
+}
+
+func awaitSend(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("Send did not return")
+		return nil
+	}
+}
+
+// Shell output is mostly short reads into a much larger buffer.
+func TestSendTakesCreditOnlyForTheBytesSent(t *testing.T) {
+	f := newFlow()
+	var p pieces
+	buf := make([]byte, 32<<10)
+	const reads = 100
+	for i := 0; i < reads; i++ {
+		n := copy(buf, "$ ")
+		if err := awaitSend(t, sendAsync(context.Background(), f, string(buf[:n]), &p)); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+	}
+	got := await(t, acquireAsync(context.Background(), f, window))
+	if want := window - 2*reads; got.n != want || got.err != nil {
+		t.Fatalf("credit left = %d, %v; want %d", got.n, got.err, want)
+	}
+}
+
+func TestSendSplitsToTheCreditAndWaitsForMore(t *testing.T) {
+	f := newFlow()
+	drain(t, f)
+	if err := f.Grant(3); err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
+	var p pieces
+	done := sendAsync(context.Background(), f, "abcdefgh", &p)
+	select {
+	case err := <-done:
+		t.Fatalf("Send = %v with 3 of 8 bytes of credit; want it to block", err)
+	case <-time.After(20 * time.Millisecond):
+	}
+	if got := p.list(); !slices.Equal(got, []string{"abc"}) {
+		t.Fatalf("emitted %q before the grant, want [abc]", got)
+	}
+	if err := f.Grant(100); err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
+	if err := awaitSend(t, done); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if got := p.list(); !slices.Equal(got, []string{"abc", "defgh"}) {
+		t.Fatalf("emitted %q, want [abc defgh]", got)
+	}
+}
+
+func TestSendReturnsWhenCancelled(t *testing.T) {
+	f := newFlow()
+	drain(t, f)
+	ctx, cancel := context.WithCancel(context.Background())
+	var p pieces
+	done := sendAsync(ctx, f, "a", &p)
+	cancel()
+	if err := awaitSend(t, done); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Send = %v, want %v", err, context.Canceled)
+	}
+	if got := p.list(); len(got) != 0 {
+		t.Fatalf("emitted %q without credit", got)
+	}
+}
+
+func TestSendStopsAtTheFirstEmitError(t *testing.T) {
+	f := newFlow()
+	drain(t, f)
+	if err := f.Grant(1); err != nil {
+		t.Fatalf("Grant: %v", err)
+	}
+	// Bounded, so that carrying on past the error fails rather than hangs.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	calls := 0
+	err := f.Send(ctx, []byte("ab"), func([]byte) error {
+		calls++
+		return io.ErrClosedPipe
+	})
+	if !errors.Is(err, io.ErrClosedPipe) || calls != 1 {
+		t.Fatalf("Send = %v after %d calls, want %v after 1", err, calls, io.ErrClosedPipe)
+	}
 }

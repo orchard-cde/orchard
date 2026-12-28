@@ -17,6 +17,20 @@ var (
 // flow is one stream's flow control, counted in DATA and STDERR payload bytes.
 // Each direction starts with protocol.InitialWindow. It is safe for concurrent
 // use; an error from Grant or Received means the stream must be reset.
+//
+// Senders read first and take credit second: read a chunk from the source, then
+// pass the bytes read to Send, and read again only once it has returned.
+//
+//	n, err := source.Read(buf)
+//	if n > 0 {
+//		sendErr := f.Send(ctx, buf[:n], emit)
+//	}
+//
+// Credit cannot be handed back, so it must not be taken before the number of
+// bytes is known: a short read would lose the rest for good, and a reader idle on
+// stdout would hold window that STDERR needs. Without credit a sender therefore
+// holds at most the one chunk it has read; keep buf well below the window, e.g.
+// 32 KiB.
 type flow struct {
 	mu sync.Mutex
 	// credit is what may still be sent.
@@ -32,7 +46,8 @@ func newFlow() *flow {
 }
 
 // Acquire waits until there is send credit and takes up to n bytes of it,
-// returning how many it took. It fails only when ctx is cancelled.
+// returning how many it took. It fails only when ctx is cancelled. n must count
+// bytes already in hand; Send does that.
 func (f *flow) Acquire(ctx context.Context, n int) (int, error) {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -54,6 +69,23 @@ func (f *flow) Acquire(ctx context.Context, n int) (int, error) {
 		case <-ctx.Done():
 		}
 	}
+}
+
+// Send passes p to emit in as many pieces as the send credit requires, waiting
+// for credit between them. emit writes one DATA or STDERR frame and must not
+// keep the slice. An error leaves the rest of p unsent.
+func (f *flow) Send(ctx context.Context, p []byte, emit func([]byte) error) error {
+	for len(p) > 0 {
+		n, err := f.Acquire(ctx, len(p))
+		if err != nil {
+			return err
+		}
+		if err := emit(p[:n]); err != nil {
+			return err
+		}
+		p = p[n:]
+	}
+	return nil
 }
 
 // Grant adds the credit of a WINDOW frame from the peer.
