@@ -26,10 +26,12 @@ Authentication, highest precedence first:
 
 To deliver a key, send it in `configOverrides` of the attach request. The trowel CLI cannot send `configOverrides`, so this works over the REST API only; trowel support is tracked in [#423](https://github.com/orchard-cde/orchard/issues/423).
 
-Keep the key off the command line: write the body to a file readable only by you, send it from the file, then remove it. `<token>` is the bearer token trowel sends to the server.
+Keep the key off the command line and out of shell history: read it without echo, write the body to a file readable only by you, send it from the file, then remove it. `<token>` is the bearer token trowel sends to the server.
 
 ```bash
-(umask 077; printf '%s' '{"beeType": "CLAUDE_CODE", "configOverrides": {"ANTHROPIC_API_KEY": "<key>"}}' > claude-bee.json)
+read -rs ANTHROPIC_KEY
+(umask 077; printf '{"beeType": "CLAUDE_CODE", "configOverrides": {"ANTHROPIC_API_KEY": "%s"}}' "$ANTHROPIC_KEY" > claude-bee.json)
+unset ANTHROPIC_KEY
 curl -X POST "$ORCHARD_SERVER_URL/api/groves/<grove-id>/bees" \
   -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
   --data-binary @claude-bee.json
