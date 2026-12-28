@@ -1,6 +1,6 @@
 # Bee Architecture — Agent Integration for Orchard Groves
 
-This document describes the architecture of the Bee subsystem, which enables coding agents to run inside Orchard Groves. Bees are provisioned via SSH into the Grove's VM, managed by BeeKeeper adapters, and support concurrent execution (swarming).
+This document describes the architecture of the Bee subsystem, which enables coding agents to run inside Orchard Groves. Bees are provisioned through the Grove's `CommandRunner` (the command channel into its plot), managed by BeeKeeper adapters, and several can be attached to one Grove (swarming).
 
 For the themed naming glossary, see [README.md](../../README.md#themed-glossary).
 
@@ -10,7 +10,7 @@ For the themed naming glossary, see [README.md](../../README.md#themed-glossary)
 |------|---------|
 | **Bee** | A coding agent instance running inside a Grove |
 | **BeeKeeper** | Adapter that installs, configures, and manages a specific agent CLI |
-| **Apiary** | New module (`apiary/`) housing Bee provisioning logic |
+| **Apiary** | Module (`apiary/`) housing Bee provisioning logic |
 | **Swarming** | Multiple Bees running concurrently in the same Grove |
 
 ---
@@ -29,6 +29,7 @@ graph TD
     trowel[trowel - CLI]
     canopy[canopy - web UI<br/>separate repo: orchard-cde/orchard-ui]
     apiary[apiary - Bee provisioning]
+    knothole[knothole - secret store]
 
     trellis --> core
     trellis --> roots
@@ -36,12 +37,14 @@ graph TD
     trellis --> vine
     trellis --> harvest
     trellis --> greenhouse
+    trellis --> knothole
     trellis --> apiary
 
     roots --> core
     roots --> harvest
     nursery --> core
     nursery --> vine
+    nursery --> harvest
     vine --> core
     harvest --> core
     greenhouse --> core
@@ -80,13 +83,15 @@ public interface BeeKeeper {
 
 All operations return `CompletableFuture` for non-blocking async execution, following the `GroveProvider` pattern. The caller (`BeeService`) resolves the `CommandRunner` for the Bee's grove via `GroveProvider.vine(plot).commands()` on each operation and passes it into the call — `BeeKeeper` implementations never touch a `Plot` or `SshExecutor` directly.
 
+The keeper never changes state itself; the transitions below are applied by `BeeService` around each call.
+
 | Method | Purpose | State Transition |
 |--------|---------|-----------------|
-| `install()` | Verify prerequisites, install agent CLI, via the passed-in `CommandRunner` | HATCHING → HIBERNATING |
+| `install()` | Install the agent CLI and write its config through the passed-in `CommandRunner` | HATCHING → HIBERNATING |
 | `release()` | Start the agent process, return Bee with processId | HIBERNATING → BUZZING |
-| `smoke()` | Stop the agent process gracefully | → HIBERNATING |
-| `inspect()` | Health check, return BeeHealth status | (no transition) |
-| `prerequisites()` | Required software, keyed by name (e.g., `{"node": ">=18"}`) | (no transition) |
+| `smoke()` | Best-effort stop of the agent process (OpenCode: `kill <pid>`; Claude Code: nothing, the cultivator owns the process) | none; `BeeService.smoke` has already recorded SMOKED |
+| `inspect()` | Health check, return BeeHealth status. No production code calls it (§12) | (no transition) |
+| `prerequisites()` | Required software, keyed by name (e.g., `{"curl": "…"}`). Declarative only: nothing calls or enforces it, so a missing tool surfaces as a failed install command | (no transition) |
 | `launchedByCultivator()` | `true` when the cultivator starts the agent themselves; `BeeService` then skips `release()` after install and `wake` does nothing | (no transition) |
 
 ### 2.1 BeeKeeperRegistry
@@ -96,18 +101,20 @@ All operations return `CompletableFuture` for non-blocking async execution, foll
 - Methods: `register(BeeKeeper)`, `get(BeeType type)`, `isRegistered(BeeType type)`
 - Follows the `ProviderInstanceRegistry` pattern from `nursery/`
 
-### 2.2 Available BeeKeepers
+### 2.2 BeeKeepers
 
-| BeeKeeper | Type ID | Install Command | Prerequisites | Config Env |
-|-----------|---------|-----------------|---------------|------------|
-| Claude Code | `claude-code` | Native installer (`curl -fsSL https://claude.ai/install.sh`), skipped if `claude` is already on `PATH` or at `~/.local/bin/claude` | `curl`, `bash` | `ANTHROPIC_API_KEY`, optional (§11) |
-| Gemini CLI | `gemini` | npm package (TBD) | Node.js 18+ | `GOOGLE_API_KEY` |
-| Codex | `codex` | npm package (TBD) | Node.js 18+ | `OPENAI_API_KEY` |
-| Kiro CLI | `kiro` | `curl -fsSL https://cli.kiro.dev/install \| bash` | macOS/Linux | TBD |
-| OpenCode | `opencode` | curl install (binary download) | none — no API key/account required | per-session auth via URL |
-| Custom | `custom` | User-provided | User-specified | User-provided env vars |
+| BeeKeeper | `BeeType` | Status | Install | `prerequisites()` | Config |
+|-----------|-----------|--------|---------|-------------------|--------|
+| OpenCode | `OPENCODE` | Implemented (`OpencodeBeeKeeper`) | Install script fetched with `curl`, skipped if `opencode` already resolves | `curl`, `git` | Every `configOverrides` entry is written to `<workspace>/.opencode/opencode.jsonc`; no API key or account required |
+| Claude Code | `CLAUDE_CODE` | Implemented (`ClaudeCodeBeeKeeper`) | Native installer (`curl -fsSL https://claude.ai/install.sh`), skipped if `claude` is already on `PATH` or at `~/.local/bin/claude` | `curl`, `bash` | `ANTHROPIC_API_KEY`, optional (§11) |
+| Gemini CLI | `GEMINI` | No adapter | | | |
+| Codex | `CODEX` | No adapter | | | |
+| Kiro CLI | `KIRO` | No adapter | | | |
+| Custom | `CUSTOM` | No adapter | | | |
 
-BeeKeepers are registered as Spring beans in `trellis/src/main/java/dev/orchard/trellis/config/ApiaryConfig.java`, following the `NurseryConfig` pattern. Agent-specific adapters use `@ConditionalOnProperty` for optional registration.
+The REST API and the database use the `BeeType` name (`CLAUDE_CODE`); trowel also accepts the hyphenated lower-case form (`claude-code`). Attaching a type with no adapter fails with 400 (`No BeeKeeper registered for bee type`).
+
+BeeKeepers are Spring beans in `trellis/src/main/java/dev/orchard/trellis/config/ApiaryConfig.java`, which registers every `BeeKeeper` bean with the registry. `OpencodeBeeKeeper` is always registered; `ClaudeCodeBeeKeeper` is gated by `orchard.apiary.claude-code.enabled` (default `true`).
 
 ### 2.3 Headless vs. Interactive Mode
 
@@ -121,7 +128,7 @@ A `processId`-less `BUZZING` Bee will never satisfy `Bee.isReady()` (`state == B
 
 ```mermaid
 sequenceDiagram
-    participant GS as GroveService
+    participant C as Client
     participant BS as BeeService
     participant BKR as BeeKeeperRegistry
     participant BK as BeeKeeper
@@ -129,45 +136,35 @@ sequenceDiagram
     participant DB as BeeRepository
     participant EP as EventPublisher
 
-    Note over GS: Grove reaches FLOURISHING
-    GS->>EP: GroveStateChangedEvent(FLOURISHING)
-
-    alt Auto-attach enabled
-        EP->>BS: onGroveFlourishing(event)
-    else Manual attach
-        Note over BS: POST /api/groves/{id}/bees
-    end
-
-    BS->>BS: CredentialResolver.resolve(cultivatorId, beeType) merged into spec config
-    BS->>DB: save(Bee.hatch()) → state: HATCHING
-    BS->>EP: BeeStateChangedEvent(HATCHING)
-
+    C->>BS: POST /api/groves/{id}/bees
+    Note over BS: 404 unknown Grove, 409 unless FLOURISHING
     BS->>BKR: get(beeType)
-    BKR-->>BS: BeeKeeper
+    BKR-->>BS: BeeKeeper (400 if none)
+    BS->>BS: CredentialResolver.resolve(cultivatorId, beeType) merged into spec config
+    BS->>DB: save(Bee.hatching()) → state: HATCHING
+    BS->>EP: BeeAttachedEvent(HATCHING)
+    BS-->>C: 202 Accepted, Bee in HATCHING
 
-    Note over BS,CR: BeeService resolves CommandRunner via GroveProvider.vine(plot).commands()
-    BS->>BK: install(bee, spec, runner)
-    BK->>CR: Check prerequisites
-    BK->>CR: Install agent CLI
-    BK-->>BS: Bee (HIBERNATING)
-    BS->>DB: update(bee)
+    Note over BS,CR: After commit, on a background thread.<br/>BeeService resolves CommandRunner via GroveProvider.vine(plot).commands()
+    BS->>BK: install(bee, spec, runner, workspaceRoot)
+    BK->>CR: Install agent CLI, write config
+    BK-->>BS: Bee
+    BS->>DB: update(bee → HIBERNATING)
     BS->>EP: BeeStateChangedEvent(HIBERNATING)
 
-    BS->>BK: release(bee, runner)
+    BS->>BK: release(bee, runner, workspaceRoot)
     BK->>CR: Start agent process
-    BK-->>BS: Bee (BUZZING, processId)
-    BS->>DB: update(bee)
+    BK-->>BS: Bee (processId)
+    BS->>DB: update(bee → BUZZING, processId)
     BS->>EP: BeeStateChangedEvent(BUZZING)
 
-    loop Health monitoring (every 30s)
-        BS->>BK: inspect(bee, runner)
-        BK-->>BS: BeeHealth
-        alt 3 consecutive failures
-            BS->>DB: update(bee → SMOKED)
-            BS->>EP: BeeStateChangedEvent(SMOKED)
-        end
+    alt install or release throws
+        BS->>DB: update(bee → SMOKED)
+        BS->>EP: BeeStateChangedEvent(SMOKED)
     end
 ```
+
+Bees attach only through the REST call; there is no auto-attach when a Grove reaches FLOURISHING. Nothing monitors a Bee after provisioning (§12): a crashed agent leaves its Bee `BUZZING` until someone calls `smoke`.
 
 A keeper returning `launchedByCultivator() == true` skips the `release()` step: the Bee stays `HIBERNATING` after `install()`.
 
@@ -178,28 +175,33 @@ A keeper returning `launchedByCultivator() == true` skips the `release()` step: 
 ```mermaid
 stateDiagram-v2
     [*] --> HATCHING
-    HATCHING --> HIBERNATING : Installation complete
-    HIBERNATING --> BUZZING : release() / wake from HIBERNATING
-    BUZZING --> POLLINATING : Agent starts task
-    POLLINATING --> BUZZING : Task complete
+    HATCHING --> HIBERNATING : install() complete
+    HIBERNATING --> BUZZING : release() after install, or wake
 
-    BUZZING --> HIBERNATING : smoke() (graceful stop)
+    HATCHING --> SMOKED : install failed
+    HIBERNATING --> SMOKED : first release failed
 
-    HATCHING --> SMOKED : Install failed
-    HIBERNATING --> SMOKED : Release failed
-    BUZZING --> SMOKED : Process crashed
-    POLLINATING --> SMOKED : Process crashed
+    HATCHING --> HIBERNATING : Grove stopped
+    BUZZING --> HIBERNATING : Grove stopped
 
-    SMOKED --> BUZZING : wake (restart)
+    HATCHING --> SMOKED : smoke
+    HIBERNATING --> SMOKED : smoke
+    BUZZING --> SMOKED : smoke
 ```
 
 | State | Meaning |
 |-------|---------|
-| `HATCHING` | Bee is being installed and configured on the VM |
-| `HIBERNATING` | Agent CLI is installed but process is not running |
-| `BUZZING` | Agent process is running and idle/ready |
-| `POLLINATING` | Agent is actively working on a task |
-| `SMOKED` | Error state — process crashed, became unresponsive, or install failed |
+| `HATCHING` | Bee is being installed and configured in the plot |
+| `HIBERNATING` | Agent CLI is installed but Orchard has no running process for it. The resting state of a cultivator-launched Bee (Claude Code) |
+| `BUZZING` | Agent process was started by `release()` |
+| `POLLINATING` | Agent is actively working on a task. Reserved: no code path enters it |
+| `SMOKED` | Terminal. Provisioning failed, or the Bee was stopped with `smoke` |
+
+- `smoke` records `SMOKED` from any state, then runs the keeper's `smoke()` best-effort after commit; a keeper failure is only logged.
+- `wake` acts only on a `HIBERNATING` Bee. A failed `wake` leaves it `HIBERNATING`. A `SMOKED` Bee cannot be woken, only removed.
+- `GroveService.stopGrove` calls `BeeService.hibernateAll`, which moves the Grove's `HATCHING`, `BUZZING` and `POLLINATING` Bees to `HIBERNATING` and clears `processId` without contacting them. Starting the Grove again does not wake them.
+- A crashed or unresponsive agent is not detected (§12).
+- `BeeService` applies transitions directly. `BeeState.canTransitionTo` describes an intended graph but no production code calls it.
 
 ---
 
@@ -220,10 +222,11 @@ public record Bee(
     Instant startedAt,
     Instant stoppedAt
 ) {
-    public static Bee hatch(UUID groveId, BeeSpec spec) { /* HATCHING state */ }
+    public static Bee hatching(UUID groveId, BeeSpec spec) { /* HATCHING state */ }
     public Bee withState(BeeState state) { /* ... */ }
-    public Bee withProcessId(String processId) { /* ... */ }
-    public boolean isActive() { return state == BUZZING || state == POLLINATING; }
+    public Bee withProcessId(String processId) { /* also stamps startedAt */ }
+    public Bee withStoppedAt() { /* ... */ }
+    public boolean isReady() { return state == BUZZING && processId != null; }
 }
 ```
 
@@ -232,25 +235,21 @@ public record Bee(
 public enum BeeState {
     HATCHING,      // Being installed
     HIBERNATING,   // Installed, not running
-    BUZZING,       // Running, idle
-    POLLINATING,   // Running, working
-    SMOKED         // Error
+    BUZZING,       // Started by release()
+    POLLINATING,   // Working; reserved, never entered
+    SMOKED         // Terminal: failed or stopped
 }
 ```
 
 **BeeType:**
 ```java
 public enum BeeType {
-    CLAUDE_CODE("claude-code"),
-    GEMINI("gemini"),
-    CODEX("codex"),
-    KIRO("kiro"),
-    OPENCODE("opencode"),
-    CUSTOM("custom");
-
-    private final String value;
-    BeeType(String value) { this.value = value; }
-    public String value() { return value; }
+    CLAUDE_CODE,
+    GEMINI,
+    CODEX,
+    KIRO,
+    CUSTOM,
+    OPENCODE
 }
 ```
 
@@ -259,7 +258,7 @@ public enum BeeType {
 public record BeeSpec(
     BeeType type,
     String version,
-    Map<String, String> configOverrides
+    Map<String, String> configOverrides   // null becomes an empty map; copied immutably
 ) {}
 ```
 
@@ -294,6 +293,8 @@ Bee persistence in the schema under `roots/src/main/resources/db/migration/`:
 | `started_at` | TIMESTAMP WITH TIME ZONE | nullable |
 | `stopped_at` | TIMESTAMP WITH TIME ZONE | nullable |
 
+Index: `idx_bees_grove_id_state` on `(grove_id, state)`.
+
 `BeeSpec.configOverrides` is not persisted: `BeeEntity.toModel()` rebuilds the spec with an empty map, so overrides, and any credentials merged into them (§11), exist only for the lifetime of the attach request.
 
 **Repository:**
@@ -309,13 +310,13 @@ Per-cultivator Bee preferences and stored credentials have no tables or reposito
 
 | Method | Path | Purpose | Notes |
 |--------|------|---------|-------|
-| POST | `/api/groves/{id}/bees` | Attach a Bee | Grove must be FLOURISHING |
+| POST | `/api/groves/{id}/bees` | Attach a Bee | 202 with the Bee in HATCHING; provisioning continues in the background. 404 unknown Grove, 409 unless FLOURISHING, 400 if no BeeKeeper is registered for the type |
 | GET | `/api/groves/{id}/bees` | List all Bees in a Grove | |
 | GET | `/api/groves/{id}/bees/{beeId}` | Get Bee status | |
 | GET | `/api/groves/{id}/bees/status` | Swarm summary: Bee count by state | |
 | DELETE | `/api/groves/{id}/bees/{beeId}` | Remove a stopped Bee | 204; 409 unless HIBERNATING or SMOKED |
-| POST | `/api/groves/{id}/bees/{beeId}/actions/wake` | Restart a Bee | HIBERNATING → BUZZING; any other state is returned unchanged |
-| POST | `/api/groves/{id}/bees/{beeId}/actions/smoke` | Stop a Bee | → SMOKED |
+| POST | `/api/groves/{id}/bees/{beeId}/actions/wake` | Restart a Bee | HIBERNATING → BUZZING after the response, which still shows HIBERNATING. Returned unchanged in any other state, for a cultivator-launched keeper, or when the Grove is not reachable |
+| POST | `/api/groves/{id}/bees/{beeId}/actions/smoke` | Stop a Bee | → SMOKED from any state |
 
 Bees are grove-scoped. `BeeController` is mounted only at `/api/groves/{groveId}/bees`; there is no `/api/bees` collection.
 
@@ -338,12 +339,13 @@ Not implemented. There are no `/api/cultivators/me/bee-preferences` or `/api/cul
 ## 8. Swarming
 
 Multiple Bees can be attached to a single Grove simultaneously. Each Bee:
-- Has its own independent agent process
-- Has its own credentials and configuration
-- Operates on the same filesystem (the Grove's `/workspace`)
+- Has its own row, state and `configOverrides`
+- Operates on the same filesystem (the Grove's workspace)
 - Transitions states independently
 
-The swarm-status endpoint provides a consolidated view of all Bees in a Grove.
+Bees of different types run side by side. Two headless OpenCode Bees in one Grove are not supported: they share port 4096, `/tmp/opencode.log` and `<workspace>/.opencode/opencode.jsonc`. Several Bees of one type are tracked in [#383](https://github.com/orchard-cde/orchard/issues/383).
+
+The swarm-status endpoint returns the Grove's Bee count by persisted state.
 
 ```mermaid
 graph LR
@@ -352,13 +354,11 @@ graph LR
             direction TB
             WS["/workspace (shared)"]
             B1[Bee: Claude Code<br/>HIBERNATING]
-            B2[Bee: Gemini<br/>POLLINATING]
-            B3[Bee: Custom/Aider<br/>BUZZING]
+            B2[Bee: OpenCode<br/>BUZZING]
         end
     end
     B1 --> WS
     B2 --> WS
-    B3 --> WS
 ```
 
 **Concurrency note:** File-level conflicts between concurrent Bees are not prevented in v1. Cultivators should assign distinct tasks or subdirectories to each Bee. Future work may include workspace sandboxing via git worktrees or overlay filesystems.
@@ -370,8 +370,9 @@ graph LR
 When a Grove transitions to CLEARING, all Bees must be stopped before the plot is uprooted:
 
 > **Not yet implemented.** `BeeService` has no `GroveStateChangedEvent` listener, so clearing a grove
-> uproots its plot without smoking its Bees. Today a Bee is stopped only by an explicit
-> `BeeService.smoke(beeId)`. The diagram below is the intended flow.
+> uproots its plot without smoking its Bees. Today `BeeService.smoke(groveId, beeId)` is the only path
+> that runs a keeper's stop command. Stopping a grove calls `BeeService.hibernateAll`, which marks its
+> running Bees `HIBERNATING` without contacting them (§4). The diagram below is the intended flow.
 
 ```mermaid
 sequenceDiagram
@@ -399,15 +400,24 @@ sequenceDiagram
     SP-->>GS: VM destroyed
 ```
 
-This ensures agent processes are cleanly terminated before the VM is destroyed.
+Once built, this terminates agent processes cleanly before the plot is destroyed.
 
 ---
 
 ## 10. Event Integration
 
-New event: `BeeStateChangedEvent`
+Three events, in `dev.orchard.api.event`:
 
 ```java
+public record BeeAttachedEvent(
+    UUID beeId,
+    UUID groveId,
+    BeeType beeType,
+    String version,
+    BeeState state,
+    Instant attachedAt
+) {}
+
 public record BeeStateChangedEvent(
     UUID beeId,
     UUID groveId,
@@ -423,7 +433,8 @@ public record BeeRemovedEvent(
 ) {}
 ```
 
-There is deliberately no `beeType` on these events. Consumers needing the type resolve it from
+`attachBee` publishes `BeeAttachedEvent`; every later transition publishes `BeeStateChangedEvent`. There is
+deliberately no `beeType` on the state-change and removal events. Consumers needing the type resolve it from
 `GET /api/groves/{groveId}/bees/{beeId}`; two of the publish sites hold only a bee id and would
 otherwise need an extra lookup to populate a field no consumer asked for.
 
@@ -467,7 +478,7 @@ the publishing thread, so it is not a safe ordering key. Clients subscribe first
 
 Credentials are not stored. `BeeService.attachBee` calls `CredentialResolver.resolve(cultivatorId, beeType)` and merges the result into the request's `configOverrides` before the Bee is saved. The only implementation, `NoOpCredentialResolver`, returns an empty map. The merged config is never persisted (§6) and never returned by the API (`BeeResponse` carries no config), so `spec.configOverrides` must be treated as sensitive wherever it is logged or broadcast.
 
-`ClaudeCodeBeeKeeper` is the one adapter that writes a key into the grove. When `configOverrides` carries `ANTHROPIC_API_KEY`, `install()` writes it to `~/.orchard/claude-code/api-key` (directory `700`, file `600`) and sets `apiKeyHelper` in `~/.claude/settings.json` to `cat` that file, merging into any existing settings and replacing a previous `apiKeyHelper`. If the settings write fails, the key file is removed. The key stays in the grove until the grove is cleared; `smoke()` does not remove it. Claude Code prefers an `ANTHROPIC_API_KEY` already in the shell over the helper, and the helper over a `/login` sign-in.
+Both adapters can leave a credential in the grove. `OpencodeBeeKeeper` writes every `configOverrides` entry, which includes any key supplied or resolved, into `<workspace>/.opencode/opencode.jsonc`. `ClaudeCodeBeeKeeper` writes only `ANTHROPIC_API_KEY`, to a dedicated file: when `configOverrides` carries `ANTHROPIC_API_KEY`, `install()` writes it to `~/.orchard/claude-code/api-key` (directory `700`, file `600`) and sets `apiKeyHelper` in `~/.claude/settings.json` to `cat` that file, merging into any existing settings and replacing a previous `apiKeyHelper`. If the settings write fails, the key file is removed. The key stays in the grove until the grove is cleared; `smoke()` does not remove it. Claude Code prefers an `ANTHROPIC_API_KEY` already in the shell over the helper, and the helper over a `/login` sign-in.
 
 Encrypted per-cultivator credential storage is tracked in [#45](https://github.com/orchard-cde/orchard/issues/45).
 
@@ -475,24 +486,21 @@ Encrypted per-cultivator credential storage is tracked in [#45](https://github.c
 
 ## 12. Health Monitoring
 
-| Parameter | Value |
-|-----------|-------|
-| **Poll interval** | 30 seconds |
-| **Failure threshold** | 3 consecutive failures → SMOKED |
-| **Implementation** | `@Scheduled` method on `BeeService` |
-| **Scope** | All Bees in BUZZING or POLLINATING state |
+**Not implemented.** `BeeKeeper.inspect()` returns a `BeeHealth` for one Bee, but no production code calls it: there is no scheduler, no failure threshold, no health cache and no automatic transition to `SMOKED`. A crashed agent leaves its Bee `BUZZING` until someone calls `smoke`. `swarm-status` reports counts by persisted state only.
+
+The intended design, when built: poll every 30 seconds, scope `BUZZING` and `POLLINATING` Bees, and move a Bee to `SMOKED` after 3 consecutive failures.
 
 **BeeHealth record:**
 ```java
 public record BeeHealth(
-    boolean alive,       // Process exists on the VM
-    boolean responsive,  // Agent responds to health probe
+    boolean alive,       // OpenCode: process exists. Claude Code: the claude binary resolves
+    boolean responsive,  // OpenCode: agent answers a probe. Claude Code: claude --version succeeds
     String currentActivity,  // What the agent is doing (if detectable)
     Instant lastCheckedAt
 ) {}
 ```
 
-Health state is cached in memory and served by the `swarm-status` endpoint for efficient querying.
+For a cultivator-launched Bee, telling "installed" from "session running" needs a signal from the grove; see [#425](https://github.com/orchard-cde/orchard/issues/425).
 
 ---
 
@@ -500,10 +508,10 @@ Health state is cached in memory and served by the `swarm-status` endpoint for e
 
 | Constraint | Detail |
 |-----------|--------|
-| **Health polling overhead** | Linear with Bee count. For large deployments, batch SSH commands per VM to reduce connection overhead. |
-| **Process tracking** | In-memory `processId` strings. A `BeeReconciler` (analogous to `GroveReconciler`) should run on startup to detect orphaned Bee processes. |
-| **Credential decryption** | CPU-bound. Consider caching decrypted keys in memory with TTL for frequently-used credentials. |
-| **SSH commands** | Fork per command, same as existing `SshExecutor` pattern. Connection pooling is a future optimization. |
+| **Health polling overhead** | Applies once polling exists (§12): linear with Bee count. For large deployments, batch commands per plot to reduce connection overhead. |
+| **Process tracking** | `processId` is persisted per Bee row (`bees.process_id`). There is no reconciler, so a Trellis or plot restart leaves a stale `processId` on a `BUZZING` Bee; stopping the Grove clears it. A `BeeReconciler` (analogous to `GroveReconciler`) should run on startup to detect orphaned Bee processes. |
+| **Credential decryption** | Applies once encrypted credential storage ([#45](https://github.com/orchard-cde/orchard/issues/45)) lands: CPU-bound. Consider caching decrypted keys in memory with TTL for frequently-used credentials. |
+| **Commands** | Each Bee operation issues commands through the Grove's `CommandRunner`, one execution per command. Connection pooling is a future optimization. |
 | **Swarming limits** | No hard limit on Bees per Grove in v1. VM resource constraints (CPU, memory) are the practical limit. |
 
 ### Future Optimizations
