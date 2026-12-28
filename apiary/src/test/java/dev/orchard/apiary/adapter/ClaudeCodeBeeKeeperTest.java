@@ -1,11 +1,14 @@
 package dev.orchard.apiary.adapter;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.orchard.apiary.BeeProvisioningException;
 import dev.orchard.core.model.Bee;
 import dev.orchard.core.model.BeeHealth;
 import dev.orchard.core.model.BeeSpec;
 import dev.orchard.core.model.BeeType;
 import dev.orchard.vine.CommandRunner;
+import dev.orchard.vine.ShellQuote;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -14,13 +17,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.orchard.vine.ShellQuote;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -28,6 +28,7 @@ import java.util.concurrent.CompletionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.contains;
@@ -92,7 +93,7 @@ class ClaudeCodeBeeKeeperTest {
         ArgumentCaptor<String> command = ArgumentCaptor.forClass(String.class);
         ArgumentCaptor<Long> timeout = ArgumentCaptor.forClass(Long.class);
         verify(runner).execute(command.capture(), timeout.capture());
-        assertThat(timeout.getValue()).isGreaterThanOrEqualTo(180);
+        assertThat(timeout.getValue()).isEqualTo(600L);
         return command.getValue();
     }
 
@@ -282,7 +283,7 @@ class ClaudeCodeBeeKeeperTest {
     }
 
     private BeeProvisioningException provisioningFailure(Bee bee) {
-        Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(() -> install(bee));
+        Throwable thrown = catchThrowable(() -> install(bee));
         assertThat(thrown).isInstanceOf(CompletionException.class);
         assertThat(thrown.getCause()).isInstanceOf(BeeProvisioningException.class);
         return (BeeProvisioningException) thrown.getCause();
@@ -307,10 +308,10 @@ class ClaudeCodeBeeKeeperTest {
         install(beeWithKey(KEY));
 
         assertThat(capturedCommands()).noneMatch(command -> command.contains(KEY));
-        assertThat(capturedStdins()).filteredOn(stdin -> java.util.Arrays.equals(stdin, KEY.getBytes(StandardCharsets.UTF_8)))
+        assertThat(capturedStdins()).filteredOn(stdin -> Arrays.equals(stdin, KEY.getBytes(StandardCharsets.UTF_8)))
             .hasSize(1);
         int keyIndex = capturedStdins().stream()
-            .map(stdin -> java.util.Arrays.equals(stdin, KEY.getBytes(StandardCharsets.UTF_8)))
+            .map(stdin -> Arrays.equals(stdin, KEY.getBytes(StandardCharsets.UTF_8)))
             .toList().indexOf(true);
         assertThat(commandForStdin(keyIndex)).isEqualTo(KEY_WRITE);
     }
@@ -377,7 +378,7 @@ class ClaudeCodeBeeKeeperTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"not json", "[1]"})
+    @ValueSource(strings = {"not json", "[1]", "{\"a\":1}{\"b\":2}", "{\"a\":1} garbage"})
     void install_withKey_unparseableSettings_writesNothing(String content) throws Exception {
         stubBinaryPresent();
         stubHome(HOME);
@@ -388,6 +389,36 @@ class ClaudeCodeBeeKeeperTest {
         assertThat(failure.getMessage()).contains("settings.json").doesNotContain(content);
         assertNoMessageContains(failure, content);
         verify(runner, never()).execute(any(), any(byte[].class), anyLong());
+        verify(runner, never()).execute(REMOVE_KEY);
+    }
+
+    @Test
+    void install_withKey_keyWriteFails_removesKeyAndNeverLeaksIt() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("");
+        when(runner.execute(eq(KEY_WRITE), any(byte[].class), eq(60L))).thenThrow(new IOException("chmod failed"));
+
+        BeeProvisioningException failure = provisioningFailure(beeWithKey(KEY));
+
+        assertThat(failure.getCause()).hasMessage("chmod failed");
+        assertNoMessageContains(failure, KEY);
+        verify(runner).execute(REMOVE_KEY);
+        assertThat(capturedCommands()).doesNotContain(SETTINGS_WRITE);
+    }
+
+    @Test
+    void install_withKey_keyWriteInterrupted_removesKeyAndKeepsCause() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("");
+        InterruptedException interrupted = new InterruptedException("stop");
+        when(runner.execute(eq(KEY_WRITE), any(byte[].class), eq(60L))).thenThrow(interrupted);
+
+        BeeProvisioningException failure = provisioningFailure(beeWithKey(KEY));
+
+        assertThat(failure.getCause()).isSameAs(interrupted);
+        verify(runner).execute(REMOVE_KEY);
     }
 
     @Test

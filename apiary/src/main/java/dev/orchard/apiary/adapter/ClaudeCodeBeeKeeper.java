@@ -1,7 +1,8 @@
 package dev.orchard.apiary.adapter;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.orchard.apiary.BeeKeeper;
 import dev.orchard.apiary.BeeProvisioningException;
@@ -33,7 +34,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
 
     private static final String INSTALL_SCRIPT_URL = "https://claude.ai/install.sh";
     private static final String INSTALL_SCRIPT_PATH = "/tmp/claude-code-install.sh";
-    private static final long INSTALL_TIMEOUT_SECONDS = 300;
+    private static final long INSTALL_TIMEOUT_SECONDS = 600;
     private static final long VERSION_PROBE_TIMEOUT_SECONDS = 5;
     private static final String INSTALL_DIR_BIN = "$HOME/.local/bin/claude";
     private static final String RESOLVE_BINARY =
@@ -58,7 +59,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         + " && cat \"$HOME/.claude/settings.json.orchard-tmp\" > \"$HOME/.claude/settings.json\""
         + " && rm -f \"$HOME/.claude/settings.json.orchard-tmp\"";
     private static final String REMOVE_KEY = "rm -f \"$HOME/.orchard/claude-code/api-key\"";
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final JsonMapper MAPPER = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
 
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -169,8 +170,6 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         String home = homeOutput.strip();
         ObjectNode settings = parseSettings(bee, runner.execute(READ_SETTINGS));
 
-        writeWithStdin(bee, runner, WRITE_KEY, key.getBytes(StandardCharsets.UTF_8));
-
         String helper = "cat " + ShellQuote.quote(home + KEY_FILE_RELATIVE);
         JsonNode previous = settings.get(API_KEY_HELPER);
         if (previous != null && !helper.equals(previous.asText())) {
@@ -179,7 +178,9 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         settings.put(API_KEY_HELPER, helper);
 
         try {
-            writeWithStdin(bee, runner, WRITE_SETTINGS, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(settings));
+            writeWithStdin(bee, runner, WRITE_KEY, key.getBytes(StandardCharsets.UTF_8));
+            byte[] settingsBytes = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(settings);
+            writeWithStdin(bee, runner, WRITE_SETTINGS, settingsBytes);
         } catch (IOException | RuntimeException e) {
             removeKeyFile(runner);
             throw e;
@@ -222,7 +223,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         try {
             runner.execute(REMOVE_KEY);
         } catch (IOException | RuntimeException e) {
-            log.warn("Could not remove the Claude Code API key file after a failed settings write");
+            log.warn("Could not remove the Claude Code API key file after a failed write");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
