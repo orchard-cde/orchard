@@ -32,33 +32,16 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
 
     private static final Logger log = LoggerFactory.getLogger(ClaudeCodeBeeKeeper.class);
 
-    private static final String INSTALL_SCRIPT_URL = "https://claude.ai/install.sh";
-    private static final String INSTALL_SCRIPT_PATH = "/tmp/claude-code-install.sh";
     private static final long INSTALL_TIMEOUT_SECONDS = 600;
-    private static final long VERSION_PROBE_TIMEOUT_SECONDS = 5;
+    private static final long CONFIG_WRITE_TIMEOUT_SECONDS = 60;
     private static final String INSTALL_DIR_BIN = "$HOME/.local/bin/claude";
     private static final String RESOLVE_BINARY =
         "command -v claude || { test -x \"" + INSTALL_DIR_BIN + "\" && echo \"" + INSTALL_DIR_BIN + "\"; }";
+    private static final String KEY_DIR = "$HOME/.orchard/claude-code";
+    private static final String KEY_FILE = KEY_DIR + "/api-key";
+    private static final String SETTINGS_FILE = "$HOME/.claude/settings.json";
     private static final Pattern VERSION_PATTERN =
         Pattern.compile("^(stable|latest|[0-9]+\\.[0-9]+\\.[0-9]+(-\\S+)?)$");
-    private static final String CONFIG_KEY_MODE = "mode";
-    private static final String MODE_INTERACTIVE = "interactive";
-    private static final String CONFIG_KEY_API_KEY = "ANTHROPIC_API_KEY";
-    private static final String API_KEY_HELPER = "apiKeyHelper";
-    private static final String SETTINGS_DISPLAY_PATH = "~/.claude/settings.json";
-    private static final String KEY_FILE_RELATIVE = "/.orchard/claude-code/api-key";
-    private static final long CONFIG_WRITE_TIMEOUT_SECONDS = 60;
-    private static final String READ_HOME = "printf %s \"$HOME\"";
-    private static final String READ_SETTINGS =
-        "if [ -e \"$HOME/.claude/settings.json\" ]; then cat \"$HOME/.claude/settings.json\"; fi";
-    private static final String WRITE_KEY = "umask 077 && mkdir -p \"$HOME/.orchard/claude-code\""
-        + " && chmod 700 \"$HOME/.orchard/claude-code\" && rm -f \"$HOME/.orchard/claude-code/api-key\""
-        + " && cat > \"$HOME/.orchard/claude-code/api-key\" && chmod 600 \"$HOME/.orchard/claude-code/api-key\"";
-    private static final String WRITE_SETTINGS = "mkdir -p \"$HOME/.claude\""
-        + " && cat > \"$HOME/.claude/settings.json.orchard-tmp\""
-        + " && cat \"$HOME/.claude/settings.json.orchard-tmp\" > \"$HOME/.claude/settings.json\""
-        + " && rm -f \"$HOME/.claude/settings.json.orchard-tmp\"";
-    private static final String REMOVE_KEY = "rm -f \"$HOME/.orchard/claude-code/api-key\"";
     private static final JsonMapper MAPPER = JsonMapper.builder()
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
         .build();
@@ -123,10 +106,10 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
     }
 
     private void requireInteractiveMode(Bee bee, BeeSpec spec) {
-        String mode = spec.configOverrides().get(CONFIG_KEY_MODE);
-        if (mode != null && !MODE_INTERACTIVE.equalsIgnoreCase(mode.strip())) {
-            throw new BeeProvisioningException("Claude Code bee " + bee.id() + " supports only mode '"
-                + MODE_INTERACTIVE + "', got '" + mode + "'");
+        String mode = spec.configOverrides().get("mode");
+        if (mode != null && !"interactive".equalsIgnoreCase(mode.strip())) {
+            throw new BeeProvisioningException("Claude Code bee " + bee.id()
+                + " supports only mode 'interactive', got '" + mode + "'");
         }
     }
 
@@ -149,8 +132,9 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
                 version == null ? "" : ", requested version not enforced");
             return;
         }
-        String command = "curl -fsSL " + INSTALL_SCRIPT_URL + " -o " + INSTALL_SCRIPT_PATH
-            + " && bash " + INSTALL_SCRIPT_PATH + (version == null ? "" : " " + ShellQuote.quote(version));
+        String script = "/tmp/claude-code-install.sh";
+        String command = "curl -fsSL https://claude.ai/install.sh -o " + script
+            + " && bash " + script + (version == null ? "" : " " + ShellQuote.quote(version));
         runner.execute(command, INSTALL_TIMEOUT_SECONDS);
         if (tryResolve(runner) == null) {
             throw new BeeProvisioningException("Claude Code install finished for bee " + bee.id()
@@ -160,29 +144,35 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
 
     private void deliverApiKey(Bee bee, BeeSpec spec, CommandRunner runner)
             throws IOException, InterruptedException {
-        String configured = spec.configOverrides().get(CONFIG_KEY_API_KEY);
+        String configured = spec.configOverrides().get("ANTHROPIC_API_KEY");
         String key = configured == null ? "" : configured.strip();
         if (key.isEmpty()) {
             return;
         }
-        String homeOutput = runner.execute(READ_HOME);
+        String homeOutput = runner.execute("printf %s \"$HOME\"");
         if (homeOutput == null || homeOutput.isBlank()) {
             throw new BeeProvisioningException("Could not determine the home directory for bee " + bee.id());
         }
         String home = homeOutput.strip();
-        ObjectNode settings = parseSettings(bee, runner.execute(READ_SETTINGS));
+        ObjectNode settings = parseSettings(bee, runner.execute("if [ -e " + dq(SETTINGS_FILE) + " ]; then cat " + dq(SETTINGS_FILE) + "; fi"));
 
-        String helper = "cat " + ShellQuote.quote(home + KEY_FILE_RELATIVE);
-        JsonNode previous = settings.get(API_KEY_HELPER);
+        String helper = "cat " + ShellQuote.quote(KEY_FILE.replace("$HOME", home));
+        JsonNode previous = settings.get("apiKeyHelper");
         if (previous != null && !helper.equals(previous.asText())) {
-            log.info("Replacing apiKeyHelper in {} for bee {}", SETTINGS_DISPLAY_PATH, bee.id());
+            log.info("Replacing apiKeyHelper in {} for bee {}", SETTINGS_FILE, bee.id());
         }
-        settings.put(API_KEY_HELPER, helper);
+        settings.put("apiKeyHelper", helper);
 
         try {
-            writeWithStdin(bee, runner, WRITE_KEY, key.getBytes(StandardCharsets.UTF_8));
+            String writeKey = "umask 077 && mkdir -p " + dq(KEY_DIR) + " && chmod 700 " + dq(KEY_DIR)
+                + " && rm -f " + dq(KEY_FILE) + " && cat > " + dq(KEY_FILE) + " && chmod 600 " + dq(KEY_FILE);
+            writeWithStdin(bee, runner, writeKey, key.getBytes(StandardCharsets.UTF_8));
+
+            String temp = dq(SETTINGS_FILE + ".orchard-tmp");
+            String writeSettings = "mkdir -p \"$HOME/.claude\" && cat > " + temp
+                + " && cat " + temp + " > " + dq(SETTINGS_FILE) + " && rm -f " + temp;
             byte[] settingsBytes = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(settings);
-            writeWithStdin(bee, runner, WRITE_SETTINGS, settingsBytes);
+            writeWithStdin(bee, runner, writeSettings, settingsBytes);
         } catch (IOException | RuntimeException | InterruptedException e) {
             removeKeyFile(runner);
             throw e;
@@ -198,11 +188,11 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
             parsed = MAPPER.readTree(content);
         } catch (IOException e) {
             throw new BeeProvisioningException("Cannot merge the API key for bee " + bee.id() + ": "
-                + SETTINGS_DISPLAY_PATH + " is not valid JSON");
+                + SETTINGS_FILE + " is not valid JSON");
         }
         if (parsed == null || !parsed.isObject()) {
             throw new BeeProvisioningException("Cannot merge the API key for bee " + bee.id() + ": "
-                + SETTINGS_DISPLAY_PATH + " is not a JSON object");
+                + SETTINGS_FILE + " is not a JSON object");
         }
         return (ObjectNode) parsed;
     }
@@ -219,12 +209,16 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
 
     private void removeKeyFile(CommandRunner runner) {
         try {
-            runner.execute(REMOVE_KEY);
+            runner.execute("rm -f " + dq(KEY_FILE));
         } catch (IOException | RuntimeException e) {
             log.warn("Could not remove the Claude Code API key file after a failed write");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    private static String dq(String path) {
+        return "\"" + path + "\"";
     }
 
     private String tryResolve(CommandRunner runner) throws InterruptedException {
@@ -247,7 +241,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
 
     private boolean isResponsive(CommandRunner runner, String binary) {
         try {
-            runner.execute(ShellQuote.quote(binary) + " --version", VERSION_PROBE_TIMEOUT_SECONDS);
+            runner.execute(ShellQuote.quote(binary) + " --version", 5);
             return true;
         } catch (IOException e) {
             return false;
