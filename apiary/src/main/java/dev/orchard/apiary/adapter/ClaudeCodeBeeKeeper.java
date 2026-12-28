@@ -59,7 +59,9 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         + " && cat \"$HOME/.claude/settings.json.orchard-tmp\" > \"$HOME/.claude/settings.json\""
         + " && rm -f \"$HOME/.claude/settings.json.orchard-tmp\"";
     private static final String REMOVE_KEY = "rm -f \"$HOME/.orchard/claude-code/api-key\"";
-    private static final JsonMapper MAPPER = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    private static final JsonMapper MAPPER = JsonMapper.builder()
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .build();
 
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -181,13 +183,9 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
             writeWithStdin(bee, runner, WRITE_KEY, key.getBytes(StandardCharsets.UTF_8));
             byte[] settingsBytes = MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(settings);
             writeWithStdin(bee, runner, WRITE_SETTINGS, settingsBytes);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | InterruptedException e) {
             removeKeyFile(runner);
             throw e;
-        } catch (InterruptedException e) {
-            removeKeyFile(runner);
-            Thread.currentThread().interrupt();
-            throw new BeeProvisioningException("Interrupted while installing Claude Code for bee " + bee.id(), e);
         }
     }
 
