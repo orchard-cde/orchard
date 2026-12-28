@@ -30,6 +30,12 @@ class RegisteredClientRepositoryConfigTest {
                     props.setClientId("orchard-gateway");
                     props.setClientSecret("dev-secret");
                     return props;
+                })
+                .withBean(FenceTrellisClientProperties.class, () -> {
+                    FenceTrellisClientProperties props = new FenceTrellisClientProperties();
+                    props.setClientId("orchard-trellis");
+                    props.setClientSecret("trellis-secret");
+                    return props;
                 });
     }
 
@@ -103,6 +109,20 @@ class RegisteredClientRepositoryConfigTest {
             assertThat(client.getClientSecret()).startsWith("{noop}");
             assertThat(client.getClientSecret()).endsWith("dev-secret");
             assertThat(client.getScopes()).contains("gateway");
+        });
+    }
+
+    @Test
+    void orchardTrellisIsRegisteredForAcornSecrets() {
+        contextRunner.run(context -> {
+            RegisteredClientRepository repo = context.getBean(RegisteredClientRepository.class);
+            RegisteredClient client = repo.findByClientId("orchard-trellis");
+
+            assertThat(client).isNotNull();
+            assertThat(client.getClientAuthenticationMethods()).contains(ClientAuthenticationMethod.CLIENT_SECRET_BASIC);
+            assertThat(client.getAuthorizationGrantTypes()).contains(AuthorizationGrantType.CLIENT_CREDENTIALS);
+            assertThat(client.getClientSecret()).isEqualTo("{noop}trellis-secret");
+            assertThat(client.getScopes()).containsExactly("acorn");
         });
     }
 }

@@ -20,7 +20,8 @@ public class RegisteredClientRepositoryConfig {
     @Bean
     RegisteredClientRepository registeredClientRepository(
             FenceClientProperties clientProperties,
-            FenceGatewayClientProperties gatewayClientProperties) {
+            FenceGatewayClientProperties gatewayClientProperties,
+            FenceTrellisClientProperties trellisClientProperties) {
 
         // trowel-cli is always public: a CLI can't safely hold a secret. orchard-ui is
         // confidential when a client secret is configured and public when it is blank.
@@ -77,7 +78,20 @@ public class RegisteredClientRepositoryConfig {
                         .build())
                 .build();
 
-        return new InMemoryRegisteredClientRepository(trowelCli, orchardUi, orchardGateway);
+        // Trellis authenticates as its own client_credentials client to issue and
+        // revoke per-grove acorn secrets. Only it has SCOPE_acorn.
+        RegisteredClient orchardTrellis = RegisteredClient.withId(UUID.randomUUID().toString())
+                .clientId(trellisClientProperties.getClientId())
+                .clientAuthenticationMethod(ClientAuthenticationMethod.CLIENT_SECRET_BASIC)
+                .clientSecret("{noop}" + trellisClientProperties.getClientSecret())
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .scope("acorn")
+                .clientSettings(ClientSettings.builder()
+                        .requireAuthorizationConsent(false)
+                        .build())
+                .build();
+
+        return new InMemoryRegisteredClientRepository(trowelCli, orchardUi, orchardGateway, orchardTrellis);
     }
 
     private static TokenSettings rotatingRefreshTokens() {
