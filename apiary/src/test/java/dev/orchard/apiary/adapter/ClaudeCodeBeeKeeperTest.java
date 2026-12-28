@@ -8,13 +8,23 @@ import dev.orchard.core.model.BeeType;
 import dev.orchard.vine.CommandRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.orchard.vine.ShellQuote;
+
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -36,6 +46,21 @@ class ClaudeCodeBeeKeeperTest {
     private static final String INSTALL_COMMAND =
         "curl -fsSL https://claude.ai/install.sh -o /tmp/claude-code-install.sh"
             + " && bash /tmp/claude-code-install.sh";
+
+    private static final String KEY = "sk-ant-api03-test-key";
+    private static final String HOME = "/home/dev";
+    private static final String HOME_READ = "printf %s \"$HOME\"";
+    private static final String SETTINGS_READ =
+        "if [ -e \"$HOME/.claude/settings.json\" ]; then cat \"$HOME/.claude/settings.json\"; fi";
+    private static final String KEY_WRITE = "umask 077 && mkdir -p \"$HOME/.orchard/claude-code\""
+        + " && chmod 700 \"$HOME/.orchard/claude-code\" && rm -f \"$HOME/.orchard/claude-code/api-key\""
+        + " && cat > \"$HOME/.orchard/claude-code/api-key\" && chmod 600 \"$HOME/.orchard/claude-code/api-key\"";
+    private static final String SETTINGS_WRITE = "mkdir -p \"$HOME/.claude\""
+        + " && cat > \"$HOME/.claude/settings.json.orchard-tmp\""
+        + " && cat \"$HOME/.claude/settings.json.orchard-tmp\" > \"$HOME/.claude/settings.json\""
+        + " && rm -f \"$HOME/.claude/settings.json.orchard-tmp\"";
+    private static final String REMOVE_KEY = "rm -f \"$HOME/.orchard/claude-code/api-key\"";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Mock private CommandRunner runner;
 
@@ -213,6 +238,255 @@ class ClaudeCodeBeeKeeperTest {
         assertThat(mockingDetails(runner).getInvocations())
             .extracting(invocation -> (String) invocation.getArgument(0))
             .noneMatch(command -> command.contains(".orchard") || command.contains("settings.json"));
+        verify(runner, never()).execute(any(), any(byte[].class), anyLong());
+    }
+
+    private Bee beeWithKey(String key) {
+        return bee(null, Map.of("ANTHROPIC_API_KEY", key));
+    }
+
+    private void stubHome(String home) throws Exception {
+        when(runner.execute(HOME_READ)).thenReturn(home);
+    }
+
+    private void stubSettings(String content) throws Exception {
+        when(runner.execute(SETTINGS_READ)).thenReturn(content);
+    }
+
+    private void stubKeyWriteOk() throws Exception {
+        when(runner.execute(eq(KEY_WRITE), any(byte[].class), eq(60L))).thenReturn("");
+    }
+
+    private List<String> capturedCommands() {
+        return mockingDetails(runner).getInvocations().stream()
+            .map(invocation -> (String) invocation.getArgument(0))
+            .toList();
+    }
+
+    private List<byte[]> capturedStdins() {
+        List<byte[]> stdins = new ArrayList<>();
+        mockingDetails(runner).getInvocations().forEach(invocation -> {
+            if (invocation.getArguments().length == 3 && invocation.getArgument(1) instanceof byte[] bytes) {
+                stdins.add(bytes);
+            }
+        });
+        return stdins;
+    }
+
+    private String commandForStdin(int index) {
+        return mockingDetails(runner).getInvocations().stream()
+            .filter(invocation -> invocation.getArguments().length == 3
+                && invocation.getArgument(1) instanceof byte[])
+            .map(invocation -> (String) invocation.getArgument(0))
+            .toList().get(index);
+    }
+
+    private BeeProvisioningException provisioningFailure(Bee bee) {
+        Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(() -> install(bee));
+        assertThat(thrown).isInstanceOf(CompletionException.class);
+        assertThat(thrown.getCause()).isInstanceOf(BeeProvisioningException.class);
+        return (BeeProvisioningException) thrown.getCause();
+    }
+
+    private void assertNoMessageContains(Throwable thrown, String secret) {
+        for (Throwable t = thrown; t != null; t = t.getCause()) {
+            assertThat(String.valueOf(t.getMessage())).doesNotContain(secret);
+        }
+    }
+
+    private static JsonNode parse(byte[] json) throws IOException {
+        return MAPPER.readTree(json);
+    }
+
+    @Test
+    void install_withKey_keyOnlyOnStdin() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("");
+
+        install(beeWithKey(KEY));
+
+        assertThat(capturedCommands()).noneMatch(command -> command.contains(KEY));
+        assertThat(capturedStdins()).filteredOn(stdin -> java.util.Arrays.equals(stdin, KEY.getBytes(StandardCharsets.UTF_8)))
+            .hasSize(1);
+        int keyIndex = capturedStdins().stream()
+            .map(stdin -> java.util.Arrays.equals(stdin, KEY.getBytes(StandardCharsets.UTF_8)))
+            .toList().indexOf(true);
+        assertThat(commandForStdin(keyIndex)).isEqualTo(KEY_WRITE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"home", "settingsRead", "keyWrite", "settingsWrite"})
+    void install_withKey_failuresNeverLeakKey(String failingStep) throws Exception {
+        stubBinaryPresent();
+        IOException boom = new IOException("boom");
+        switch (failingStep) {
+            case "home" -> when(runner.execute(HOME_READ)).thenThrow(boom);
+            case "settingsRead" -> {
+                stubHome(HOME);
+                when(runner.execute(SETTINGS_READ)).thenThrow(boom);
+            }
+            case "keyWrite" -> {
+                stubHome(HOME);
+                stubSettings("");
+                when(runner.execute(eq(KEY_WRITE), any(byte[].class), eq(60L))).thenThrow(boom);
+            }
+            default -> {
+                stubHome(HOME);
+                stubSettings("");
+                stubKeyWriteOk();
+                when(runner.execute(eq(SETTINGS_WRITE), any(byte[].class), eq(60L))).thenThrow(boom);
+            }
+        }
+
+        BeeProvisioningException failure = provisioningFailure(beeWithKey(KEY));
+
+        assertNoMessageContains(failure, KEY);
+    }
+
+    @Test
+    void install_withKey_mergesExistingSettings() throws Exception {
+        String existing = "{\"permissions\":{\"allow\":[\"Bash(ls)\"]},\"env\":{\"X\":\"1\"},"
+            + "\"apiKeyHelper\":\"/opt/old-helper.sh\"}";
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings(existing);
+
+        install(beeWithKey(KEY));
+
+        byte[] written = capturedStdins().get(1);
+        JsonNode merged = parse(written);
+        JsonNode original = MAPPER.readTree(existing);
+        assertThat(merged.get("permissions")).isEqualTo(original.get("permissions"));
+        assertThat(merged.get("env")).isEqualTo(original.get("env"));
+        assertThat(merged.get("apiKeyHelper").asText())
+            .isEqualTo("cat '/home/dev/.orchard/claude-code/api-key'");
+        assertThat(new String(written, StandardCharsets.UTF_8)).doesNotContain("/opt/old-helper.sh");
+        assertThat(commandForStdin(1)).isEqualTo(SETTINGS_WRITE).doesNotContain("mv ");
+    }
+
+    @Test
+    void install_withKey_settingsReadFails_writesNothing() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        when(runner.execute(SETTINGS_READ)).thenThrow(new IOException("denied"));
+
+        provisioningFailure(beeWithKey(KEY));
+
+        verify(runner, never()).execute(any(), any(byte[].class), anyLong());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not json", "[1]"})
+    void install_withKey_unparseableSettings_writesNothing(String content) throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings(content);
+
+        BeeProvisioningException failure = provisioningFailure(beeWithKey(KEY));
+
+        assertThat(failure.getMessage()).contains("settings.json").doesNotContain(content);
+        assertNoMessageContains(failure, content);
+        verify(runner, never()).execute(any(), any(byte[].class), anyLong());
+    }
+
+    @Test
+    void install_withKey_settingsWriteFails_removesKey() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("");
+        stubKeyWriteOk();
+        when(runner.execute(eq(SETTINGS_WRITE), any(byte[].class), eq(60L))).thenThrow(new IOException("disk"));
+
+        BeeProvisioningException failure = provisioningFailure(beeWithKey(KEY));
+
+        assertThat(failure.getCause()).hasMessage("disk");
+        verify(runner).execute(REMOVE_KEY);
+    }
+
+    @Test
+    void install_withKey_settingsWriteFailsAndCleanupFails_keepsOriginalFailure() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("");
+        stubKeyWriteOk();
+        when(runner.execute(eq(SETTINGS_WRITE), any(byte[].class), eq(60L))).thenThrow(new IOException("disk"));
+        when(runner.execute(REMOVE_KEY)).thenThrow(new IOException("rm failed"));
+
+        BeeProvisioningException failure = provisioningFailure(beeWithKey(KEY));
+
+        assertThat(failure.getCause()).hasMessage("disk");
+    }
+
+    @Test
+    void install_withKey_stripsWhitespace() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("");
+
+        install(beeWithKey(" sk-ant-x\n"));
+
+        assertThat(capturedStdins().get(0)).isEqualTo("sk-ant-x".getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void install_withBlankKey_behavesAsNoKey() throws Exception {
+        stubBinaryPresent();
+
+        install(beeWithKey("   "));
+
+        assertThat(capturedCommands())
+            .noneMatch(command -> command.contains(".orchard") || command.contains("settings.json"));
+        verify(runner, never()).execute(any(), any(byte[].class), anyLong());
+    }
+
+    @Test
+    void install_withKey_quotesAwkwardHome() throws Exception {
+        stubBinaryPresent();
+        stubHome("/home/o'brien dev");
+        stubSettings("");
+
+        install(beeWithKey(KEY));
+
+        assertThat(parse(capturedStdins().get(1)).get("apiKeyHelper").asText())
+            .isEqualTo("cat " + ShellQuote.quote("/home/o'brien dev/.orchard/claude-code/api-key"));
+    }
+
+    @Test
+    void install_withKey_whitespaceOnlySettings_startsEmpty() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("  \n");
+
+        install(beeWithKey(KEY));
+
+        JsonNode written = parse(capturedStdins().get(1));
+        assertThat(written.size()).isEqualTo(1);
+        assertThat(written.has("apiKeyHelper")).isTrue();
+    }
+
+    @Test
+    void install_withKey_runnerCannotFeedStdin_fails() throws Exception {
+        stubBinaryPresent();
+        stubHome(HOME);
+        stubSettings("");
+        when(runner.execute(eq(KEY_WRITE), any(byte[].class), eq(60L)))
+            .thenThrow(new UnsupportedOperationException("no stdin"));
+
+        BeeProvisioningException failure = provisioningFailure(beeWithKey(KEY));
+
+        assertNoMessageContains(failure, KEY);
+        assertThat(capturedCommands()).noneMatch(command -> command.contains(KEY));
+        assertThat(capturedCommands()).doesNotContain(SETTINGS_WRITE);
+    }
+
+    @Test
+    void install_withKey_emptyHome_fails() throws Exception {
+        stubBinaryPresent();
+        stubHome("");
+
+        provisioningFailure(beeWithKey(KEY));
+
         verify(runner, never()).execute(any(), any(byte[].class), anyLong());
     }
 

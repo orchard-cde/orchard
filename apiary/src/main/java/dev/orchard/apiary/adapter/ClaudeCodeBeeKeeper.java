@@ -1,5 +1,8 @@
 package dev.orchard.apiary.adapter;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.orchard.apiary.BeeKeeper;
 import dev.orchard.apiary.BeeProvisioningException;
 import dev.orchard.core.model.Bee;
@@ -12,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -38,6 +42,23 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         Pattern.compile("^(stable|latest|[0-9]+\\.[0-9]+\\.[0-9]+(-\\S+)?)$");
     private static final String CONFIG_KEY_MODE = "mode";
     private static final String MODE_INTERACTIVE = "interactive";
+    private static final String CONFIG_KEY_API_KEY = "ANTHROPIC_API_KEY";
+    private static final String API_KEY_HELPER = "apiKeyHelper";
+    private static final String SETTINGS_DISPLAY_PATH = "~/.claude/settings.json";
+    private static final String KEY_FILE_RELATIVE = "/.orchard/claude-code/api-key";
+    private static final long CONFIG_WRITE_TIMEOUT_SECONDS = 60;
+    private static final String READ_HOME = "printf %s \"$HOME\"";
+    private static final String READ_SETTINGS =
+        "if [ -e \"$HOME/.claude/settings.json\" ]; then cat \"$HOME/.claude/settings.json\"; fi";
+    private static final String WRITE_KEY = "umask 077 && mkdir -p \"$HOME/.orchard/claude-code\""
+        + " && chmod 700 \"$HOME/.orchard/claude-code\" && rm -f \"$HOME/.orchard/claude-code/api-key\""
+        + " && cat > \"$HOME/.orchard/claude-code/api-key\" && chmod 600 \"$HOME/.orchard/claude-code/api-key\"";
+    private static final String WRITE_SETTINGS = "mkdir -p \"$HOME/.claude\""
+        + " && cat > \"$HOME/.claude/settings.json.orchard-tmp\""
+        + " && cat \"$HOME/.claude/settings.json.orchard-tmp\" > \"$HOME/.claude/settings.json\""
+        + " && rm -f \"$HOME/.claude/settings.json.orchard-tmp\"";
+    private static final String REMOVE_KEY = "rm -f \"$HOME/.orchard/claude-code/api-key\"";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
@@ -54,6 +75,7 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
                 requireInteractiveMode(bee, spec);
                 String version = requireValidVersion(bee, spec);
                 ensureBinaryInstalled(bee, runner, version);
+                deliverApiKey(bee, spec, runner);
                 return bee;
             } catch (IOException e) {
                 throw new BeeProvisioningException("Failed to install Claude Code for bee " + bee.id(), e);
@@ -130,6 +152,75 @@ public class ClaudeCodeBeeKeeper implements BeeKeeper {
         if (tryResolve(runner) == null) {
             throw new BeeProvisioningException("Claude Code install finished for bee " + bee.id()
                 + " but no claude binary was found on PATH or at ~/.local/bin/claude");
+        }
+    }
+
+    private void deliverApiKey(Bee bee, BeeSpec spec, CommandRunner runner)
+            throws IOException, InterruptedException {
+        String configured = spec.configOverrides().get(CONFIG_KEY_API_KEY);
+        String key = configured == null ? "" : configured.strip();
+        if (key.isEmpty()) {
+            return;
+        }
+        String homeOutput = runner.execute(READ_HOME);
+        if (homeOutput == null || homeOutput.isBlank()) {
+            throw new BeeProvisioningException("Could not determine the home directory for bee " + bee.id());
+        }
+        String home = homeOutput;
+        ObjectNode settings = parseSettings(bee, runner.execute(READ_SETTINGS));
+
+        writeWithStdin(bee, runner, WRITE_KEY, key.getBytes(StandardCharsets.UTF_8));
+
+        String helper = "cat " + ShellQuote.quote(home + KEY_FILE_RELATIVE);
+        JsonNode previous = settings.get(API_KEY_HELPER);
+        if (previous != null && !helper.equals(previous.asText())) {
+            log.info("Replacing apiKeyHelper in {} for bee {}", SETTINGS_DISPLAY_PATH, bee.id());
+        }
+        settings.put(API_KEY_HELPER, helper);
+
+        try {
+            writeWithStdin(bee, runner, WRITE_SETTINGS, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(settings));
+        } catch (IOException | RuntimeException e) {
+            removeKeyFile(runner);
+            throw e;
+        }
+    }
+
+    private ObjectNode parseSettings(Bee bee, String content) {
+        if (content == null || content.isBlank()) {
+            return MAPPER.createObjectNode();
+        }
+        JsonNode parsed;
+        try {
+            parsed = MAPPER.readTree(content);
+        } catch (IOException e) {
+            throw new BeeProvisioningException("Cannot merge the API key for bee " + bee.id() + ": "
+                + SETTINGS_DISPLAY_PATH + " is not valid JSON");
+        }
+        if (parsed == null || !parsed.isObject()) {
+            throw new BeeProvisioningException("Cannot merge the API key for bee " + bee.id() + ": "
+                + SETTINGS_DISPLAY_PATH + " is not a JSON object");
+        }
+        return (ObjectNode) parsed;
+    }
+
+    private void writeWithStdin(Bee bee, CommandRunner runner, String command, byte[] stdin)
+            throws IOException, InterruptedException {
+        try {
+            runner.execute(command, stdin, CONFIG_WRITE_TIMEOUT_SECONDS);
+        } catch (UnsupportedOperationException e) {
+            throw new BeeProvisioningException("The command runner for bee " + bee.id()
+                + " cannot feed stdin, so the Anthropic API key cannot be delivered", e);
+        }
+    }
+
+    private void removeKeyFile(CommandRunner runner) {
+        try {
+            runner.execute(REMOVE_KEY);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not remove the Claude Code API key file after a failed settings write");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
