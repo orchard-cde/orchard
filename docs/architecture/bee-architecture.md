@@ -351,7 +351,7 @@ graph LR
         subgraph VM[VM plot]
             direction TB
             WS["/workspace (shared)"]
-            B1[Bee: Claude Code<br/>BUZZING]
+            B1[Bee: Claude Code<br/>HIBERNATING]
             B2[Bee: Gemini<br/>POLLINATING]
             B3[Bee: Custom/Aider<br/>BUZZING]
         end

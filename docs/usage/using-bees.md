@@ -26,17 +26,23 @@ Authentication, highest precedence first:
 
 To deliver a key, send it in `configOverrides` of the attach request. The trowel CLI cannot send `configOverrides`, so this works over the REST API only; trowel support is tracked in [#423](https://github.com/orchard-cde/orchard/issues/423).
 
+Keep the key off the command line: write the body to a file readable only by you, send it from the file, then remove it. `<token>` is the bearer token trowel sends to the server.
+
 ```bash
-curl -X POST "$ORCHARD_URL/api/groves/<grove-id>/bees" \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"beeType": "CLAUDE_CODE", "configOverrides": {"ANTHROPIC_API_KEY": "<key>"}}'
+(umask 077; printf '%s' '{"beeType": "CLAUDE_CODE", "configOverrides": {"ANTHROPIC_API_KEY": "<key>"}}' > claude-bee.json)
+curl -X POST "$ORCHARD_SERVER_URL/api/groves/<grove-id>/bees" \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  --data-binary @claude-bee.json
+rm claude-bee.json
 ```
 
-The key is written to `~/.orchard/claude-code/api-key` (mode `600`) and referenced by `apiKeyHelper` in `~/.claude/settings.json`; other settings in that file are kept, and an existing `apiKeyHelper` is replaced. Both stay in the grove until it is cleared. `smoke` does not remove them. Without a key, sign in with `/login`.
+The key is written to `~/.orchard/claude-code/api-key` (mode `600`) and referenced by `apiKeyHelper` in `~/.claude/settings.json`; other settings in that file are kept, and an existing `apiKeyHelper` is replaced. Both stay in the grove until it is cleared. `smoke` does not remove them. Without a key, sign in with `/login`. To go back to `/login`, remove `apiKeyHelper` from `~/.claude/settings.json` and delete `~/.orchard/claude-code/api-key`.
+
+A wrong key looks like a hang: with a wrong key, `claude -p` was observed to retry for about 3.5 minutes with no output before failing. To replace a key, attach a new Claude Code bee with the corrected key; the install overwrites the key file even when `claude` is already installed.
 
 `configOverrides.mode` may be omitted or `interactive`; any other value fails the install.
 
-The adapter installs wherever the grove's vine lands: inside the devcontainer for container and pod groves, on the VM itself for VM groves, as the OpenCode bee does. Only the container provider has been checked.
+The adapter installs wherever the grove's vine lands: inside the devcontainer for container and pod groves, on the VM itself for VM groves, as the OpenCode bee does. None of the grove providers has been exercised end to end; the install and key-delivery commands were run by hand in a plain devcontainer base image.
 
 Set `orchard.apiary.claude-code.enabled=false` to turn the type off; it defaults to on.
 
@@ -59,7 +65,7 @@ trowel bee list
 | `trowel bee -g <grove> install <type> [-v <version>]` | `add` | Install a bee into the grove. `-v` sets a version string such as `latest` or `1.2.3` |
 | `trowel bee -g <grove> list` | `ls` | List the grove's bees with state and hatch time |
 | `trowel bee -g <grove> show <bee-id>` | | Print one bee's ID, type, state, process ID and timestamps |
-| `trowel bee -g <grove> wake <bee-id>` | | Wake a hibernating bee |
+| `trowel bee -g <grove> wake <bee-id>` | | Wake a hibernating bee (does nothing for `claude-code`; see [Claude Code](#claude-code)) |
 | `trowel bee -g <grove> smoke <bee-id>` | | Shut a bee down. Moves it to `SMOKED` |
 | `trowel bee -g <grove> status` | | Swarm summary: total bees and a count per state |
 
@@ -92,4 +98,4 @@ Transitions follow the domain rules in `BeeState.canTransitionTo`:
 - `BUZZING` ⇄ `POLLINATING`, and either can drop to `HIBERNATING`
 - Any state → `SMOKED`; `SMOKED` is terminal, so a smoked bee cannot be woken. Install a new bee instead.
 
-`wake` corresponds to `HIBERNATING` → `BUZZING` and `smoke` to any state → `SMOKED`. For how the server drives these transitions, see [Bee Architecture](../architecture/bee-architecture.md).
+`wake` corresponds to `HIBERNATING` → `BUZZING` (it does nothing for a `claude-code` bee; see [Claude Code](#claude-code)) and `smoke` to any state → `SMOKED`. For how the server drives these transitions, see [Bee Architecture](../architecture/bee-architecture.md).
