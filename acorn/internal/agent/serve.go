@@ -225,6 +225,14 @@ func (s *session) handleOpen(f protocol.Frame, id uint32, request protocol.Messa
 			return s.openErr(id, protocol.CodeProtocol, err.Error())
 		}
 		st = newExecStream(id, r.Command, s.out.writeFrame)
+	case *protocol.OpenSftp:
+		st = newSftpStream(id, s.out.writeFrame)
+	case *protocol.OpenTcp:
+		tcp, err := newTcpStream(id, r, s.out.writeFrame)
+		if err != nil {
+			return s.openErr(id, protocol.CodeUnsupported, err.Error())
+		}
+		st = tcp
 	default:
 		return s.openErr(id, protocol.CodeUnsupported, "stream type not implemented")
 	}
@@ -321,13 +329,12 @@ func (s *session) dispatchData(f protocol.Frame, e *streamEntry) error {
 	return nil
 }
 
-// dispatchWindow handles inbound WINDOW frames: grant outbound budget.
+// dispatchWindow handles inbound WINDOW frames: grant outbound budget to the stream.
 func (s *session) dispatchWindow(f protocol.Frame, e *streamEntry) error {
-	var w protocol.Window
-	if err := protocol.Unmarshal(f.Payload, &w); err != nil {
+	if err := e.s.Control(f); err != nil {
 		return s.abort(protocol.CodeProtocol, err)
 	}
-	return e.f.Grant(w.Budget)
+	return nil
 }
 
 // register adds a stream to the session's table.

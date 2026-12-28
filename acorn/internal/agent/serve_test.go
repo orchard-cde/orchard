@@ -142,20 +142,20 @@ func TestServeRejectsBadHandshake(t *testing.T) {
 func TestServeRefusesStreamsItCannotHandle(t *testing.T) {
 	out, err := serve(t, wire(t,
 		hello(t),
-		frame(t, 5, &protocol.OpenSftp{}),
-		frame(t, 7, &protocol.OpenTcp{Host: "localhost", Port: 80}),
-		protocol.NewFrame(protocol.TypeOpenTcp, 9, []byte{1}),
-		frame(t, 11, &protocol.OpenSftp{}),
+		frame(t, 1, &protocol.OpenShell{Term: "xterm"}),
+		frame(t, 3, &protocol.OpenExec{Command: ""}),
+		protocol.NewFrame(protocol.TypeOpenShell, 5, []byte{1}),
+		protocol.NewFrame(protocol.TypeOpenExec, 7, []byte{1}),
+		protocol.NewFrame(protocol.TypeOpenSftp, 9, []byte{1}),
+		protocol.NewFrame(protocol.TypeOpenTcp, 11, []byte{1}),
 	))
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
-	wantIDs := []uint32{5, 7, 9, 11}
+	wantIDs := []uint32{1, 3, 5, 7, 9, 11}
 	wantCodes := []uint32{
-		protocol.CodeUnsupported,
-		protocol.CodeUnsupported,
-		protocol.CodeProtocol,
-		protocol.CodeUnsupported,
+		protocol.CodeProtocol, protocol.CodeProtocol, protocol.CodeProtocol,
+		protocol.CodeProtocol, protocol.CodeProtocol, protocol.CodeProtocol,
 	}
 	if len(out) != 1+len(wantIDs) {
 		t.Fatalf("got %d frames, want %d", len(out), 1+len(wantIDs))
@@ -170,7 +170,9 @@ func TestServeRefusesStreamsItCannotHandle(t *testing.T) {
 }
 
 func TestServeEndsSessionOnProtocolViolation(t *testing.T) {
-	open := func(id uint32) protocol.Frame { return frame(t, id, &protocol.OpenSftp{}) }
+	// An invalid OPEN_SHELL returns OPEN_ERR without registering a stream, but
+	// still advances lastStreamID like a real refused open.
+	open := func(id uint32) protocol.Frame { return frame(t, id, &protocol.OpenShell{Term: "xterm"}) }
 	cases := []struct {
 		name   string
 		frames []protocol.Frame
