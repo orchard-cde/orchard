@@ -204,7 +204,7 @@
     },
     {
       "name": "window_stream_19",
-      "description": "WINDOW on stream 19 returning 256 KiB of credit as a big-endian u32",
+      "description": "WINDOW on stream 19 returning 256 KiB of budget as a big-endian u32",
       "header": {
         "magic": "ORC1",
         "version": 1,

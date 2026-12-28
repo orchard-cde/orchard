@@ -204,12 +204,12 @@
     },
     {
       "name": "window",
-      "description": "WINDOW: credit u32",
+      "description": "WINDOW: budget u32",
       "type": "WINDOW",
       "type_code": 19,
       "payload_hex": "00040000",
       "fields": {
-        "credit": 262144
+        "budget": 262144
       },
       "valid": true,
       "error": null

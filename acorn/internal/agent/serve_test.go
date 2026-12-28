@@ -155,7 +155,7 @@ func TestServeRefusesStreamsItCannotHandle(t *testing.T) {
 		protocol.NewFrame(protocol.TypeCloseRead, 1, nil),
 		protocol.NewFrame(protocol.TypeClose, 1, nil),
 		frame(t, 1, &protocol.StreamErr{Code: 2}),
-		frame(t, 1, &protocol.Window{Credit: 1}),
+		frame(t, 1, &protocol.Window{Budget: 1}),
 		frame(t, 11, &protocol.OpenSftp{}),
 	))
 	if err != nil {
@@ -196,8 +196,8 @@ func TestServeEndsSessionOnProtocolViolation(t *testing.T) {
 		{"data_past_last_opened_stream", []protocol.Frame{open(1), protocol.NewFrame(protocol.TypeData, 3, nil)}, 1},
 		{"data_on_even_stream", []protocol.Frame{open(3), protocol.NewFrame(protocol.TypeData, 2, nil)}, 1},
 		{"close_on_never_opened_stream", []protocol.Frame{protocol.NewFrame(protocol.TypeClose, 1, nil)}, 0},
-		{"window_on_stream_0", []protocol.Frame{frame(t, 0, &protocol.Window{Credit: 1})}, 0},
-		{"window_on_never_opened_stream", []protocol.Frame{frame(t, 1, &protocol.Window{Credit: 1})}, 0},
+		{"window_on_stream_0", []protocol.Frame{frame(t, 0, &protocol.Window{Budget: 1})}, 0},
+		{"window_on_never_opened_stream", []protocol.Frame{frame(t, 1, &protocol.Window{Budget: 1})}, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

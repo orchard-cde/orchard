@@ -63,7 +63,7 @@ func TestInitialWindow(t *testing.T) {
 	}
 }
 
-func TestAcquireTakesAtMostTheAvailableCredit(t *testing.T) {
+func TestAcquireTakesAtMostTheAvailableBudget(t *testing.T) {
 	f := newFlow()
 	for _, tc := range []struct{ ask, want int }{{100, 100}, {window, window - 100}} {
 		if got := await(t, acquireAsync(context.Background(), f, tc.ask)); got.n != tc.want || got.err != nil {
@@ -130,10 +130,10 @@ func TestGrantRejectsOverflow(t *testing.T) {
 	if err := f.Grant(math.MaxUint32 - window); err != nil {
 		t.Fatalf("Grant up to the u32 maximum: %v", err)
 	}
-	if err := f.Grant(1); !errors.Is(err, errCreditOverflow) {
-		t.Fatalf("Grant past the u32 maximum = %v, want %v", err, errCreditOverflow)
+	if err := f.Grant(1); !errors.Is(err, errBudgetOverflow) {
+		t.Fatalf("Grant past the u32 maximum = %v, want %v", err, errBudgetOverflow)
 	}
-	// The refused grant left the credit as it was.
+	// The refused grant left the budget as it was.
 	got := await(t, acquireAsync(context.Background(), f, math.MaxInt))
 	if uint64(got.n) != math.MaxUint32 || got.err != nil {
 		t.Fatalf("Acquire = %d, %v; want %d", got.n, got.err, uint64(math.MaxUint32))
@@ -171,7 +171,7 @@ func TestDirectionsAreIndependent(t *testing.T) {
 	f := newFlow()
 	drain(t, f)
 	if err := f.Received(window); err != nil {
-		t.Fatalf("Received with no send credit left: %v", err)
+		t.Fatalf("Received with no send budget left: %v", err)
 	}
 }
 
@@ -235,7 +235,7 @@ func awaitSend(t *testing.T, done <-chan error) error {
 }
 
 // Shell output is mostly short reads into a much larger buffer.
-func TestSendTakesCreditOnlyForTheBytesSent(t *testing.T) {
+func TestSendTakesBudgetOnlyForTheBytesSent(t *testing.T) {
 	f := newFlow()
 	var p pieces
 	buf := make([]byte, 32<<10)
@@ -248,11 +248,11 @@ func TestSendTakesCreditOnlyForTheBytesSent(t *testing.T) {
 	}
 	got := await(t, acquireAsync(context.Background(), f, window))
 	if want := window - 2*reads; got.n != want || got.err != nil {
-		t.Fatalf("credit left = %d, %v; want %d", got.n, got.err, want)
+		t.Fatalf("budget left = %d, %v; want %d", got.n, got.err, want)
 	}
 }
 
-func TestSendSplitsToTheCreditAndWaitsForMore(t *testing.T) {
+func TestSendSplitsToTheBudgetAndWaitsForMore(t *testing.T) {
 	f := newFlow()
 	drain(t, f)
 	if err := f.Grant(3); err != nil {
@@ -262,7 +262,7 @@ func TestSendSplitsToTheCreditAndWaitsForMore(t *testing.T) {
 	done := sendAsync(context.Background(), f, "abcdefgh", &p)
 	select {
 	case err := <-done:
-		t.Fatalf("Send = %v with 3 of 8 bytes of credit; want it to block", err)
+		t.Fatalf("Send = %v with 3 of 8 bytes of budget; want it to block", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	if got := p.list(); !slices.Equal(got, []string{"abc"}) {
@@ -290,7 +290,7 @@ func TestSendReturnsWhenCancelled(t *testing.T) {
 		t.Fatalf("Send = %v, want %v", err, context.Canceled)
 	}
 	if got := p.list(); len(got) != 0 {
-		t.Fatalf("emitted %q without credit", got)
+		t.Fatalf("emitted %q without budget", got)
 	}
 }
 

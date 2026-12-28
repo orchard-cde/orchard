@@ -28,7 +28,7 @@ const (
 	MaxMapEntries   = 1024
 
 	// InitialWindow is the payload bytes of DATA and STDERR either side may send
-	// on a stream before the receiver returns credit with WINDOW.
+	// on a stream before the receiver returns budget with WINDOW.
 	InitialWindow = 256 << 10
 )
 

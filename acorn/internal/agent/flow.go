@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	errCreditOverflow = errors.New("agent: flow-control credit overflows u32")
+	errBudgetOverflow = errors.New("agent: flow-control budget overflows u32")
 	errWindowExceeded = errors.New("agent: flow-control window exceeded")
 )
 
@@ -18,7 +18,7 @@ var (
 // Each direction starts with protocol.InitialWindow. It is safe for concurrent
 // use; an error from Grant or Received means the stream must be reset.
 //
-// Senders read first and take credit second: read a chunk from the source, then
+// Senders read first and take budget second: read a chunk from the source, then
 // pass the bytes read to Send, and read again only once it has returned.
 //
 //	n, err := source.Read(buf)
@@ -26,26 +26,26 @@ var (
 //		sendErr := f.Send(ctx, buf[:n], emit)
 //	}
 //
-// Credit cannot be handed back, so it must not be taken before the number of
+// Budget cannot be handed back, so it must not be taken before the number of
 // bytes is known: a short read would lose the rest for good, and a reader idle on
-// stdout would hold window that STDERR needs. Without credit a sender therefore
+// stdout would hold window that STDERR needs. Without budget a sender therefore
 // holds at most the one chunk it has read; keep buf well below the window, e.g.
 // 32 KiB.
 type flow struct {
 	mu sync.Mutex
-	// credit is what may still be sent.
-	credit uint32
-	// granted is closed and replaced whenever credit arrives.
+	// budget is what may still be sent.
+	budget uint32
+	// granted is closed and replaced whenever budget arrives.
 	granted chan struct{}
-	// unreturned is what the peer has sent and has not had credit back for.
+	// unreturned is what the peer has sent and has not had budget back for.
 	unreturned int
 }
 
 func newFlow() *flow {
-	return &flow{credit: protocol.InitialWindow, granted: make(chan struct{})}
+	return &flow{budget: protocol.InitialWindow, granted: make(chan struct{})}
 }
 
-// Acquire waits until there is send credit and takes up to n bytes of it,
+// Acquire waits until there is send budget and takes up to n bytes of it,
 // returning how many it took. It fails only when ctx is cancelled. n must count
 // bytes already in hand; Send does that.
 func (f *flow) Acquire(ctx context.Context, n int) (int, error) {
@@ -54,10 +54,10 @@ func (f *flow) Acquire(ctx context.Context, n int) (int, error) {
 			return 0, err
 		}
 		f.mu.Lock()
-		if f.credit > 0 {
+		if f.budget > 0 {
 			// uint64 holds any u32 even where int is 32 bits.
-			took := int(min(uint64(n), uint64(f.credit)))
-			f.credit -= uint32(took)
+			took := int(min(uint64(n), uint64(f.budget)))
+			f.budget -= uint32(took)
 			f.mu.Unlock()
 			return took, nil
 		}
@@ -71,8 +71,8 @@ func (f *flow) Acquire(ctx context.Context, n int) (int, error) {
 	}
 }
 
-// Send passes p to emit in as many pieces as the send credit requires, waiting
-// for credit between them. emit writes one DATA or STDERR frame and must not
+// Send passes p to emit in as many pieces as the send budget requires, waiting
+// for budget between them. emit writes one DATA or STDERR frame and must not
 // keep the slice. An error leaves the rest of p unsent.
 func (f *flow) Send(ctx context.Context, p []byte, emit func([]byte) error) error {
 	for len(p) > 0 {
@@ -88,14 +88,14 @@ func (f *flow) Send(ctx context.Context, p []byte, emit func([]byte) error) erro
 	return nil
 }
 
-// Grant adds the credit of a WINDOW frame from the peer.
+// Grant adds the budget of a WINDOW frame from the peer.
 func (f *flow) Grant(n uint32) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if n > math.MaxUint32-f.credit {
-		return errCreditOverflow
+	if n > math.MaxUint32-f.budget {
+		return errBudgetOverflow
 	}
-	f.credit += n
+	f.budget += n
 	close(f.granted)
 	f.granted = make(chan struct{})
 	return nil
