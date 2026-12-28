@@ -1031,6 +1031,49 @@ class BeeServiceTest {
         }
     }
 
+    @Test
+    void attachBee_cultivatorLaunchedKeeper_stopsAtHibernatingWithoutRelease() {
+        setupFlourishingGrove();
+        BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        when(keeper.launchedByCultivator()).thenReturn(true);
+        stubCommandRunner();
+        when(keeper.install(any(), any(), any(), any()))
+            .thenAnswer(inv -> CompletableFuture.completedFuture(inv.getArgument(0)));
+        BeeEntity stored = mock(BeeEntity.class);
+        when(stored.getGroveId()).thenReturn(groveId);
+        when(beeRepository.findById(any())).thenReturn(Optional.of(stored));
+
+        attachRunningCallbacks();
+
+        verify(stored, timeout(500)).setState(BeeState.HIBERNATING);
+        verify(stored, after(300).never()).setState(BeeState.BUZZING);
+        verify(keeper, never()).release(any(), any(), any());
+        ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, atLeastOnce()).publishEvent(events.capture());
+        assertThat(events.getAllValues()).filteredOn(BeeStateChangedEvent.class::isInstance)
+            .extracting(e -> ((BeeStateChangedEvent) e).newState())
+            .containsExactly(BeeState.HIBERNATING);
+    }
+
+    @Test
+    void wake_cultivatorLaunchedKeeper_returnsBeeUnchangedWithoutRelease() {
+        BeeEntity entity = mock(BeeEntity.class);
+        UUID beeId = UUID.randomUUID();
+        Bee bee = Bee.hatching(groveId, BeeSpec.of(BeeType.CLAUDE_CODE)).withState(BeeState.HIBERNATING);
+        when(beeRepository.findById(beeId)).thenReturn(Optional.of(entity));
+        when(entity.getGroveId()).thenReturn(groveId);
+        when(entity.toModel()).thenReturn(bee);
+        BeeKeeper keeper = setupRegisteredKeeper(BeeType.CLAUDE_CODE);
+        when(keeper.launchedByCultivator()).thenReturn(true);
+
+        Optional<Bee> result = beeService.wake(groveId, beeId);
+
+        assertThat(result).contains(bee);
+        verify(keeper, after(300).never()).release(any(), any(), any());
+        verify(eventPublisher, never()).publishEvent(any(BeeStateChangedEvent.class));
+        verifyNoInteractions(groveRepository);
+    }
+
     private void attachRunningCallbacks() {
         try (MockedStatic<TransactionSynchronizationManager> tsm =
                 mockStatic(TransactionSynchronizationManager.class)) {
