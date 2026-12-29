@@ -23,7 +23,7 @@ Orchard is a cloud development environment (CDE) platform that provisions ready-
 - **VS Code Remote SSH**: Connect directly from your local VS Code to a VM grove
 - **Web UI (Canopy)**: Manage workspaces from your browser — [separate repo](https://github.com/orchard-cde/orchard-ui)
 - **CLI (Trowel)**: Plant and manage groves from the command line
-- **AI Coding Assistants**: Attach AI-powered Bees to any grove — OpenCode today; Claude Code ([#41](https://github.com/orchard-cde/orchard/issues/41)), Gemini ([#42](https://github.com/orchard-cde/orchard/issues/42)) and Codex ([#43](https://github.com/orchard-cde/orchard/issues/43)) are planned
+- **AI Coding Assistants**: Attach AI-powered Bees to any grove — OpenCode and Claude Code today; Gemini ([#42](https://github.com/orchard-cde/orchard/issues/42)) and Codex ([#43](https://github.com/orchard-cde/orchard/issues/43)) are planned
 
 ## Quick Start
 
@@ -287,7 +287,7 @@ cultivator = "<your-uuid>"
 - [x] VS Code extension for direct integration — [orchard-vscode-extension](https://github.com/orchard-cde/orchard-vscode-extension)
 - [ ] Multi-container workspace support
 - [x] AI coding assistant integration — OpenCode BeeKeeper adapter
-- [ ] Claude Code, Gemini and Codex BeeKeeper adapters ([#41](https://github.com/orchard-cde/orchard/issues/41), [#42](https://github.com/orchard-cde/orchard/issues/42), [#43](https://github.com/orchard-cde/orchard/issues/43))
+- [ ] Gemini and Codex BeeKeeper adapters ([#42](https://github.com/orchard-cde/orchard/issues/42), [#43](https://github.com/orchard-cde/orchard/issues/43))
 
 ## License
 

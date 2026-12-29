@@ -8,6 +8,7 @@ dependencies {
     api(project(":nursery"))
     api(project(":vine"))
     implementation("com.fasterxml.jackson.core:jackson-databind")
+    implementation("org.slf4j:slf4j-api")
     testRuntimeOnly("org.slf4j:slf4j-simple")
 }
 

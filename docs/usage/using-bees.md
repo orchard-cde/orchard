@@ -7,9 +7,46 @@ A bee is an AI coding assistant installed into a grove. Bees run next to the cod
 | Type argument | Bee type | Status |
 |---------------|----------|--------|
 | `opencode` | `OPENCODE` | Installable: `OpencodeBeeKeeper` is implemented |
-| `claude-code`, `gemini`, `codex`, `kiro`, `custom` | `CLAUDE_CODE`, `GEMINI`, `CODEX`, `KIRO`, `CUSTOM` | Accepted by the CLI and the enum, but no installer exists yet. Tracked in [#41](https://github.com/orchard-cde/orchard/issues/41), [#42](https://github.com/orchard-cde/orchard/issues/42) and [#43](https://github.com/orchard-cde/orchard/issues/43) |
+| `claude-code` | `CLAUDE_CODE` | Installable: `ClaudeCodeBeeKeeper` is implemented. See [Claude Code](#claude-code) |
+| `gemini`, `codex`, `kiro`, `custom` | `GEMINI`, `CODEX`, `KIRO`, `CUSTOM` | Accepted by the CLI and the enum, but no installer exists yet. Gemini and Codex are tracked in [#42](https://github.com/orchard-cde/orchard/issues/42) and [#43](https://github.com/orchard-cde/orchard/issues/43) |
 
 The type argument is case-insensitive and accepts hyphens (`claude-code` maps to `CLAUDE_CODE`).
+
+## Claude Code
+
+`install claude-code` runs the native installer (`curl` and `bash` must be present in the grove) unless a `claude` binary is already on `PATH` or at `~/.local/bin/claude`; an existing binary is kept and `-v` is not enforced. `-v` accepts `stable`, `latest` or a semantic version such as `2.1.89`.
+
+The bee is not launched for you. It stays `HIBERNATING` after install, and `wake` does nothing for it. Open a terminal in the grove and run `claude` (`~/.local/bin/claude` if it is not on `PATH`). Detecting a manually launched `claude`, so the bee could show `BUZZING`, is future work.
+
+Authentication, highest precedence first:
+
+1. An `ANTHROPIC_API_KEY` already set in the cultivator's shell.
+2. A key delivered at install time.
+3. A `/login` subscription sign-in inside `claude`.
+
+To deliver a key, send it in `configOverrides` of the attach request. The trowel CLI cannot send `configOverrides`, so this works over the REST API only; trowel support is tracked in [#423](https://github.com/orchard-cde/orchard/issues/423).
+
+Keep the key off the command line and out of shell history: read it without echo, write the body to a file readable only by you, send it from the file, then remove it. `<token>` is the bearer token trowel sends to the server.
+
+```bash
+read -rs ANTHROPIC_KEY
+(umask 077; printf '{"beeType": "CLAUDE_CODE", "configOverrides": {"ANTHROPIC_API_KEY": "%s"}}' "$ANTHROPIC_KEY" > claude-bee.json)
+unset ANTHROPIC_KEY
+curl -X POST "$ORCHARD_SERVER_URL/api/groves/<grove-id>/bees" \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  --data-binary @claude-bee.json
+rm claude-bee.json
+```
+
+The key is written to `~/.orchard/claude-code/api-key` (mode `600`) and referenced by `apiKeyHelper` in `~/.claude/settings.json`; other settings in that file are kept, and an existing `apiKeyHelper` is replaced. Both stay in the grove until it is cleared. `smoke` does not remove them. Without a key, sign in with `/login`. To go back to `/login`, remove `apiKeyHelper` from `~/.claude/settings.json` and delete `~/.orchard/claude-code/api-key`.
+
+A wrong key looks like a hang: with a wrong key, `claude -p` was observed to retry for about 3.5 minutes with no output before failing. To replace a key, attach a new Claude Code bee with the corrected key; the install overwrites the key file even when `claude` is already installed.
+
+`configOverrides.mode` may be omitted or `interactive`; any other value fails the install.
+
+The adapter installs wherever the grove's vine lands: inside the devcontainer for container and pod groves, on the VM itself for VM groves, as the OpenCode bee does. None of the grove providers has been exercised end to end; the install and key-delivery commands were run by hand in a plain devcontainer base image.
+
+Set `orchard.apiary.claude-code.enabled=false` to turn the type off; it defaults to on.
 
 ## Choosing a Grove
 
@@ -30,7 +67,7 @@ trowel bee list
 | `trowel bee -g <grove> install <type> [-v <version>]` | `add` | Install a bee into the grove. `-v` sets a version string such as `latest` or `1.2.3` |
 | `trowel bee -g <grove> list` | `ls` | List the grove's bees with state and hatch time |
 | `trowel bee -g <grove> show <bee-id>` | | Print one bee's ID, type, state, process ID and timestamps |
-| `trowel bee -g <grove> wake <bee-id>` | | Wake a hibernating bee |
+| `trowel bee -g <grove> wake <bee-id>` | | Wake a hibernating bee (does nothing for `claude-code`; see [Claude Code](#claude-code)) |
 | `trowel bee -g <grove> smoke <bee-id>` | | Shut a bee down. Moves it to `SMOKED` |
 | `trowel bee -g <grove> status` | | Swarm summary: total bees and a count per state |
 
@@ -63,4 +100,4 @@ Transitions follow the domain rules in `BeeState.canTransitionTo`:
 - `BUZZING` ⇄ `POLLINATING`, and either can drop to `HIBERNATING`
 - Any state → `SMOKED`; `SMOKED` is terminal, so a smoked bee cannot be woken. Install a new bee instead.
 
-`wake` corresponds to `HIBERNATING` → `BUZZING` and `smoke` to any state → `SMOKED`. For how the server drives these transitions, see [Bee Architecture](../architecture/bee-architecture.md).
+`wake` corresponds to `HIBERNATING` → `BUZZING` (it does nothing for a `claude-code` bee; see [Claude Code](#claude-code)) and `smoke` to any state → `SMOKED`. For how the server drives these transitions, see [Bee Architecture](../architecture/bee-architecture.md).

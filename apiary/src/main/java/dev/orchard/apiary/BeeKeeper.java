@@ -26,4 +26,8 @@ public interface BeeKeeper {
     CompletableFuture<BeeHealth> inspect(Bee bee, CommandRunner runner);
 
     Map<String, String> prerequisites();
+
+    default boolean launchedByCultivator() {
+        return false;
+    }
 }
