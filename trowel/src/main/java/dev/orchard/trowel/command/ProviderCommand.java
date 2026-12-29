@@ -265,8 +265,11 @@ public class ProviderCommand implements Callable<Integer> {
         @CommandLine.Command(name = "container", description = "Edit a container instance")
         int container(@CommandLine.Mixin(name = "options") ProviderOptions.Container options,
                       @CommandLine.Mixin EditArgs args,
-                      @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null") boolean clearEngineUrl) {
-            return update(options, args, args.cleared(clearEngineUrl, "engineUrl"));
+                      @CommandLine.Option(names = "--clear-engine-url", description = "Set engineUrl to null") boolean clearEngineUrl,
+                      @CommandLine.Option(names = "--clear-gateway-url", description = "Set gatewayUrl to null") boolean clearGatewayUrl) {
+            Set<String> cleared = args.cleared(clearEngineUrl, "engineUrl");
+            cleared.addAll(args.cleared(clearGatewayUrl, "gatewayUrl"));
+            return update(options, args, cleared);
         }
 
         @CommandLine.Command(name = "kubernetes", description = "Edit a kubernetes instance")

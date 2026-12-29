@@ -64,6 +64,7 @@ class GroveServiceTest {
     @Mock private PlatformTransactionManager transactionManager;
     @Mock private SecretInjector secretInjector;
     @Mock private SecretService secretService;
+    @Mock private AcornService acornService;
 
     private static final UUID DEFAULT_ID = UUID.fromString("0d3f2a1b-4c5d-4e6f-8a7b-9c0d1e2f3a4b");
     private static final UUID OWNER_ID = UUID.fromString("1e4a3b2c-5d6e-4f70-8b9c-0d1e2f3a4b5c");
@@ -80,7 +81,7 @@ class GroveServiceTest {
             groveRepository, fruitRepository, registry, providerInstanceService,
             new DevcontainerCliConfig("0.87.0", 0, 0),
             cultivatorService, eventPublisher, sshPublicKeyService,
-            beeService, new TransactionTemplate(transactionManager), secretInjector, secretService
+            beeService, new TransactionTemplate(transactionManager), secretInjector, secretService, acornService
         );
         lenient().when(providerInstanceService.resolveForPlant(any())).thenReturn(DEFAULT_INSTANCE);
         lenient().when(registry.provider(DEFAULT_ID)).thenReturn(defaultProvider);
@@ -1676,6 +1677,20 @@ class GroveServiceTest {
     }
 
     @Test
+    void completeStart_acornStartThrows_blights() {
+        Grove grove = startingGrove();
+        List<Transition> transitions = recordTransitions(1);
+        ripenSucceeds();
+        doThrow(new IllegalStateException("could not install acorn"))
+            .when(acornService).start(any(), any(), any());
+
+        groveService.completeStart(grove);
+
+        assertThat(transitions).extracting(Transition::next)
+            .containsExactly(GroveState.GROWING, GroveState.GROWING, GroveState.BLIGHTED);
+    }
+
+    @Test
     void completeStart_lostRace_doesNotInject() {
         Grove grove = startingGrove();
         recordTransitions(0);
@@ -1903,6 +1918,8 @@ class GroveServiceTest {
         verify(groveRepository, atLeastOnce()).save(saved.capture());
         assertThat(saved.getValue().getState()).isEqualTo(GroveState.CLEARED);
         verify(fruitRepository).deleteAllById(any());
+        // Clearing the grove also revokes its acorn secret in fence.
+        verify(acornService).revoke(grove.id());
     }
 
     /**

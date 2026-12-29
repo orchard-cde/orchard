@@ -50,6 +50,17 @@ orchard:
     ssh-host: localhost
     ssh-port: 2222
 
+  # Acorn daemon in container groves: off unless a gateway will accept its connections.
+  # The CA file is the gateway's generated CA (or the operator's TLS CA), delivered into
+  # each grove alongside the daemon config; blank falls back to acorn's embedded roots.
+  acorn:
+    enabled: ${ORCHARD_ACORN_ENABLED:false}
+    ca-file: ${ORCHARD_ACORN_CA_FILE:}
+    fence:
+      base-url: ${ORCHARD_ACORN_FENCE_BASE_URL:http://localhost:7779}
+      client-id: ${ORCHARD_ACORN_FENCE_CLIENT_ID:orchard-trellis}
+      client-secret: ${ORCHARD_ACORN_FENCE_CLIENT_SECRET:}
+
   security:
     oauth2:
       # Set to true to enable JWT authentication. When false (default), all

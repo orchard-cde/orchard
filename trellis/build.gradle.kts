@@ -33,6 +33,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-flyway")
     implementation("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server") // for default credential chain (web-identity tokens)
+    implementation("org.springframework.boot:spring-boot-starter-restclient")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-websocket")
 
@@ -61,6 +62,18 @@ tasks.named<Test>("test") {
     val knotholeDir = layout.buildDirectory.dir("test-knothole").get().asFile
     systemProperty("orchard.knothole.vault-path", File(knotholeDir, "vault").absolutePath)
     systemProperty("orchard.knothole.master-key-path", File(knotholeDir, "master.key").absolutePath)
+}
+
+// Package the static acorn binaries built by :acorn as classpath resources
+// (/acorn/orchard-acorn-linux-<arch>), so trellis can install the matching one
+// into a container grove. Building trellis therefore needs a Go toolchain.
+val acornVersion = project(":acorn").version.toString()
+tasks.named<Copy>("processResources") {
+    dependsOn(project(":acorn").tasks.named("buildAgent"))
+    from(project(":acorn").layout.buildDirectory.dir("agent/$acornVersion")) {
+        include("orchard-acorn-linux-amd64", "orchard-acorn-linux-arm64")
+        into("acorn")
+    }
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {

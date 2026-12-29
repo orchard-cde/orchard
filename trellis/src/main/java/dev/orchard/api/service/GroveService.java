@@ -66,6 +66,7 @@ public class GroveService {
     private final TransactionTemplate transactionTemplate;
     private final SecretInjector secretInjector;
     private final SecretService secretService;
+    private final AcornService acornService;
 
     public GroveService(
             GroveRepository groveRepository,
@@ -79,7 +80,8 @@ public class GroveService {
             BeeService beeService,
             TransactionTemplate transactionTemplate,
             SecretInjector secretInjector,
-            SecretService secretService) {
+            SecretService secretService,
+            AcornService acornService) {
         this.groveRepository = groveRepository;
         this.fruitRepository = fruitRepository;
         this.registry = registry;
@@ -95,6 +97,7 @@ public class GroveService {
         this.transactionTemplate = transactionTemplate;
         this.secretInjector = secretInjector;
         this.secretService = secretService;
+        this.acornService = acornService;
     }
 
     @Transactional
@@ -244,9 +247,10 @@ public class GroveService {
         if (grownFruit.state() == FruitState.RIPE) {
             try {
                 secretInjector.inject(provider, grove, grownFruit);
+                acornService.start(provider, grove, grownFruit);
                 grove = grove.withState(GroveState.FLOURISHING);
             } catch (RuntimeException e) {
-                log.error("Grove {} could not receive its secrets: {}", grove.id(), e.getMessage(), e);
+                log.error("Grove {} could not receive its secrets or start acorn: {}", grove.id(), e.getMessage(), e);
                 grove = grove.withState(GroveState.BLIGHTED);
             }
         } else {
@@ -694,6 +698,9 @@ public class GroveService {
      * {@code afterCommit} → {@code runAsync}, which no test can reach.
      */
     void tearDownAndRecord(UUID groveId, Grove grove, GroveEntity entity) {
+        // The grove is being cleared: its acorn secret dies with it, whatever happens below.
+        acornService.revoke(groveId);
+
         // Phase 1 — release the substrate. A failure here may have left a resource behind, so
         // every record is retained and the grove is marked ORPHANED.
         try {
@@ -916,6 +923,7 @@ public class GroveService {
                     return;
                 }
                 secretInjector.inject(provider, current, ripened);
+                acornService.start(provider, current, ripened);
             }
             current = current.withState(GroveState.FLOURISHING);
             if (advance(grove.id(), expected, current)) {

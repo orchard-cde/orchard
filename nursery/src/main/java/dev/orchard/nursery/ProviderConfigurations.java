@@ -68,7 +68,10 @@ public final class ProviderConfigurations {
         Class<? extends ProviderConfiguration<?>> configClass = configClass(type);
         requireStringLeaves(type, "", config);
         try {
-            JsonMapper mapper = type == ProviderType.KUBERNETES ? OPTIONAL_KEYS_MAPPER : MAPPER;
+            // Kubernetes and container configurations fill absent values in their compact
+            // constructors, so stored configs written before a field existed still bind.
+            JsonMapper mapper = type == ProviderType.KUBERNETES || type == ProviderType.CONTAINER
+                ? OPTIONAL_KEYS_MAPPER : MAPPER;
             return mapper.convertValue(config, configClass);
         } catch (DatabindException e) {
             String path = e.getPath().stream()

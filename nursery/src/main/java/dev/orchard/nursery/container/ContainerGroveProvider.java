@@ -54,6 +54,11 @@ public class ContainerGroveProvider extends AbstractGroveProvider<EngineContaine
     }
 
     @Override
+    public String acornGatewayUrl(Plot plot) {
+        return config.gatewayUrl();
+    }
+
+    @Override
     public RouteConnectionDetails route(Plot plot, Fruit fruit) {
         return new RouteConnectionDetails.Container(narrow(plot).runtime(), fruit.containerId(),
             fruit.remoteUser(), fruit.workspaceFolder(), config.engineUrl());

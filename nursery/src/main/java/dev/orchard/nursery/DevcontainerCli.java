@@ -10,8 +10,12 @@ import org.slf4j.LoggerFactory;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -56,34 +60,165 @@ public class DevcontainerCli {
                                     Consumer<String> rawLineConsumer)
             throws IOException, InterruptedException {
         CommandRunner runner = target.runner();
-        String cmd = "devcontainer up"
-            + " --workspace-folder " + ShellQuote.quote(target.workspacePath())
-            + " --log-format json"
-            + " --skip-post-attach"
-            + " --remove-existing-container"
-            + dockerPathArgs(target)
-            + composePathArg(target)
-            + lookupLabelArgs(target, fruitId)
-            + " --id-label " + ShellQuote.quote("orchard.fruit.name=" + containerName);
+        Optional<String> overrideConfig = gatewayHostsOverride(target);
+        try {
+            String cmd = "devcontainer up"
+                + " --workspace-folder " + ShellQuote.quote(target.workspacePath())
+                + overrideConfig.map(path -> " --config " + ShellQuote.quote(path)).orElse("")
+                + " --log-format json"
+                + " --skip-post-attach"
+                + " --remove-existing-container"
+                + dockerPathArgs(target)
+                + composePathArg(target)
+                + lookupLabelArgs(target, fruitId)
+                + " --id-label " + ShellQuote.quote("orchard.fruit.name=" + containerName);
 
-        AtomicReference<String> outcomeLine = new AtomicReference<>();
-        runner.executeStreaming(cmd, line -> {
-            rawLineConsumer.accept(line);
-            if (isOutcomeLine(line)) {
-                outcomeLine.set(line);
+            AtomicReference<String> outcomeLine = new AtomicReference<>();
+            runner.executeStreaming(cmd, line -> {
+                rawLineConsumer.accept(line);
+                if (isOutcomeLine(line)) {
+                    outcomeLine.set(line);
+                }
+            }, config.upTimeoutSeconds());
+
+            if (outcomeLine.get() == null) {
+                throw new DevcontainerCliException(new CliError(
+                    "no outcome line", "devcontainer up emitted no result JSON — possible CLI crash",
+                    null, null, null, null));
             }
-        }, config.upTimeoutSeconds());
 
-        if (outcomeLine.get() == null) {
-            throw new DevcontainerCliException(new CliError(
-                "no outcome line", "devcontainer up emitted no result JSON — possible CLI crash",
-                null, null, null, null));
+            if (!mapper.readValue(outcomeLine.get(), Outcome.class).isSuccess()) {
+                throw new DevcontainerCliException(mapper.readValue(outcomeLine.get(), CliError.class));
+            }
+            return mapper.readValue(outcomeLine.get(), DevcontainerCliResult.class);
+        } finally {
+            overrideConfig.ifPresent(path -> {
+                try {
+                    runner.execute("rm -f " + ShellQuote.quote(path), config.execTimeoutSeconds());
+                } catch (IOException | InterruptedException ignored) {
+                    // Best effort: a leftover override file is inert next to the repo's config.
+                }
+            });
         }
+    }
 
-        if (!mapper.readValue(outcomeLine.get(), Outcome.class).isSuccess()) {
-            throw new DevcontainerCliException(mapper.readValue(outcomeLine.get(), CliError.class));
+    /** Host aliases an in-grove daemon dials the gateway by, injected as {@code --add-host} run args. */
+    static final List<String> GATEWAY_HOST_ENTRIES = List.of(
+        "host.docker.internal:host-gateway", "host.containers.internal:host-gateway");
+
+    private static final String OVERRIDE_CONFIG_NAME = ".orchard-acorn-devcontainer.json";
+
+    /**
+     * For an engine container, writes a copy of the workspace's devcontainer.json with the
+     * gateway host aliases merged into {@code runArgs}, next to the original, and returns its
+     * path for {@code --config}. The CLI has no {@code --add-host} option of its own, and
+     * {@code runArgs} is how an image-based devcontainer carries create-time flags; placing the
+     * override beside the original keeps relative paths (build contexts, features) resolving as
+     * they did. Any failure — no config found, unparseable JSONC, unwritable workspace — logs and
+     * returns empty, so provisioning proceeds exactly as before (acorn then reports the gateway
+     * unreachable instead of the grove failing to plant).
+     */
+    private Optional<String> gatewayHostsOverride(ExecTarget target) {
+        if (target.runtime() == null) {
+            return Optional.empty();
         }
-        return mapper.readValue(outcomeLine.get(), DevcontainerCliResult.class);
+        String workspace = target.workspacePath();
+        List<String> candidates = List.of(
+            workspace + "/.devcontainer/devcontainer.json",
+            workspace + "/.devcontainer.json");
+        for (String candidate : candidates) {
+            Optional<String> content = target.runner().readFile(candidate);
+            if (content.isEmpty()) {
+                continue;
+            }
+            try {
+                ObjectNode root = (ObjectNode) mapper.readTree(stripJsonComments(content.get()));
+                ArrayNode runArgs = runArgsArray(root).orElse(null);
+                if (runArgs == null) {
+                    log.warn("devcontainer.json at {} has a non-array runArgs; not injecting gateway hosts", candidate);
+                    return Optional.empty();
+                }
+                for (String entry : GATEWAY_HOST_ENTRIES) {
+                    if (!runArgsHas(runArgs, entry)) {
+                        runArgs.add("--add-host");
+                        runArgs.add(entry);
+                    }
+                }
+                String overridePath = candidate.substring(0, candidate.lastIndexOf('/') + 1) + OVERRIDE_CONFIG_NAME;
+                byte[] json = mapper.writeValueAsBytes(root);
+                target.runner().execute("cat > " + ShellQuote.quote(overridePath), json, config.execTimeoutSeconds());
+                log.debug("Injected gateway host aliases into devcontainer run args via {}", overridePath);
+                return Optional.of(overridePath);
+            } catch (IOException | InterruptedException e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                log.warn("Could not inject gateway host aliases from {}: {}", candidate, e.getMessage());
+                return Optional.empty();
+            } catch (RuntimeException e) {
+                log.warn("Could not parse {} to inject gateway host aliases: {}", candidate, e.getMessage());
+                return Optional.empty();
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<ArrayNode> runArgsArray(ObjectNode root) {
+        var existing = root.get("runArgs");
+        if (existing == null) {
+            return Optional.of(root.putArray("runArgs"));
+        }
+        return existing instanceof ArrayNode array ? Optional.of(array) : Optional.empty();
+    }
+
+    private static boolean runArgsHas(ArrayNode runArgs, String entry) {
+        for (var node : runArgs) {
+            if (node.isString() && node.stringValue().contains(entry)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Removes {@code //} and block comments outside strings; devcontainer.json is JSONC. */
+    static String stripJsonComments(String json) {
+        StringBuilder out = new StringBuilder(json.length());
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (inString) {
+                out.append(c);
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+                out.append(c);
+            } else if (c == '/' && i + 1 < json.length() && json.charAt(i + 1) == '/') {
+                while (i < json.length() && json.charAt(i) != '\n') {
+                    i++;
+                }
+                if (i < json.length()) {
+                    out.append('\n');
+                }
+            } else if (c == '/' && i + 1 < json.length() && json.charAt(i + 1) == '*') {
+                i += 2;
+                while (i + 1 < json.length() && !(json.charAt(i) == '*' && json.charAt(i + 1) == '/')) {
+                    i++;
+                }
+                i++;
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
     }
 
     /**

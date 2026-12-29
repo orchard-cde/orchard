@@ -403,6 +403,65 @@ class DevcontainerCliTest {
     }
 
     @Test
+    void up_onAnEngine_injectsGatewayHostAliasesViaRunArgs() throws Exception {
+        var calls = new ArrayList<String>();
+        var writtenOverride = new java.util.concurrent.atomic.AtomicReference<byte[]>();
+        String existingConfig = """
+            {
+              // the repo's own run args must survive the merge
+              "image": "ubuntu",
+              "runArgs": ["--label", "x=y"]
+            }
+            """;
+        CommandRunner runner = new CommandRunner() {
+            @Override
+            public String execute(String c) {
+                calls.add(c);
+                return "";
+            }
+
+            @Override
+            public String execute(String c, long timeoutSeconds) {
+                calls.add(c);
+                return "";
+            }
+
+            @Override
+            public String execute(String c, byte[] stdin, long timeoutSeconds) {
+                calls.add(c);
+                writtenOverride.set(stdin);
+                return "";
+            }
+
+            @Override
+            public java.util.Optional<String> readFile(String p) {
+                return p.endsWith("/.devcontainer/devcontainer.json")
+                    ? java.util.Optional.of(existingConfig) : java.util.Optional.empty();
+            }
+
+            @Override
+            public void executeStreaming(String c, Consumer<String> consumer, long timeoutSeconds) {
+                calls.add(c);
+                consumer.accept("{\"outcome\":\"success\",\"containerId\":\"abc123\"}");
+            }
+        };
+
+        cliFor().up(target(runner, "/ws"), UUID.randomUUID(), "my-fruit", line -> {});
+
+        assertThat(calls).anyMatch(c -> c.startsWith("devcontainer up")
+            && c.contains(" --config '/ws/.devcontainer/.orchard-acorn-devcontainer.json'"));
+        String override = new String(writtenOverride.get(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(override)
+            .contains("\"--add-host\"")
+            .contains("host.docker.internal:host-gateway")
+            .contains("host.containers.internal:host-gateway")
+            .contains("\"--label\"")
+            .contains("\"ubuntu\"");
+        // The merged override is removed afterwards; the workspace keeps only the repo's config.
+        assertThat(calls).anyMatch(c -> c.contains("rm -f '/ws/.devcontainer/.orchard-acorn-devcontainer.json'"));
+    }
+
+    @Test
     void outcomeLinesWithUnknownFieldsStillBind() throws Exception {
         CannedRunner runner = new CannedRunner(List.of(
             "{\"outcome\":\"success\",\"containerId\":\"abc123\",\"remoteUser\":\"vscode\","

@@ -354,6 +354,10 @@ public class FruitGrower {
             StringBuilder cmd = new StringBuilder(cli + " run -d");
             cmd.append(" --name ").append(ShellQuote.quote(fruit.containerName()));
             cmd.append(" --label ").append(ShellQuote.quote(ContainerLabels.label(target.targetId())));
+            // The gateway host aliases an in-grove acorn daemon dials (cf. DevcontainerCli).
+            for (String entry : DevcontainerCli.GATEWAY_HOST_ENTRIES) {
+                cmd.append(" --add-host ").append(ShellQuote.quote(entry));
+            }
 
             if (!seed.containerEnv().isEmpty()) {
                 for (var entry : seed.containerEnv().entrySet()) {
@@ -686,6 +690,9 @@ public class FruitGrower {
         StringBuilder cmd = new StringBuilder(cli + " run -d");
         cmd.append(" --name ").append(ShellQuote.quote(fruit.containerName()));
         cmd.append(" --label ").append(ShellQuote.quote(ContainerLabels.label(target.targetId())));
+        for (String entry : DevcontainerCli.GATEWAY_HOST_ENTRIES) {
+            cmd.append(" --add-host ").append(ShellQuote.quote(entry));
+        }
 
         // Runtime flags (issue #29)
         if (Boolean.TRUE.equals(seed.privileged())) {

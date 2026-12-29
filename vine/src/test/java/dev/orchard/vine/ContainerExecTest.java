@@ -92,6 +92,15 @@ class ContainerExecTest {
     }
 
     @Test
+    void detach_addsDashD_rightAfterExec() {
+        assertThat(ContainerExec.of("docker", "abc")
+                .detach(true).interactive(true, false).user("dev").shell("run").argv())
+            .containsExactly("docker", "exec", "-d", "-i", "-u", "dev", "abc", "/bin/sh", "-c", "run");
+        assertThat(ContainerExec.of("docker", "abc").shell("run").argv())
+            .doesNotContain("-d");
+    }
+
+    @Test
     void command_isOneToken() {
         assertThat(ContainerExec.of("docker", "abc").shell("echo 'x'; id").argv())
             .endsWith("-c", "echo 'x'; id");
