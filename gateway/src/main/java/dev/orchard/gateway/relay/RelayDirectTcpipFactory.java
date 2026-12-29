@@ -1,5 +1,6 @@
 package dev.orchard.gateway.relay;
 
+import dev.orchard.gateway.acorn.AcornRegistry;
 import org.apache.sshd.common.channel.Channel;
 import org.apache.sshd.common.channel.ChannelFactory;
 import org.apache.sshd.common.session.Session;
@@ -8,9 +9,11 @@ import org.apache.sshd.common.session.Session;
 public class RelayDirectTcpipFactory implements ChannelFactory {
 
     private final SeedlingRelay relay;
+    private final AcornRegistry acorn;
 
-    public RelayDirectTcpipFactory(SeedlingRelay relay) {
+    public RelayDirectTcpipFactory(SeedlingRelay relay, AcornRegistry acorn) {
         this.relay = relay;
+        this.acorn = acorn;
     }
 
     @Override
@@ -20,6 +23,6 @@ public class RelayDirectTcpipFactory implements ChannelFactory {
 
     @Override
     public Channel createChannel(Session session) {
-        return new RelayDirectTcpipChannel(relay);
+        return new RelayDirectTcpipChannel(relay, acorn);
     }
 }

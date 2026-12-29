@@ -4,12 +4,18 @@ import dev.orchard.core.model.GatewayRoute;
 import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.RouteConnectionDetails.Vm;
+import dev.orchard.gateway.acorn.AcornRegistry;
+import dev.orchard.gateway.acorn.AcornStream;
+import dev.orchard.gateway.acorn.protocol.Messages;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import org.apache.sshd.client.channel.ChannelDirectTcpip;
 import org.apache.sshd.client.future.DefaultOpenFuture;
 import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.Closeable;
+import org.apache.sshd.common.future.CloseFuture;
+import org.apache.sshd.common.future.DefaultCloseFuture;
+import org.apache.sshd.common.future.SshFutureListener;
 import org.apache.sshd.common.SshConstants;
 import org.apache.sshd.common.channel.ChannelAsyncOutputStream;
 import org.apache.sshd.common.channel.LocalWindow;
@@ -24,25 +30,70 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
- * Server-side direct-tcpip channel that tunnels the forward through the relay
- * client session (client -> gateway -> seedling -> target). Parses the target the
- * same way TcpipServerChannel.doInit does; the gateway never opens TCP itself -
- * instead a client-side ChannelDirectTcpip is opened on the gateway->seedling
- * session and bytes are pumped between the two channels.
+ * Server-side direct-tcpip channel. On a VM route it tunnels the forward through the relay
+ * client session (client -> gateway -> seedling -> target), parsing the target the same way
+ * TcpipServerChannel.doInit does; the gateway never opens TCP itself - instead a client-side
+ * ChannelDirectTcpip is opened on the gateway->seedling session and bytes are pumped between
+ * the two channels. On a container route the target is dialled by the grove's acorn daemon
+ * instead: an {@code OPEN_TCP} stream on its gateway connection (the originator is ignored,
+ * as acorn has no use for it), with bytes pumped between the SSH channel and the stream and
+ * acorn budget returned only after the client has taken each chunk.
  */
 public class RelayDirectTcpipChannel extends AbstractServerChannel {
 
     private final SeedlingRelay relay;
+    private final AcornRegistry acorn;
     private SshdSocketAddress target;
     private SshdSocketAddress originator;
     private ChannelAsyncOutputStream out;
     private ChannelDirectTcpip tunnel;
+    private volatile AcornStream acornStream;
 
-    public RelayDirectTcpipChannel(SeedlingRelay relay) {
+    /** Closes the acorn stream, if any, with the channel; tunnel/out ride the builder as before. */
+    private final Closeable acornCloser = new Closeable() {
+        private final DefaultCloseFuture future = new DefaultCloseFuture(this, null);
+
+        @Override
+        public CloseFuture close(boolean force) {
+            AcornStream stream = acornStream;
+            if (stream != null) {
+                stream.close();
+            }
+            future.setClosed();
+            return future;
+        }
+
+        @Override
+        public void addCloseFutureListener(SshFutureListener<CloseFuture> listener) {
+            future.addListener(listener);
+        }
+
+        @Override
+        public void removeCloseFutureListener(SshFutureListener<CloseFuture> listener) {
+            future.removeListener(listener);
+        }
+
+        @Override
+        public boolean isClosed() {
+            return future.isClosed();
+        }
+
+        @Override
+        public boolean isClosing() {
+            return future.isClosed();
+        }
+    };
+
+    public RelayDirectTcpipChannel(SeedlingRelay relay, AcornRegistry acorn) {
         super("direct-tcpip", Collections.emptyList(), null);
         this.relay = relay;
+        this.acorn = acorn;
     }
 
     @Override
@@ -61,11 +112,18 @@ public class RelayDirectTcpipChannel extends AbstractServerChannel {
 
             ServerSession serverSession = (ServerSession) getSession();
             GatewayRoute route = serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY);
-            Vm vm = switch (route.details()) {
-                case Vm details -> details;
-                case Container _, Pod _ -> throw new UnsupportedOperationException(
-                        "port forwarding is not available for container and pod groves");
-            };
+            switch (route.details()) {
+                case Vm _ -> {
+                    // tunnel opened below
+                }
+                case Container _ -> {
+                    initAcorn(f, route);
+                    return f;
+                }
+                case Pod _ -> throw new UnsupportedOperationException(
+                        "port forwarding is not available for pod groves");
+            }
+            Vm vm = (Vm) route.details();
             ClientSession client = relay.relaySession(serverSession, vm);
             // ChannelDirectTcpip's constructor takes only (SshdSocketAddress, SshdSocketAddress)
             // - no ClientSession parameter. The channel is registered on that session via
@@ -88,6 +146,72 @@ public class RelayDirectTcpipChannel extends AbstractServerChannel {
             close(true);
         }
         return f;
+    }
+
+    /**
+     * Opens the forward as an acorn TCP stream on the grove's connection. The open completes
+     * asynchronously (the channel confirmation goes out from whichever thread the daemon's
+     * OPEN_OK lands on); a daemon that never answers fails the open within ten seconds.
+     */
+    private void initAcorn(OpenFuture f, GatewayRoute route) {
+        Messages.OpenTcp open = new Messages.OpenTcp(target.getHostName(), target.getPort());
+        acorn.open(route.groveId(), open)
+                .orTimeout(10, TimeUnit.SECONDS)
+                .whenComplete((stream, error) -> {
+                    if (error != null) {
+                        Throwable cause = rootCause(error);
+                        signalChannelOpenFailure(cause);
+                        f.setException(cause);
+                        close(true);
+                        return;
+                    }
+                    if (isClosed()) {
+                        stream.close();
+                        return;
+                    }
+                    acornStream = stream;
+                    stream.onData((bytes, stderr) -> {
+                        try {
+                            // verify() waits for this packet to drain before the next chunk is
+                            // read off the stream, and budget returns only once the client took it.
+                            out.writeBuffer(new ByteArrayBuffer(Arrays.copyOf(bytes, bytes.length))).verify();
+                            stream.consumed(bytes.length);
+                        } catch (Exception e) {
+                            close(true);
+                        }
+                    });
+                    stream.onCloseWrite(() -> {
+                        try {
+                            sendEof();
+                        } catch (IOException e) {
+                            close(true);
+                        }
+                    });
+                    stream.onError(cause -> close(true));
+                    signalChannelOpenSuccess();
+                    f.setOpened();
+                });
+    }
+
+    private static Throwable rootCause(Throwable error) {
+        Throwable cause = error;
+        while ((cause instanceof ExecutionException || cause instanceof CompletionException)
+                && cause.getCause() != null) {
+            cause = cause.getCause();
+        }
+        if (cause instanceof TimeoutException) {
+            return new IllegalStateException("acorn is not connected");
+        }
+        return cause;
+    }
+
+    @Override
+    public void handleEof() throws IOException {
+        super.handleEof();
+        AcornStream stream = acornStream;
+        if (stream != null) {
+            stream.closeWrite();
+        }
     }
 
     private void startTunnelReader() {
@@ -125,7 +249,15 @@ public class RelayDirectTcpipChannel extends AbstractServerChannel {
     protected void doWriteData(byte[] data, int off, long len) throws IOException {
         // Bytes from the SSH client -> relay channel -> seedling -> target.
         // getInvertedIn() is the OutputStream side of the tunnel channel (bytes to send).
-        if (tunnel != null) {
+        AcornStream stream = acornStream;
+        if (stream != null) {
+            try {
+                stream.send(data, off, (int) len);
+            } catch (IOException e) {
+                close(true);
+                return;
+            }
+        } else if (tunnel != null) {
             var outStream = tunnel.getInvertedIn();
             outStream.write(data, off, (int) len);
             outStream.flush();
@@ -159,6 +291,7 @@ public class RelayDirectTcpipChannel extends AbstractServerChannel {
                 .close(out)
                 .close(super.getInnerCloseable())
                 .close(tunnel)
+                .close(acornCloser)
                 .build();
     }
 }

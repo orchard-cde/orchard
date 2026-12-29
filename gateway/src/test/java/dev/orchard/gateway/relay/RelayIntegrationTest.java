@@ -321,7 +321,7 @@ class RelayIntegrationTest {
         // Same direct-tcpip swap GroveRelayServer performs in production.
         List<ChannelFactory> factories = new ArrayList<>(ServerBuilder.DEFAULT_CHANNEL_FACTORIES);
         factories.replaceAll(f -> "direct-tcpip".equals(f.getName())
-                ? new RelayDirectTcpipFactory(relay)
+                ? new RelayDirectTcpipFactory(relay, org.mockito.Mockito.mock(dev.orchard.gateway.acorn.AcornRegistry.class))
                 : f);
         server.setChannelFactories(factories);
         return server;

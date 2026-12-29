@@ -3,6 +3,7 @@ package dev.orchard.gateway.server;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.auth.OwnerTokenAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
+import dev.orchard.gateway.acorn.AcornRegistry;
 import dev.orchard.gateway.relay.RelayDirectTcpipFactory;
 import dev.orchard.gateway.relay.SeedlingRelay;
 import jakarta.annotation.PostConstruct;
@@ -33,17 +34,19 @@ public class GroveRelayServer {
     private final KeyAuthenticator keyAuthenticator;
     private final OwnerTokenAuthenticator ownerTokenAuthenticator;
     private final SeedlingRelay seedlingRelay;
+    private final AcornRegistry acorn;
 
     private SshServer server;
 
     public GroveRelayServer(GatewayProperties properties, HostKeyProvider hostKeyProvider,
                             KeyAuthenticator keyAuthenticator, OwnerTokenAuthenticator ownerTokenAuthenticator,
-                            SeedlingRelay seedlingRelay) {
+                            SeedlingRelay seedlingRelay, AcornRegistry acorn) {
         this.properties = properties;
         this.hostKeyProvider = hostKeyProvider;
         this.keyAuthenticator = keyAuthenticator;
         this.ownerTokenAuthenticator = ownerTokenAuthenticator;
         this.seedlingRelay = seedlingRelay;
+        this.acorn = acorn;
     }
 
     @PostConstruct
@@ -64,7 +67,7 @@ public class GroveRelayServer {
 
         List<ChannelFactory> factories = new ArrayList<>(ServerBuilder.DEFAULT_CHANNEL_FACTORIES);
         factories.replaceAll(f -> "direct-tcpip".equals(f.getName())
-                ? new RelayDirectTcpipFactory(seedlingRelay)
+                ? new RelayDirectTcpipFactory(seedlingRelay, acorn)
                 : f);
         server.setChannelFactories(factories);
 

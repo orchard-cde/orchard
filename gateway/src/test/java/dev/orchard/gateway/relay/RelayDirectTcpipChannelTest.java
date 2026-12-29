@@ -5,6 +5,10 @@ import dev.orchard.core.model.RouteConnectionDetails.Container;
 import dev.orchard.core.model.RouteConnectionDetails.Pod;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.GatewayRoute;
+import dev.orchard.gateway.acorn.AcornRegistry;
+import dev.orchard.gateway.acorn.protocol.FrameType;
+import dev.orchard.gateway.acorn.protocol.Messages;
+import dev.orchard.gateway.api.TrellisApiClient;
 import dev.orchard.gateway.auth.KeyAuthenticator;
 import org.apache.sshd.client.channel.ChannelDirectTcpip;
 import org.apache.sshd.client.future.OpenFuture;
@@ -25,6 +29,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -76,7 +83,7 @@ class RelayDirectTcpipChannelTest {
             return tunnelOpenFuture;
         }).when(tunnelOpenFuture).addListener(any());
 
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay, mock(AcornRegistry.class));
         setSession(channel, serverSession);
 
         OpenFuture result = invokeDoInit(channel, "example.internal", 8080, "127.0.0.1", 54321);
@@ -99,7 +106,7 @@ class RelayDirectTcpipChannelTest {
         RuntimeException boom = new RuntimeException("no route to seedling");
         when(relay.relaySession(serverSession, (Vm) ROUTE.details())).thenThrow(boom);
 
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay, mock(AcornRegistry.class));
         setSession(channel, serverSession);
 
         OpenFuture result = invokeDoInit(channel, "example.internal", 8080, "127.0.0.1", 54321);
@@ -107,21 +114,80 @@ class RelayDirectTcpipChannelTest {
         assertThat(result.getException()).isSameAs(boom);
     }
 
-    @Test
-    void directTcpip_onContainerRoute_refused() throws Exception {
-        SeedlingRelay relay = mock(SeedlingRelay.class);
+    private static GatewayRoute containerRoute(UUID groveId) {
+        return new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING",
+            new Container(ContainerRuntime.PODMAN, "c0ffee", null, null, null));
+    }
+
+    private static ServerSession sessionFor(GatewayRoute route) {
         ServerSession serverSession = mock(ServerSession.class);
-        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Container(ContainerRuntime.PODMAN, "c0ffee", null, null, null)));
+        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(route);
+        return serverSession;
+    }
 
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
-        setSession(channel, serverSession);
+    private static void awaitOpened(OpenFuture future) throws Exception {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!future.isOpened() && !future.isDone() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+    }
 
+    @Test
+    void directTcpip_onContainerRoute_opensTcpStream() throws Exception {
+        AcornCommandTest.FakeAgent agent = new AcornCommandTest.FakeAgent();
+        SeedlingRelay relay = mock(SeedlingRelay.class);
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay, agent.registry);
+        setSession(channel, sessionFor(containerRoute(agent.groveId)));
+
+        OpenFuture result = invokeDoInit(channel, "db.internal", 5432, "127.0.0.1", 54321);
+
+        var open = agent.transport.await(f -> f.type() == FrameType.OPEN_TCP, "OPEN_TCP");
+        assertThat((Messages.OpenTcp) Messages.decode(open.type(), open.payload())).satisfies(o -> {
+            assertThat(o.host()).isEqualTo("db.internal");
+            assertThat(o.port()).isEqualTo(5432);
+        });
+        agent.acceptOpen(open.streamId());
+        awaitOpened(result);
+        assertThat(result.isOpened()).isTrue();
+        assertThat(result.getException()).isNull();
+
+        // Client bytes flow to the daemon as DATA on the same stream; the originator is not involved.
+        channel.getLocalWindow().init(org.apache.sshd.common.PropertyResolver.EMPTY);
+        channel.doWriteData("ping".getBytes(StandardCharsets.UTF_8), 0, 4);
+        var data = agent.transport.await(f -> f.type() == FrameType.DATA, "DATA to the daemon");
+        assertThat(data.streamId()).isEqualTo(open.streamId());
+        assertThat(new String(data.payload(), StandardCharsets.UTF_8)).isEqualTo("ping");
+        verifyNoInteractions(relay);
+    }
+
+    @Test
+    void directTcpip_onContainerRoute_notConnected_failsWithinTenSeconds() throws Exception {
+        AcornRegistry empty = new AcornRegistry(mock(TrellisApiClient.class), Clock.systemUTC(), Duration.ofSeconds(60));
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), empty);
+        setSession(channel, sessionFor(containerRoute(UUID.randomUUID())));
+
+        long started = System.nanoTime();
         OpenFuture result = invokeDoInit(channel, "localhost", 8080, "127.0.0.1", 54321);
+        awaitOpened(result);
 
         assertThat(result.isOpened()).isFalse();
-        assertThat(result.getException())
-                .hasMessage("port forwarding is not available for container and pod groves");
-        verifyNoInteractions(relay);
+        assertThat(result.getException()).hasMessageContaining("acorn is not connected");
+        assertThat(java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)).isLessThan(10);
+    }
+
+    @Test
+    void directTcpip_onContainerRoute_openErr_failsWithAgentMessage() throws Exception {
+        AcornCommandTest.FakeAgent agent = new AcornCommandTest.FakeAgent();
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), agent.registry);
+        setSession(channel, sessionFor(containerRoute(agent.groveId)));
+
+        OpenFuture result = invokeDoInit(channel, "localhost", 1, "127.0.0.1", 54321);
+        var open = agent.transport.await(f -> f.type() == FrameType.OPEN_TCP, "OPEN_TCP");
+        agent.refuseOpen(open.streamId(), "dial refused");
+        awaitOpened(result);
+
+        assertThat(result.isOpened()).isFalse();
+        assertThat(result.getException()).hasMessageContaining("dial refused");
     }
 
     @Test
@@ -129,12 +195,12 @@ class RelayDirectTcpipChannelTest {
         SeedlingRelay relay = mock(SeedlingRelay.class);
         ServerSession serverSession = mock(ServerSession.class);
         when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1", null, null)));
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay, mock(AcornRegistry.class));
         setSession(channel, serverSession);
 
         OpenFuture result = invokeDoInit(channel, "localhost", 8080, "127.0.0.1", 54321);
 
-        assertThat(result.getException()).hasMessage("port forwarding is not available for container and pod groves");
+        assertThat(result.getException()).hasMessage("port forwarding is not available for pod groves");
         verifyNoInteractions(relay);
     }
 
@@ -182,7 +248,7 @@ class RelayDirectTcpipChannelTest {
         ChannelDirectTcpip tunnel = mock(ChannelDirectTcpip.class);
         when(tunnel.getInvertedOut()).thenReturn(new ChunkedInputStream(chunk0, chunk1, chunk2));
 
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class));
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), mock(AcornRegistry.class));
         setTunnel(channel, tunnel);
         setOut(channel, outMock);
 
