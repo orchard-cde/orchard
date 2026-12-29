@@ -6,9 +6,9 @@ A bee is an AI coding assistant installed into a grove. Bees run next to the cod
 
 | Type argument | Bee type | Status |
 |---------------|----------|--------|
-| `opencode` | `OPENCODE` | Installable: `OpencodeBeeKeeper` is implemented |
-| `claude-code` | `CLAUDE_CODE` | Installable: `ClaudeCodeBeeKeeper` is implemented. See [Claude Code](#claude-code) |
-| `gemini`, `codex`, `kiro`, `custom` | `GEMINI`, `CODEX`, `KIRO`, `CUSTOM` | Accepted by the CLI and the enum, but no installer exists yet. Gemini and Codex are tracked in [#42](https://github.com/orchard-cde/orchard/issues/42) and [#43](https://github.com/orchard-cde/orchard/issues/43) |
+| `opencode` | `OPENCODE` | Installable |
+| `claude-code` | `CLAUDE_CODE` | Installable. See [Claude Code](#claude-code) |
+| `gemini`, `codex`, `kiro`, `custom` | `GEMINI`, `CODEX`, `KIRO`, `CUSTOM` | Accepted by the CLI, but no installer exists yet, so the install is rejected. Gemini and Codex are tracked in [#42](https://github.com/orchard-cde/orchard/issues/42) and [#43](https://github.com/orchard-cde/orchard/issues/43) |
 
 The type argument is case-insensitive and accepts hyphens (`claude-code` maps to `CLAUDE_CODE`).
 
@@ -89,15 +89,15 @@ To see command help, use `trowel help bee`. `trowel bee --help` currently fails 
 |-------|---------|
 | `HATCHING` | Install in progress |
 | `HIBERNATING` | Agent is installed but not running |
-| `BUZZING` | Agent is running |
-| `POLLINATING` | Agent is running and busy |
-| `SMOKED` | Stopped, or failed (process crashed, unresponsive, or install failed) |
+| `BUZZING` | Agent was started by Orchard |
+| `POLLINATING` | Agent is busy with a task. Reserved: no bee enters this state yet |
+| `SMOKED` | Stopped with `smoke`, or the install or start failed |
 
-Transitions follow the domain rules in `BeeState.canTransitionTo`:
+What moves a bee between states:
 
-- `HATCHING` → `HIBERNATING`
-- `HIBERNATING` → `BUZZING`
-- `BUZZING` ⇄ `POLLINATING`, and either can drop to `HIBERNATING`
-- Any state → `SMOKED`; `SMOKED` is terminal, so a smoked bee cannot be woken. Install a new bee instead.
+- A finished install moves the bee from `HATCHING` to `HIBERNATING`. An `opencode` bee is then started and becomes `BUZZING`; a `claude-code` bee stays `HIBERNATING` (see [Claude Code](#claude-code)).
+- `wake` moves a `HIBERNATING` bee to `BUZZING`. It does nothing for a `claude-code` bee, and a failed wake leaves the bee `HIBERNATING`.
+- Stopping the grove moves its running bees back to `HIBERNATING`. Starting the grove again does not wake them.
+- `smoke` moves a bee to `SMOKED` from any state, and a failed install or start does the same. `SMOKED` is final, so a smoked bee cannot be woken. Install a new bee instead.
 
-`wake` corresponds to `HIBERNATING` → `BUZZING` (it does nothing for a `claude-code` bee; see [Claude Code](#claude-code)) and `smoke` to any state → `SMOKED`. For how the server drives these transitions, see [Bee Architecture](../architecture/bee-architecture.md).
+Orchard does not watch a bee after it starts: an agent that crashes stays `BUZZING` until you smoke it. For how the server drives these transitions, see [Bee Architecture](../architecture/bee-architecture.md).
