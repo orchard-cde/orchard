@@ -91,7 +91,7 @@ class SeedlingRelayTest {
                     .writePrivateKey(pair, "test-key", null, out);
         }
 
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), mock(dev.orchard.gateway.acorn.AcornRegistry.class));
         KeyPair loaded = relay.loadInternalKey();
         assertThat(PublicKeyEntry.toString(loaded.getPublic()))
                 .isEqualTo(PublicKeyEntry.toString(pair.getPublic()));
@@ -100,7 +100,7 @@ class SeedlingRelayTest {
     @Test
     void start_withoutInternalKey_succeeds() {
         client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods(), mock(dev.orchard.gateway.acorn.AcornRegistry.class));
 
         relay.start();
 
@@ -110,7 +110,7 @@ class SeedlingRelayTest {
     @Test
     void vmRoute_missingKey_failsWithExistingMessage() {
         client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods(), mock(dev.orchard.gateway.acorn.AcornRegistry.class));
         relay.start();
 
         assertThatThrownBy(() -> relay.relaySession(fakeServerSession(), (Vm) vmRoute("127.0.0.1", 22).details()))
@@ -127,7 +127,7 @@ class SeedlingRelayTest {
             org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyPairResourceWriter.INSTANCE
                     .writePrivateKey(pair, "test-key", null, out);
         }
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), mock(dev.orchard.gateway.acorn.AcornRegistry.class));
 
         KeyPair first = relay.internalKey();
         Files.delete(keyFile);
@@ -137,7 +137,7 @@ class SeedlingRelayTest {
 
     @Test
     void vmRoute_stillUsesRelayCommand() throws Exception {
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), refusingLauncher());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), mock(dev.orchard.gateway.acorn.AcornRegistry.class));
         ChannelSession channel = channelFor(vmRoute("10.0.5.9", 22));
 
         assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(RelayCommand.class);
@@ -146,17 +146,18 @@ class SeedlingRelayTest {
     }
 
     @Test
-    void containerRoute_usesContainerExecCommand() throws Exception {
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), refusingLauncher());
+    void containerRoute_usesAcornCommand() throws Exception {
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), mock(dev.orchard.gateway.acorn.AcornRegistry.class));
         ChannelSession channel = channelFor(containerRoute());
 
-        assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(ContainerExecCommand.class);
-        assertThat(relay.shellFactory().createShell(channel)).isInstanceOf(ContainerExecCommand.class);
+        assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(AcornCommand.class);
+        assertThat(relay.shellFactory().createShell(channel)).isInstanceOf(AcornCommand.class);
+        assertThat(relay.subsystemFactory().createSubsystem(channel)).isInstanceOf(AcornCommand.class);
     }
 
     @Test
     void podRoute_usesPodExecCommand() throws Exception {
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), refusingLauncher());
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), mock(dev.orchard.gateway.acorn.AcornRegistry.class));
         ChannelSession channel = channelFor(podRoute());
 
         assertThat(relay.commandFactory().createCommand(channel, "ls")).isInstanceOf(PodExecCommand.class);
@@ -170,12 +171,13 @@ class SeedlingRelayTest {
 
     @Test
     @Timeout(10)
-    void sftp_onContainerRoute_refused() throws Exception {
-        List<List<String>> launched = new CopyOnWriteArrayList<>();
-        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), (argv, env) -> {
-            launched.add(argv);
-            throw new AssertionError("sftp must not launch a process");
-        });
+    void sftp_onContainerRoute_withoutAcorn_failsNotConnected() throws Exception {
+        // Sftp is accepted on the container route now, but with no daemon connected there
+        // is no fallback: the channel fails with "acorn is not connected".
+        dev.orchard.gateway.acorn.AcornRegistry empty = new dev.orchard.gateway.acorn.AcornRegistry(
+            mock(dev.orchard.gateway.api.TrellisApiClient.class),
+            java.time.Clock.systemUTC(), java.time.Duration.ofSeconds(60));
+        SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), empty);
         ChannelSession channel = channelFor(containerRoute());
 
         Command sftp = relay.subsystemFactory().createSubsystem(channel);
@@ -187,15 +189,8 @@ class SeedlingRelayTest {
         sftp.setExitCallback((code, message, closeImmediately) -> exit.complete(code));
         sftp.start(channel, mock(org.apache.sshd.server.Environment.class));
 
-        assertThat(exit.get(5, TimeUnit.SECONDS)).isEqualTo(1);
-        assertThat(err.toString(StandardCharsets.UTF_8)).isEqualTo("sftp is not available for container groves\n");
-        assertThat(launched).isEmpty();
-    }
-
-    private static ProcessLauncher refusingLauncher() {
-        return (argv, env) -> {
-            throw new AssertionError("no process expected");
-        };
+        assertThat(exit.get(5, TimeUnit.SECONDS)).isEqualTo(255);
+        assertThat(err.toString(StandardCharsets.UTF_8)).contains("acorn is not connected");
     }
 
     private static GatewayRoute vmRoute(String host, int port) {
@@ -307,7 +302,7 @@ class SeedlingRelayTest {
         });
         client.start();
 
-        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods());
+        SeedlingRelay relay = new SeedlingRelay(client, properties(), pods(), mock(dev.orchard.gateway.acorn.AcornRegistry.class));
         relay.start(); // package-private @PostConstruct equivalent; no Spring context here
 
         GatewayRoute route = new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Vm("127.0.0.1", seedling.getPort()));

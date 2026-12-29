@@ -186,13 +186,33 @@ class PausedClientTest {
                     }
                 };
             }
-            case CONTAINER -> (channel, command) -> new ContainerExecCommand(route, (Container) route.details(), RelayCommand.Mode.EXEC, command, (argv, env) -> finishedProcess()) {
-                @Override
-                public void run() {
-                    super.run();
-                    ended.countDown();
-                }
-            };
+            case CONTAINER -> {
+                // A stand-in daemon on a real acorn connection: answers OPEN_EXEC, then feeds
+                // output() as DATA only as fast as the gateway returns WINDOW budget, like the
+                // Go agent's flow control does. A paused client therefore stalls the feeder too.
+                dev.orchard.gateway.acorn.AcornRegistry registry = new dev.orchard.gateway.acorn.AcornRegistry(
+                    org.mockito.Mockito.mock(dev.orchard.gateway.api.TrellisApiClient.class),
+                    java.time.Clock.systemUTC(), Duration.ofSeconds(60));
+                FakeTransport transport = new FakeTransport();
+                java.util.concurrent.atomic.AtomicReference<dev.orchard.gateway.acorn.AcornConnection> self =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+                dev.orchard.gateway.acorn.AcornConnection conn = new dev.orchard.gateway.acorn.AcornConnection(
+                    route.groveId(), transport,
+                    () -> registry.register(self.get()), () -> registry.unregister(route.groveId(), self.get()));
+                self.set(conn);
+                conn.start();
+                agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
+                    dev.orchard.gateway.acorn.protocol.FrameType.HELLO_OK, 0,
+                    new dev.orchard.gateway.acorn.protocol.Messages.HelloOk(1, "fake", "linux", "amd64", 0).encode()));
+                Thread.ofVirtual().name("fake-agent").start(() -> feedLikeAnAgent(conn, transport));
+                yield (channel, command) -> new AcornCommand(route, registry, RelayCommand.Mode.EXEC, command) {
+                    @Override
+                    public void run() {
+                        super.run();
+                        ended.countDown();
+                    }
+                };
+            }
             case VM -> {
                 SeedlingRelay relay = vmRelay();
                 yield (channel, command) -> new RelayCommand(relay, RelayCommand.Mode.EXEC, command) {
@@ -258,44 +278,95 @@ class PausedClientTest {
         GatewayProperties properties = new GatewayProperties();
         properties.setInternalSshKeyPath(keyFile.toString());
         SshClient client = SshClient.setUpDefaultClient();
-        SeedlingRelay relay = new SeedlingRelay(client, properties, new PodRelay(properties));
+        SeedlingRelay relay = new SeedlingRelay(client, properties, new PodRelay(properties),
+            org.mockito.Mockito.mock(dev.orchard.gateway.acorn.AcornRegistry.class));
         relay.start();
         closeables.add(client::stop);
         return relay;
     }
 
-    private static Process finishedProcess() {
-        InputStream stdout = new ByteArrayInputStream(output());
-        return new Process() {
-            @Override
-            public OutputStream getOutputStream() {
-                return OutputStream.nullOutputStream();
-            }
+    /** Records the frames the gateway sends to the stand-in daemon. */
+    private static final class FakeTransport implements dev.orchard.gateway.acorn.AcornConnection.Transport {
+        final List<byte[]> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
 
-            @Override
-            public InputStream getInputStream() {
-                return stdout;
-            }
+        @Override
+        public void send(byte[] frameBytes) {
+            sent.add(frameBytes);
+        }
 
-            @Override
-            public InputStream getErrorStream() {
-                return InputStream.nullInputStream();
-            }
+        @Override
+        public void close() {
+        }
 
-            @Override
-            public int waitFor() {
-                return 0;
-            }
+        List<dev.orchard.gateway.acorn.protocol.Frame> frames() {
+            return sent.stream().map(dev.orchard.gateway.acorn.protocol.Frame::decode).toList();
+        }
+    }
 
-            @Override
-            public int exitValue() {
-                return 0;
-            }
+    private static void agentSend(dev.orchard.gateway.acorn.AcornConnection conn,
+                                  dev.orchard.gateway.acorn.protocol.Frame frame) {
+        conn.onBytes(frame.encoded());
+    }
 
-            @Override
-            public void destroy() {
+    /** Plays the daemon: OPEN_OK, then output() under WINDOW pacing, then EXIT and CLOSE_WRITE. */
+    private static void feedLikeAnAgent(dev.orchard.gateway.acorn.AcornConnection conn, FakeTransport transport) {
+        try {
+            dev.orchard.gateway.acorn.protocol.Frame open = awaitFrame(transport,
+                f -> f.type() == dev.orchard.gateway.acorn.protocol.FrameType.OPEN_EXEC);
+            int id = open.streamId();
+            agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
+                dev.orchard.gateway.acorn.protocol.FrameType.WINDOW, id,
+                new dev.orchard.gateway.acorn.protocol.Messages.Window(
+                    dev.orchard.gateway.acorn.protocol.Frame.INITIAL_WINDOW).encode()));
+            agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
+                dev.orchard.gateway.acorn.protocol.FrameType.OPEN_OK, id, new byte[0]));
+
+            byte[] out = output();
+            int sentBytes = 0;
+            while (sentBytes < out.length && !conn.isClosed()) {
+                long granted = dev.orchard.gateway.acorn.protocol.Frame.INITIAL_WINDOW;
+                for (var frame : transport.frames()) {
+                    if (frame.type() == dev.orchard.gateway.acorn.protocol.FrameType.WINDOW && frame.streamId() == id) {
+                        granted += ((dev.orchard.gateway.acorn.protocol.Messages.Window)
+                            dev.orchard.gateway.acorn.protocol.Messages.decode(frame.type(), frame.payload())).budget();
+                    }
+                }
+                long allowed = granted - sentBytes;
+                if (allowed <= 0) {
+                    Thread.sleep(5);
+                    continue;
+                }
+                int n = (int) Math.min(Math.min(allowed, 32 * 1024L), out.length - sentBytes);
+                agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
+                    dev.orchard.gateway.acorn.protocol.FrameType.DATA, id,
+                    java.util.Arrays.copyOfRange(out, sentBytes, sentBytes + n)));
+                sentBytes += n;
             }
-        };
+            if (!conn.isClosed()) {
+                agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
+                    dev.orchard.gateway.acorn.protocol.FrameType.EXIT, id,
+                    new dev.orchard.gateway.acorn.protocol.Messages.Exit(0).encode()));
+                agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
+                    dev.orchard.gateway.acorn.protocol.FrameType.CLOSE_WRITE, id, new byte[0]));
+            }
+        } catch (Exception ignored) {
+            // The gateway side went away (paused client timeout, channel close); the feeder ends.
+        }
+    }
+
+    private static dev.orchard.gateway.acorn.protocol.Frame awaitFrame(
+            FakeTransport transport, java.util.function.Predicate<dev.orchard.gateway.acorn.protocol.Frame> wanted)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            for (var frame : transport.frames()) {
+                if (wanted.test(frame)) {
+                    return frame;
+                }
+            }
+            Thread.sleep(10);
+        }
+        throw new AssertionError("timed out waiting for a frame from the gateway");
     }
 
     /** A cluster whose every exec writes {@link #output()} and succeeds. */

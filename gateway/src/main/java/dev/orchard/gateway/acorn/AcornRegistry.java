@@ -46,7 +46,7 @@ public final class AcornRegistry {
         this(trellis, Clock.systemUTC(), DEFAULT_RECHECK_INTERVAL);
     }
 
-    AcornRegistry(TrellisApiClient trellis, Clock clock, Duration recheckInterval) {
+    public AcornRegistry(TrellisApiClient trellis, Clock clock, Duration recheckInterval) {
         this.trellis = trellis;
         this.clock = clock;
         this.recheckInterval = recheckInterval;
