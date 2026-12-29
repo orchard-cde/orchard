@@ -135,6 +135,33 @@ class GatewayGroveControllerTest {
     }
 
     @Test
+    void agentAccess_allowed_returns204() throws Exception {
+        UUID groveId = UUID.randomUUID();
+        when(service.agentAccess(groveId)).thenReturn(GatewayGroveService.AgentAccess.ALLOWED);
+
+        mockMvc.perform(get("/api/gateway/groves/{groveId}/agent", groveId))
+            .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void agentAccess_cleared_returns403() throws Exception {
+        UUID groveId = UUID.randomUUID();
+        when(service.agentAccess(groveId)).thenReturn(GatewayGroveService.AgentAccess.CLEARED);
+
+        mockMvc.perform(get("/api/gateway/groves/{groveId}/agent", groveId))
+            .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void agentAccess_unknown_returns404() throws Exception {
+        UUID groveId = UUID.randomUUID();
+        when(service.agentAccess(groveId)).thenReturn(GatewayGroveService.AgentAccess.UNKNOWN);
+
+        mockMvc.perform(get("/api/gateway/groves/{groveId}/agent", groveId))
+            .andExpect(status().isNotFound());
+    }
+
+    @Test
     void listKeys_returnsKeys() throws Exception {
         UUID cultivatorId = UUID.randomUUID();
         when(service.listKeys(cultivatorId)).thenReturn(List.of(

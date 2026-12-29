@@ -73,6 +73,26 @@ public class GatewayGroveService {
             gatewayAddress.sshHost(), gatewayAddress.sshPort(), grove.id()));
     }
 
+    /** Whether an acorn daemon may connect for a grove, independent of routability. */
+    public enum AgentAccess {
+        ALLOWED, CLEARED, UNKNOWN
+    }
+
+    /**
+     * Whether an acorn daemon may connect for this grove. Unlike a route this
+     * does not require FLOURISHING — acorn connects while the grove is still
+     * growing — but a grove being cleared, cleared, or orphaned must not hold
+     * a live connection, and an unknown grove has no agent at all.
+     */
+    public AgentAccess agentAccess(UUID groveId) {
+        return groveService.getGrove(groveId)
+            .map(grove -> switch (grove.state()) {
+                case CLEARING, CLEARED, ORPHANED -> AgentAccess.CLEARED;
+                default -> AgentAccess.ALLOWED;
+            })
+            .orElse(AgentAccess.UNKNOWN);
+    }
+
     /** True when a grove with the given id exists (regardless of readiness). */
     public boolean exists(UUID groveId) {
         return groveService.getGrove(groveId).isPresent();

@@ -202,6 +202,38 @@ class TrellisApiClientTest {
     }
 
     @Test
+    void agentStatus_maps204_403_404() {
+        setUp("http://trellis:8080");
+        UUID groveId = UUID.randomUUID();
+        server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId + "/agent"))
+                .andExpect(method(GET))
+                .andExpect(header("Authorization", "Bearer svc-token"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.NO_CONTENT));
+        server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId + "/agent"))
+                .andRespond(withStatus(FORBIDDEN));
+        server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId + "/agent"))
+                .andRespond(withStatus(NOT_FOUND));
+
+        assertThat(client.agentStatus(groveId)).isEqualTo(TrellisApiClient.AgentStatus.ALLOWED);
+        assertThat(client.agentStatus(groveId)).isEqualTo(TrellisApiClient.AgentStatus.CLEARED);
+        assertThat(client.agentStatus(groveId)).isEqualTo(TrellisApiClient.AgentStatus.UNKNOWN);
+        server.verify();
+    }
+
+    @Test
+    void agentStatus_unexpectedStatusThrows() {
+        setUp("http://trellis:8080");
+        UUID groveId = UUID.randomUUID();
+        server.expect(requestTo("http://trellis:8080/api/gateway/groves/" + groveId + "/agent"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR));
+
+        assertThatThrownBy(() -> client.agentStatus(groveId))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("500");
+        server.verify();
+    }
+
+    @Test
     void listKeys_parsesArray() {
         setUp("http://trellis:8080");
         UUID cultivatorId = UUID.randomUUID();

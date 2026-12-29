@@ -47,6 +47,19 @@ public class GatewayGroveController {
             : ResponseEntity.notFound().build();
     }
 
+    /**
+     * Whether an acorn daemon may connect for this grove: 204 while it may,
+     * 403 once it is clearing/cleared/orphaned, 404 when the grove is unknown.
+     */
+    @GetMapping("/groves/{groveId}/agent")
+    public ResponseEntity<Void> agentAccess(@PathVariable UUID groveId) {
+        return switch (gatewayGroveService.agentAccess(groveId)) {
+            case ALLOWED -> ResponseEntity.noContent().build();
+            case CLEARED -> ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            case UNKNOWN -> ResponseEntity.notFound().build();
+        };
+    }
+
     /** Registered SSH public keys for a cultivator, for gateway key matching. */
     @GetMapping("/cultivators/{cultivatorId}/keys")
     public ResponseEntity<List<GatewayKeyResponse>> listKeys(@PathVariable UUID cultivatorId) {

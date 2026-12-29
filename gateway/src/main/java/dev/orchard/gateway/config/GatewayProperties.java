@@ -10,6 +10,14 @@ import java.time.Duration;
 public class GatewayProperties {
 
     private int sshPort = 2222;
+    private int acornPort = 8443;
+    private String acornBindAddress = "0.0.0.0";
+    /** PEM server certificate for the acorn TLS listener; blank means use the generated CA below. */
+    private String acornTlsCert = "";
+    /** PEM private key (PKCS8) for {@link #acornTlsCert}; blank means use the generated CA below. */
+    private String acornTlsKey = "";
+    /** Where the generated acorn CA certificate is written (and re-read) when no TLS cert/key is configured. */
+    private String acornCaPath = Path.of(System.getProperty("user.home"), ".orchard", "gateway-ca.pem").toString();
     private String hostKeyPath = Path.of(System.getProperty("user.home"), ".orchard", "gateway-host-key").toString();
     private String internalSshKeyPath = Path.of(System.getProperty("user.home"), ".ssh", "orchard_ed25519").toString();
     /** How long a relay waits for a client that is not taking output, while its channel stays open. */
@@ -56,6 +64,16 @@ public class GatewayProperties {
 
     public int getSshPort() { return sshPort; }
     public void setSshPort(int sshPort) { this.sshPort = sshPort; }
+    public int getAcornPort() { return acornPort; }
+    public void setAcornPort(int acornPort) { this.acornPort = acornPort; }
+    public String getAcornBindAddress() { return acornBindAddress; }
+    public void setAcornBindAddress(String acornBindAddress) { this.acornBindAddress = acornBindAddress; }
+    public String getAcornTlsCert() { return acornTlsCert; }
+    public void setAcornTlsCert(String acornTlsCert) { this.acornTlsCert = acornTlsCert; }
+    public String getAcornTlsKey() { return acornTlsKey; }
+    public void setAcornTlsKey(String acornTlsKey) { this.acornTlsKey = acornTlsKey; }
+    public String getAcornCaPath() { return acornCaPath; }
+    public void setAcornCaPath(String acornCaPath) { this.acornCaPath = acornCaPath; }
     public String getHostKeyPath() { return hostKeyPath; }
     public void setHostKeyPath(String hostKeyPath) { this.hostKeyPath = hostKeyPath; }
     public String getInternalSshKeyPath() { return internalSshKeyPath; }

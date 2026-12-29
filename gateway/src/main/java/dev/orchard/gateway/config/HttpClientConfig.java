@@ -1,5 +1,6 @@
 package dev.orchard.gateway.config;
 
+import dev.orchard.gateway.acorn.FenceAgentVerifyClient;
 import dev.orchard.gateway.api.TrellisApiClient;
 import dev.orchard.gateway.auth.FenceTokenClient;
 import dev.orchard.gateway.server.HostKeyProvider;
@@ -35,5 +36,11 @@ public class HttpClientConfig {
     @Bean
     TrellisApiClient trellisApiClient(RestClient trellisRestClient, ObjectMapper objectMapper) {
         return new TrellisApiClient(trellisRestClient, objectMapper);
+    }
+
+    @Bean
+    FenceAgentVerifyClient fenceAgentVerifyClient(GatewayProperties properties, FenceTokenClient fenceTokenClient) {
+        RestClient fenceRestClient = TrellisApiClient.buildRestClient(properties.getFence().getIssuerUri(), fenceTokenClient);
+        return new FenceAgentVerifyClient(fenceRestClient);
     }
 }

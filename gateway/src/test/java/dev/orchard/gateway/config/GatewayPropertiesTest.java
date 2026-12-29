@@ -29,6 +29,11 @@ class GatewayPropertiesTest {
             assertThat(props.getOauth2().getClientId()).isEqualTo("orchard-gateway");
             assertThat(props.getTrellis().getBaseUrl()).isEqualTo("http://localhost:8080");
             assertThat(props.getWaitForSpaceTimeout()).isEqualTo(Duration.ofDays(365));
+            assertThat(props.getAcornPort()).isEqualTo(8443);
+            assertThat(props.getAcornBindAddress()).isEqualTo("0.0.0.0");
+            assertThat(props.getAcornTlsCert()).isBlank();
+            assertThat(props.getAcornTlsKey()).isBlank();
+            assertThat(props.getAcornCaPath()).endsWith("/.orchard/gateway-ca.pem");
         });
     }
 

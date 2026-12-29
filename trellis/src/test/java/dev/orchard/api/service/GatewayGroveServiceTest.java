@@ -436,6 +436,32 @@ class GatewayGroveServiceTest {
         assertThat(service.exists(groveId)).isTrue();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"CLEARING", "CLEARED", "ORPHANED"})
+    void agentAccess_clearingStatesAreCleared(String state) {
+        Grove grove = groveWith(GroveState.valueOf(state), vmPlot(PlotState.ROOTED, "127.0.0.1"));
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
+
+        assertThat(service.agentAccess(grove.id())).isEqualTo(GatewayGroveService.AgentAccess.CLEARED);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PREPARING", "PLANTING", "GROWING", "FLOURISHING", "DORMANT", "BLIGHTED"})
+    void agentAccess_otherStatesAreAllowed_evenBeforeFlourishing(String state) {
+        Grove grove = groveWith(GroveState.valueOf(state), vmPlot(PlotState.ROOTED, "127.0.0.1"));
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
+
+        assertThat(service.agentAccess(grove.id())).isEqualTo(GatewayGroveService.AgentAccess.ALLOWED);
+    }
+
+    @Test
+    void agentAccess_unknownGroveIsUnknown() {
+        UUID groveId = UUID.randomUUID();
+        when(groveService.getGrove(groveId)).thenReturn(Optional.empty());
+
+        assertThat(service.agentAccess(groveId)).isEqualTo(GatewayGroveService.AgentAccess.UNKNOWN);
+    }
+
     @Test
     void listKeys_delegatesAndMaps() {
         UUID cultivatorId = UUID.randomUUID();

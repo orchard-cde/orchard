@@ -76,6 +76,35 @@ public class TrellisApiClient {
                 });
     }
 
+    /** Whether an acorn daemon may connect for a grove: still exists and not being cleared. */
+    public enum AgentStatus {
+        ALLOWED, CLEARED, UNKNOWN
+    }
+
+    /**
+     * Asks trellis whether an acorn daemon may (still) connect for this grove.
+     * 204 is allowed, 403 is a grove that is clearing/cleared/orphaned, 404 is
+     * unknown. Any other answer — or trellis being unreachable — throws, so a
+     * caller never treats "could not ask" as permission.
+     */
+    public AgentStatus agentStatus(UUID groveId) {
+        return restClient.get()
+                .uri("/api/gateway/groves/{id}/agent", groveId)
+                .exchange((request, response) -> {
+                    int status = response.getStatusCode().value();
+                    if (status == 204) {
+                        return AgentStatus.ALLOWED;
+                    }
+                    if (status == 403) {
+                        return AgentStatus.CLEARED;
+                    }
+                    if (status == 404) {
+                        return AgentStatus.UNKNOWN;
+                    }
+                    throw new IllegalStateException("Unexpected status " + status + " from trellis");
+                });
+    }
+
     public List<GatewayKey> listKeys(UUID cultivatorId) {
         return restClient.get()
                 .uri("/api/gateway/cultivators/{id}/keys", cultivatorId)

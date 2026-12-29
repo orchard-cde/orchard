@@ -1,0 +1,446 @@
+package dev.orchard.gateway.acorn;
+
+import dev.orchard.gateway.acorn.protocol.Frame;
+import dev.orchard.gateway.acorn.protocol.FrameType;
+import dev.orchard.gateway.acorn.protocol.Messages;
+import dev.orchard.gateway.acorn.protocol.ProtocolException;
+
+import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.LongConsumer;
+
+/**
+ * One multiplexed stream on an acorn connection, opened by the gateway with an
+ * odd stream id. Flow control mirrors the agent side: each direction starts
+ * with {@link Frame#INITIAL_WINDOW} bytes of budget for {@code DATA}/
+ * {@code STDERR} payloads, the receiver returns budget with {@link #consumed}
+ * once its consumer has taken the bytes, and {@link #send} blocks while no
+ * budget remains. One stalled stream therefore holds up only its own sender.
+ *
+ * <p>Inbound events are delivered to the registered handlers in wire order.
+ * Events that arrive before the matching handler is registered (the agent may
+ * produce output the moment a stream opens) are queued and flushed on
+ * registration, in order.
+ */
+public final class AcornStream {
+
+    /** An open failed on the agent side, with the {@code OPEN_ERR} code and message. */
+    public static final class OpenException extends RuntimeException {
+        private final long code;
+
+        public OpenException(long code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public long code() {
+            return code;
+        }
+    }
+
+    /** The agent reset this stream with {@code STREAM_ERR}. */
+    public static final class StreamException extends RuntimeException {
+        private final long code;
+
+        public StreamException(long code, String message) {
+            super(message);
+            this.code = code;
+        }
+
+        public long code() {
+            return code;
+        }
+    }
+
+    private sealed interface Event permits Data, Exit, RemoteCloseWrite, Failed {}
+    private record Data(byte[] payload, boolean stderr) implements Event {}
+    private record Exit(long status) implements Event {}
+    private record RemoteCloseWrite() implements Event {}
+    private record Failed(Throwable cause) implements Event {}
+
+    private final UUID groveId;
+    private final int id;
+    private final AcornConnection connection;
+    private final CompletableFuture<AcornStream> openFuture = new CompletableFuture<>();
+
+    private final ReentrantLock lock = new ReentrantLock();
+    private final Condition budgetAvailable = lock.newCondition();
+    /** What may still be sent on this stream; granted back by the agent's WINDOW frames. */
+    private long sendBudget = Frame.INITIAL_WINDOW;
+    /** Bytes received from the agent, not yet returned with {@link #consumed}. */
+    private int unreturned;
+    private boolean closed;
+    private boolean closeWriteSent;
+    private boolean readClosed;
+
+    private final Object deliveryLock = new Object();
+    private final Deque<Event> pending = new ArrayDeque<>();
+    private BiConsumer<byte[], Boolean> dataHandler;
+    private LongConsumer exitHandler;
+    private Runnable closeWriteHandler;
+    private Consumer<Throwable> errorHandler;
+
+    AcornStream(UUID groveId, int id, AcornConnection connection) {
+        this.groveId = groveId;
+        this.id = id;
+        this.connection = connection;
+    }
+
+    public UUID groveId() {
+        return groveId;
+    }
+
+    public int id() {
+        return id;
+    }
+
+    CompletableFuture<AcornStream> openFuture() {
+        return openFuture;
+    }
+
+    /** Registers the handler for inbound {@code DATA} (stderr {@code false}) and {@code STDERR} (true). */
+    public void onData(BiConsumer<byte[], Boolean> handler) {
+        synchronized (deliveryLock) {
+            dataHandler = handler;
+        }
+        flushPending();
+    }
+
+    /** Registers the handler for the agent's {@code EXIT} status. */
+    public void onExit(LongConsumer handler) {
+        synchronized (deliveryLock) {
+            exitHandler = handler;
+        }
+        flushPending();
+    }
+
+    /** Registers the handler for the agent's {@code CLOSE_WRITE}: no more output will arrive. */
+    public void onCloseWrite(Runnable handler) {
+        synchronized (deliveryLock) {
+            closeWriteHandler = handler;
+        }
+        flushPending();
+    }
+
+    /** Registers the handler for the stream failing: reset, protocol error, or connection loss. */
+    public void onError(Consumer<Throwable> handler) {
+        synchronized (deliveryLock) {
+            errorHandler = handler;
+        }
+        flushPending();
+    }
+
+    public boolean isClosed() {
+        lock.lock();
+        try {
+            return closed;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /**
+     * Sends bytes to the agent as {@code DATA}, in budget-sized pieces, blocking
+     * while the agent has not returned budget. The caller keeps no ownership of
+     * {@code data} after this returns.
+     */
+    public void send(byte[] data) throws IOException {
+        send(data, 0, data.length);
+    }
+
+    public void send(byte[] data, int offset, int length) throws IOException {
+        int pos = offset;
+        int end = offset + length;
+        while (pos < end) {
+            byte[] chunk;
+            lock.lock();
+            try {
+                while (sendBudget == 0 && !closed && !readClosed) {
+                    try {
+                        budgetAvailable.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException("interrupted while sending on acorn stream " + id, e);
+                    }
+                }
+                if (closed || readClosed) {
+                    throw new IOException("acorn stream " + id + " is closed");
+                }
+                int take = (int) Math.min((long) (end - pos), sendBudget);
+                sendBudget -= take;
+                chunk = Arrays.copyOfRange(data, pos, pos + take);
+                pos += take;
+            } finally {
+                lock.unlock();
+            }
+            try {
+                connection.sendFrame(new Frame(FrameType.DATA, id, chunk));
+            } catch (IOException e) {
+                markClosed(e);
+                throw e;
+            }
+        }
+    }
+
+    /** Sends a control frame ({@code WINCH}, {@code SIGNAL}) on this stream. */
+    public void sendControl(Messages.Message message) throws IOException {
+        if (isClosed()) {
+            throw new IOException("acorn stream " + id + " is closed");
+        }
+        connection.sendFrame(new Frame(message.type(), id, message.encode()));
+    }
+
+    /** Sends {@code WINCH} with the new terminal size. */
+    public void winch(long cols, long rows) throws IOException {
+        sendControl(new Messages.Winch(cols, rows));
+    }
+
+    /** Sends {@code SIGNAL} to the stream's process. */
+    public void signal(String name) throws IOException {
+        sendControl(new Messages.Signal(name));
+    }
+
+    /**
+     * Returns {@code n} bytes of inbound budget to the agent as a {@code WINDOW}
+     * frame, after the consumer has taken the bytes. Must not exceed what was
+     * received and not yet returned.
+     */
+    public void consumed(int n) {
+        if (n < 0) {
+            throw new IllegalArgumentException("consumed must not be negative: " + n);
+        }
+        if (n == 0) {
+            return;
+        }
+        lock.lock();
+        try {
+            if (n > unreturned) {
+                throw new IllegalArgumentException(
+                        "consumed " + n + " bytes but only " + unreturned + " are outstanding on stream " + id);
+            }
+            unreturned -= n;
+            if (closed) {
+                return;
+            }
+        } finally {
+            lock.unlock();
+        }
+        try {
+            connection.sendFrame(new Frame(FrameType.WINDOW, id, new Messages.Window(n).encode()));
+        } catch (IOException e) {
+            markClosed(e);
+        }
+    }
+
+    /** Half-closes this stream's sending side ({@code CLOSE_WRITE}); the agent sees EOF but may still reply. */
+    public void closeWrite() {
+        lock.lock();
+        try {
+            if (closed || closeWriteSent) {
+                return;
+            }
+            closeWriteSent = true;
+        } finally {
+            lock.unlock();
+        }
+        try {
+            connection.sendFrame(new Frame(FrameType.CLOSE_WRITE, id, new byte[0]));
+        } catch (IOException e) {
+            markClosed(e);
+        }
+    }
+
+    /** Closes the stream outright ({@code CLOSE}) and wakes any blocked sender. */
+    public void close() {
+        boolean wasClosed;
+        lock.lock();
+        try {
+            wasClosed = closed;
+            closed = true;
+            budgetAvailable.signalAll();
+        } finally {
+            lock.unlock();
+        }
+        if (wasClosed) {
+            return;
+        }
+        openFuture.completeExceptionally(new IOException("acorn stream " + id + " closed before it opened"));
+        try {
+            connection.sendFrame(new Frame(FrameType.CLOSE, id, new byte[0]));
+        } catch (IOException ignored) {
+            // The connection is going away anyway.
+        }
+        connection.removeStream(id);
+    }
+
+    // --- agent-side events, called by AcornConnection on its reader thread ---
+
+    void completeOpen() {
+        openFuture.complete(this);
+    }
+
+    void failOpen(Throwable cause) {
+        openFuture.completeExceptionally(cause);
+        markClosed(cause);
+    }
+
+    void receiveData(byte[] payload, boolean stderr) {
+        ProtocolException overflow = null;
+        lock.lock();
+        try {
+            if (closed) {
+                return;
+            }
+            if (payload.length > Frame.INITIAL_WINDOW - unreturned) {
+                overflow = new ProtocolException("window_exceeded",
+                        payload.length + " bytes with only " + (Frame.INITIAL_WINDOW - unreturned) + " of window left");
+            } else {
+                unreturned += payload.length;
+            }
+        } finally {
+            lock.unlock();
+        }
+        if (overflow != null) {
+            // Overran the window it was granted: reset just this stream.
+            try {
+                connection.sendFrame(new Frame(FrameType.STREAM_ERR, id,
+                        new Messages.StreamErr(Messages.CODE_UNSUPPORTED, overflow.getMessage()).encode()));
+            } catch (IOException ignored) {
+                // markClosed below still tears the stream down.
+            }
+            markClosed(overflow);
+            return;
+        }
+        enqueue(new Data(Arrays.copyOf(payload, payload.length), stderr));
+    }
+
+    void receiveWindow(long budget) {
+        ProtocolException overflow = null;
+        lock.lock();
+        try {
+            if (closed) {
+                return;
+            }
+            if (budget > 0xffffffffL - sendBudget) {
+                overflow = new ProtocolException("budget_overflow",
+                        "WINDOW of " + budget + " overflows the u32 budget");
+            } else {
+                sendBudget += budget;
+                budgetAvailable.signalAll();
+            }
+        } finally {
+            lock.unlock();
+        }
+        if (overflow != null) {
+            try {
+                connection.sendFrame(new Frame(FrameType.STREAM_ERR, id,
+                        new Messages.StreamErr(Messages.CODE_PROTOCOL, overflow.getMessage()).encode()));
+            } catch (IOException ignored) {
+                // markClosed below still tears the stream down.
+            }
+            markClosed(overflow);
+        }
+    }
+
+    void receiveExit(long status) {
+        enqueue(new Exit(status));
+    }
+
+    void receiveCloseWrite() {
+        enqueue(new RemoteCloseWrite());
+    }
+
+    void receiveCloseRead() {
+        lock.lock();
+        try {
+            readClosed = true;
+            budgetAvailable.signalAll();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    void receiveStreamError(StreamException cause) {
+        markClosed(cause);
+    }
+
+    /** The agent sent {@code CLOSE}: the stream is gone on its side too. */
+    void receiveClose() {
+        markClosed(null);
+    }
+
+    /** Connection-level teardown: fail the stream and wake its sender. */
+    void failAll(Throwable cause) {
+        markClosed(cause);
+    }
+
+    private void markClosed(Throwable cause) {
+        lock.lock();
+        try {
+            if (closed) {
+                // Still fail a never-completed open, but deliver no second error event.
+                openFuture.completeExceptionally(cause != null ? cause : new IOException("acorn stream " + id + " closed"));
+                return;
+            }
+            closed = true;
+            budgetAvailable.signalAll();
+        } finally {
+            lock.unlock();
+        }
+        openFuture.completeExceptionally(cause != null ? cause : new IOException("acorn stream " + id + " closed"));
+        connection.removeStream(id);
+        if (cause != null) {
+            enqueue(new Failed(cause));
+        }
+    }
+
+    private void enqueue(Event event) {
+        synchronized (deliveryLock) {
+            pending.addLast(event);
+        }
+        flushPending();
+    }
+
+    private void flushPending() {
+        synchronized (deliveryLock) {
+            while (!pending.isEmpty()) {
+                Event event = pending.peekFirst();
+                Runnable deliver = deliverable(event);
+                if (deliver == null) {
+                    return;
+                }
+                pending.pollFirst();
+                deliver.run();
+            }
+        }
+    }
+
+    /** The delivery action for {@code event} under the current handlers, or null if its handler is not registered yet. */
+    private Runnable deliverable(Event event) {
+        if (event instanceof Data data && dataHandler != null) {
+            BiConsumer<byte[], Boolean> handler = dataHandler;
+            return () -> handler.accept(data.payload(), data.stderr());
+        }
+        if (event instanceof Exit exit && exitHandler != null) {
+            LongConsumer handler = exitHandler;
+            return () -> handler.accept(exit.status());
+        }
+        if (event instanceof RemoteCloseWrite && closeWriteHandler != null) {
+            Runnable handler = closeWriteHandler;
+            return handler::run;
+        }
+        if (event instanceof Failed failed && errorHandler != null) {
+            Consumer<Throwable> handler = errorHandler;
+            return () -> handler.accept(failed.cause());
+        }
+        return null;
+    }
+}

@@ -8,6 +8,11 @@ spring:
 orchard:
   gateway:
     ssh-port: ${GATEWAY_SSH_PORT:2222}
+    acorn-port: ${GATEWAY_ACORN_PORT:8443}
+    acorn-bind-address: ${GATEWAY_ACORN_BIND_ADDRESS:0.0.0.0}
+    acorn-tls-cert: ${GATEWAY_ACORN_TLS_CERT:}
+    acorn-tls-key: ${GATEWAY_ACORN_TLS_KEY:}
+    acorn-ca-path: ${GATEWAY_ACORN_CA_PATH:${user.home}/.orchard/gateway-ca.pem}
     host-key-path: ${GATEWAY_HOST_KEY_PATH:${user.home}/.orchard/gateway-host-key}
     internal-ssh-key-path: ${GATEWAY_INTERNAL_SSH_KEY_PATH:${user.home}/.ssh/orchard_ed25519}
     wait-for-space-timeout: ${GATEWAY_WAIT_FOR_SPACE_TIMEOUT:365d}
