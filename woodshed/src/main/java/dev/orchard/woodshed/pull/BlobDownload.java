@@ -8,7 +8,6 @@ import java.nio.channels.FileChannel;
 import java.util.OptionalLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
-import org.springframework.http.HttpStatus;
 
 /**
  * The state of one shared download, between the thread that fills the temp file and the clients that tail it.
@@ -94,9 +93,7 @@ final class BlobDownload {
     void end() {
         lock.lock();
         try {
-            if (phase == Phase.PENDING) {
-                refused(new BlobService.Result.Failed(HttpStatus.BAD_GATEWAY.value(), null));
-            } else if (phase == Phase.STREAMING) {
+            if (phase == Phase.PENDING || phase == Phase.STREAMING) {
                 change(Phase.ABORTED, () -> {
                 });
             }

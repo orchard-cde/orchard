@@ -197,6 +197,10 @@ public class BlobService {
                 return leader ? relay(source, digest, download.handover(), false, null)
                         : forward(source, digest, false, null);
             }
+            if (phase == BlobDownload.Phase.ABORTED) {
+                download.release();
+                return new Result.Failed(HttpStatus.BAD_GATEWAY.value(), null);
+            }
             return new Result.Content(HttpStatus.OK.value(), download.length(), null, tail(source.upstream(), digest, download));
         }
     }
