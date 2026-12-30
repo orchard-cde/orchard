@@ -273,8 +273,9 @@ class AcornE2ETest {
         Result put = ssh.sftp(batch);
         assertThat(put.exit()).as("%s: sftp put (%s)", step, put).isZero();
         String sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-        assertThat(ssh.run("sha256sum acorn-e2e.bin", "").out()).as("%s: sftp write reached the grove", step)
-            .startsWith(sha256);
+        // SFTP resolves a relative path against the home directory, while exec starts in the workspace.
+        Result sum = ssh.run("sha256sum \"$HOME/acorn-e2e.bin\"", "");
+        assertThat(sum.out()).as("%s: sftp write reached the grove (%s)", step, sum).startsWith(sha256);
 
         Files.writeString(batch, "get acorn-e2e.bin " + received + "\nrm acorn-e2e.bin\n");
         Result get = ssh.sftp(batch);
