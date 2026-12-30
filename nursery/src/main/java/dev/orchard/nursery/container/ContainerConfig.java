@@ -5,6 +5,8 @@ import dev.orchard.core.model.PlotSizes;
 import dev.orchard.nursery.MachineTypes;
 import dev.orchard.nursery.ProviderConfiguration;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Map;
@@ -17,15 +19,16 @@ import java.util.stream.Stream;
  * {@code tcp://}), null to use the environment's engine, and the memory per CPU count.
  *
  * <p>{@code gatewayUrl} is the WebSocket URL acorn dials inside the grove to reach this host's
- * gateway. Blank means {@link #DEFAULT_GATEWAY_URL}: the local engine's host alias, which the
- * provider injects into every fruit container at creation time.
+ * gateway. It must be a {@code wss://} URL; blank means {@link #DEFAULT_GATEWAY_URL}, the local
+ * engine's host alias (see {@code DevcontainerCli} for when it is added to a container). It is
+ * rewritten into the grove on every start, so it can be changed while groves exist.
  */
 public record ContainerConfig(Path workspaceRoot, String engineUrl,
                               Map<Integer, ContainerConfig.MachineShape> machineTypeMapping,
                               String gatewayUrl)
     implements ProviderConfiguration<ContainerGroveProvider>, MachineTypes<ContainerConfig.MachineShape> {
 
-    /** Host alias injected into engine containers, on the gateway's acorn listener port. */
+    /** The engine's host alias, on the gateway's acorn listener port. */
     public static final String DEFAULT_GATEWAY_URL = "wss://host.docker.internal:8443/acorn/v1/connect";
 
     public record MachineShape(int memoryMb) {
@@ -48,6 +51,19 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
         if (gatewayUrl == null || gatewayUrl.isBlank()) {
             gatewayUrl = DEFAULT_GATEWAY_URL;
         }
+        // acorn dials nothing but wss, and would exit at start on anything else.
+        if (!isWssUrl(gatewayUrl)) {
+            throw new IllegalArgumentException("gatewayUrl must be a wss:// URL with a host: " + gatewayUrl);
+        }
+    }
+
+    private static boolean isWssUrl(String url) {
+        try {
+            URI uri = new URI(url);
+            return "wss".equalsIgnoreCase(uri.getScheme()) && uri.getRawAuthority() != null;
+        } catch (URISyntaxException e) {
+            return false;
+        }
     }
 
     public static ContainerConfig defaults() {
@@ -63,7 +79,6 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
     public Map<String, Object> relocatingFields() {
         Map<String, Object> fields = new java.util.LinkedHashMap<>();
         fields.put("engineUrl", engineUrl);
-        fields.put("gatewayUrl", gatewayUrl);
         return Collections.unmodifiableMap(fields);
     }
 }

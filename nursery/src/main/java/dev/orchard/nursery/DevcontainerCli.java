@@ -7,6 +7,7 @@ import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.ShellQuote;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -35,6 +36,11 @@ public class DevcontainerCli {
         .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
         .build();
 
+    /** devcontainer.json is JSONC. */
+    private static final ObjectMapper jsonc = JsonMapper.builder()
+        .enable(JsonReadFeature.ALLOW_JAVA_COMMENTS, JsonReadFeature.ALLOW_TRAILING_COMMA)
+        .build();
+
     record Outcome(String outcome) {
         boolean isSuccess() {
             return "success".equals(outcome);
@@ -60,11 +66,11 @@ public class DevcontainerCli {
                                     Consumer<String> rawLineConsumer)
             throws IOException, InterruptedException {
         CommandRunner runner = target.runner();
-        Optional<String> overrideConfig = gatewayHostsOverride(target);
+        Optional<Override> override = gatewayHostOverride(target);
         try {
             String cmd = "devcontainer up"
                 + " --workspace-folder " + ShellQuote.quote(target.workspacePath())
-                + overrideConfig.map(path -> " --config " + ShellQuote.quote(path)).orElse("")
+                + override.map(o -> " --override-config " + ShellQuote.quote(o.config())).orElse("")
                 + " --log-format json"
                 + " --skip-post-attach"
                 + " --remove-existing-container"
@@ -92,133 +98,175 @@ public class DevcontainerCli {
             }
             return mapper.readValue(outcomeLine.get(), DevcontainerCliResult.class);
         } finally {
-            overrideConfig.ifPresent(path -> {
-                try {
-                    runner.execute("rm -f " + ShellQuote.quote(path), config.execTimeoutSeconds());
-                } catch (IOException | InterruptedException ignored) {
-                    // Best effort: a leftover override file is inert next to the repo's config.
-                }
-            });
+            if (override.isPresent()) {
+                remove(runner, override.get().directory());
+            }
         }
     }
 
-    /** Host aliases an in-grove daemon dials the gateway by, injected as {@code --add-host} run args. */
-    static final List<String> GATEWAY_HOST_ENTRIES = List.of(
-        "host.docker.internal:host-gateway", "host.containers.internal:host-gateway");
-
-    private static final String OVERRIDE_CONFIG_NAME = ".orchard-acorn-devcontainer.json";
+    /** The host alias an in-grove acorn daemon dials the gateway by on a docker engine. */
+    static final String GATEWAY_HOST_ENTRY = "host.docker.internal:host-gateway";
 
     /**
-     * For an engine container, writes a copy of the workspace's devcontainer.json with the
-     * gateway host aliases merged into {@code runArgs}, next to the original, and returns its
-     * path for {@code --config}. The CLI has no {@code --add-host} option of its own, and
-     * {@code runArgs} is how an image-based devcontainer carries create-time flags; placing the
-     * override beside the original keeps relative paths (build contexts, features) resolving as
-     * they did. Any failure — no config found, unparseable JSONC, unwritable workspace — logs and
-     * returns empty, so provisioning proceeds exactly as before (acorn then reports the gateway
-     * unreachable instead of the grove failing to plant).
+     * Whether fruit containers grown on the target need the alias added: podman puts it in every
+     * container's {@code /etc/hosts} itself, docker on Linux does not.
      */
-    private Optional<String> gatewayHostsOverride(ExecTarget target) {
-        if (target.runtime() == null) {
+    static boolean addsGatewayAlias(ExecTarget target) {
+        return target.gatewayAlias() && target.runtime() == ContainerRuntime.DOCKER;
+    }
+
+    /** A temporary directory on the host holding the override config passed to {@code up}. */
+    private record Override(String directory, String config) {}
+
+    /**
+     * Where the alias is needed, writes a full copy of the workspace's devcontainer.json that also
+     * adds it, for {@code --override-config}. The CLI has no {@code --add-host} option of its own,
+     * and keeps resolving relative paths against the original file. An image or Dockerfile config
+     * gets it through {@code runArgs}; a compose config, which ignores {@code runArgs}, through one
+     * more compose file setting {@code extra_hosts}.
+     *
+     * <p>Any failure (no config found, unparseable JSONC, unwritable temp directory) logs and
+     * returns empty, so provisioning proceeds as it would without acorn.
+     */
+    private Optional<Override> gatewayHostOverride(ExecTarget target) throws InterruptedException {
+        if (!addsGatewayAlias(target)) {
             return Optional.empty();
         }
         String workspace = target.workspacePath();
-        List<String> candidates = List.of(
-            workspace + "/.devcontainer/devcontainer.json",
-            workspace + "/.devcontainer.json");
-        for (String candidate : candidates) {
+        for (String candidate : List.of(
+                workspace + "/.devcontainer/devcontainer.json", workspace + "/.devcontainer.json")) {
             Optional<String> content = target.runner().readFile(candidate);
-            if (content.isEmpty()) {
-                continue;
-            }
-            try {
-                ObjectNode root = (ObjectNode) mapper.readTree(stripJsonComments(content.get()));
-                ArrayNode runArgs = runArgsArray(root).orElse(null);
-                if (runArgs == null) {
-                    log.warn("devcontainer.json at {} has a non-array runArgs; not injecting gateway hosts", candidate);
-                    return Optional.empty();
-                }
-                for (String entry : GATEWAY_HOST_ENTRIES) {
-                    if (!runArgsHas(runArgs, entry)) {
-                        runArgs.add("--add-host");
-                        runArgs.add(entry);
-                    }
-                }
-                String overridePath = candidate.substring(0, candidate.lastIndexOf('/') + 1) + OVERRIDE_CONFIG_NAME;
-                byte[] json = mapper.writeValueAsBytes(root);
-                target.runner().execute("cat > " + ShellQuote.quote(overridePath), json, config.execTimeoutSeconds());
-                log.debug("Injected gateway host aliases into devcontainer run args via {}", overridePath);
-                return Optional.of(overridePath);
-            } catch (IOException | InterruptedException e) {
-                if (e instanceof InterruptedException) {
-                    Thread.currentThread().interrupt();
-                }
-                log.warn("Could not inject gateway host aliases from {}: {}", candidate, e.getMessage());
-                return Optional.empty();
-            } catch (RuntimeException e) {
-                log.warn("Could not parse {} to inject gateway host aliases: {}", candidate, e.getMessage());
-                return Optional.empty();
+            if (content.isPresent()) {
+                return writeOverride(target.runner(), candidate, content.get());
             }
         }
         return Optional.empty();
     }
 
-    private static Optional<ArrayNode> runArgsArray(ObjectNode root) {
-        var existing = root.get("runArgs");
-        if (existing == null) {
-            return Optional.of(root.putArray("runArgs"));
+    private Optional<Override> writeOverride(CommandRunner runner, String original, String content)
+            throws InterruptedException {
+        String directory = null;
+        boolean written = false;
+        try {
+            ObjectNode root = (ObjectNode) jsonc.readTree(content);
+            directory = runner.execute("mktemp -d", config.execTimeoutSeconds()).trim();
+            if (directory.isEmpty()) {
+                throw new IOException("mktemp -d printed nothing");
+            }
+            if (root.has("dockerComposeFile")) {
+                if (!addComposeExtraHosts(runner, original, root, directory)) {
+                    return Optional.empty();
+                }
+            } else if (!addRunArgs(original, root)) {
+                return Optional.empty();
+            }
+            String path = directory + "/devcontainer.json";
+            write(runner, path, mapper.writeValueAsBytes(root));
+            written = true;
+            return Optional.of(new Override(directory, path));
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not add the gateway host alias to {}: {}", original, e.getMessage());
+            return Optional.empty();
+        } finally {
+            if (!written && directory != null && !directory.isEmpty()) {
+                remove(runner, directory);
+            }
         }
-        return existing instanceof ArrayNode array ? Optional.of(array) : Optional.empty();
     }
 
-    private static boolean runArgsHas(ArrayNode runArgs, String entry) {
+    private boolean addRunArgs(String original, ObjectNode root) {
+        var existing = root.get("runArgs");
+        if (existing != null && !(existing instanceof ArrayNode)) {
+            log.warn("devcontainer.json at {} has a non-array runArgs; not adding the gateway host", original);
+            return false;
+        }
+        ArrayNode runArgs = existing == null ? root.putArray("runArgs") : (ArrayNode) existing;
         for (var node : runArgs) {
-            if (node.isString() && node.stringValue().contains(entry)) {
+            if (node.isString() && node.stringValue().contains(GATEWAY_HOST_ENTRY)) {
                 return true;
             }
         }
-        return false;
+        runArgs.add("--add-host");
+        runArgs.add(GATEWAY_HOST_ENTRY);
+        return true;
     }
 
-    /** Removes {@code //} and block comments outside strings; devcontainer.json is JSONC. */
-    static String stripJsonComments(String json) {
-        StringBuilder out = new StringBuilder(json.length());
-        boolean inString = false;
-        boolean escaped = false;
-        for (int i = 0; i < json.length(); i++) {
-            char c = json.charAt(i);
-            if (inString) {
-                out.append(c);
-                if (escaped) {
-                    escaped = false;
-                } else if (c == '\\') {
-                    escaped = true;
-                } else if (c == '"') {
-                    inString = false;
-                }
-                continue;
-            }
-            if (c == '"') {
-                inString = true;
-                out.append(c);
-            } else if (c == '/' && i + 1 < json.length() && json.charAt(i + 1) == '/') {
-                while (i < json.length() && json.charAt(i) != '\n') {
-                    i++;
-                }
-                if (i < json.length()) {
-                    out.append('\n');
-                }
-            } else if (c == '/' && i + 1 < json.length() && json.charAt(i + 1) == '*') {
-                i += 2;
-                while (i + 1 < json.length() && !(json.charAt(i) == '*' && json.charAt(i + 1) == '/')) {
-                    i++;
-                }
-                i++;
-            } else {
-                out.append(c);
-            }
+    private boolean addComposeExtraHosts(CommandRunner runner, String original, ObjectNode root, String directory)
+            throws IOException, InterruptedException {
+        var declared = root.get("dockerComposeFile");
+        ArrayNode files = mapper.createArrayNode();
+        if (declared instanceof ArrayNode array) {
+            array.forEach(files::add);
+        } else {
+            files.add(declared);
         }
-        return out.toString();
+        var service = root.get("service");
+        if (files.isEmpty() || service == null || !service.isString()) {
+            log.warn("devcontainer.json at {} names no compose file and service; not adding the gateway host", original);
+            return false;
+        }
+        String owner = networkOwner(runner, original, files, service.stringValue());
+        if (owner == null) {
+            return false;
+        }
+        ObjectNode compose = mapper.createObjectNode();
+        compose.putObject("services").putObject(owner).putArray("extra_hosts").add(GATEWAY_HOST_ENTRY);
+        String path = directory + "/compose.yml";
+        write(runner, path, mapper.writeValueAsBytes(compose));
+        files.add(path);
+        root.set("dockerComposeFile", files);
+        return true;
+    }
+
+    /**
+     * The service whose {@code /etc/hosts} the devcontainer sees: docker refuses {@code extra_hosts}
+     * on a service that joins another's network namespace ({@code network_mode: service:x}), so the
+     * alias goes on the service that owns it. Null when that is a container outside the project.
+     */
+    private String networkOwner(CommandRunner runner, String original, ArrayNode files, String service)
+            throws InterruptedException {
+        String configDir = original.substring(0, original.lastIndexOf('/') + 1);
+        StringBuilder command = new StringBuilder("docker compose");
+        for (var file : files) {
+            String name = file.stringValue();
+            command.append(" -f ").append(ShellQuote.quote(name.startsWith("/") ? name : configDir + name));
+        }
+        try {
+            var services = mapper.readTree(runner.execute(command + " config --format json",
+                config.execTimeoutSeconds())).path("services");
+            String owner = service;
+            for (int hop = 0; hop <= services.size(); hop++) {
+                String mode = services.path(owner).path("network_mode").asString("");
+                if (mode.startsWith("container:")) {
+                    log.warn("Compose service {} joins a container outside the project; not adding the gateway host",
+                        owner);
+                    return null;
+                }
+                if (!mode.startsWith("service:")) {
+                    return owner;
+                }
+                owner = mode.substring("service:".length());
+            }
+            return owner;
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not read the compose config of {}; adding the gateway host to {}: {}",
+                original, service, e.getMessage());
+            return service;
+        }
+    }
+
+    private void write(CommandRunner runner, String path, byte[] content) throws IOException, InterruptedException {
+        runner.execute("cat > " + ShellQuote.quote(path), content, config.execTimeoutSeconds());
+    }
+
+    private void remove(CommandRunner runner, String directory) {
+        try {
+            runner.execute("rm -rf " + ShellQuote.quote(directory), config.execTimeoutSeconds());
+        } catch (IOException e) {
+            log.warn("Could not remove {}: {}", directory, e.getMessage());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

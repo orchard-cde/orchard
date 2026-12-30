@@ -17,8 +17,16 @@ import java.util.UUID;
  *                      plot's containers by that label, so it must be the real plot id
  * @param runtime       the container runtime whose CLI the channel invokes; null when the runner's
  *                      host is the grove itself
+ * @param gatewayAlias  whether fruit containers grown here must be able to resolve the engine host's
+ *                      alias, so an in-grove acorn daemon can dial the gateway; true only for engine
+ *                      container plots while acorn is enabled
  */
-public record ExecTarget(CommandRunner runner, String workspacePath, UUID targetId, ContainerRuntime runtime) {
+public record ExecTarget(CommandRunner runner, String workspacePath, UUID targetId, ContainerRuntime runtime,
+                         boolean gatewayAlias) {
+
+    public ExecTarget(CommandRunner runner, String workspacePath, UUID targetId, ContainerRuntime runtime) {
+        this(runner, workspacePath, targetId, runtime, false);
+    }
 
     /** The exec that runs a command in the fruit {@code containerId} over {@link #runner}. */
     public ContainerExec containerExec(String containerId) {

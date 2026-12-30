@@ -14,8 +14,9 @@ import java.time.Duration;
 public class ProviderInstanceConfig {
 
     @Bean
-    public ProviderFactory providerFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig) {
-        return new ProviderFactory(fruitGrower, devcontainerCliConfig);
+    public ProviderFactory providerFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig,
+                                           @Value("${orchard.acorn.enabled:false}") boolean acornEnabled) {
+        return new ProviderFactory(fruitGrower, devcontainerCliConfig, acornEnabled);
     }
 
     @Bean(destroyMethod = "close")

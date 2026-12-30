@@ -46,11 +46,24 @@ public class ContainerGroveProvider extends AbstractGroveProvider<EngineContaine
     private final ContainerConfig config;
     private final ContainerCommandRunner engine;
 
+    private final boolean acornEnabled;
+
     public ContainerGroveProvider(UUID id, String name, ContainerConfig config, FruitGrower fruitGrower,
                                   ContainerCommandRunner engine) {
+        this(id, name, config, fruitGrower, engine, false);
+    }
+
+    public ContainerGroveProvider(UUID id, String name, ContainerConfig config, FruitGrower fruitGrower,
+                                  ContainerCommandRunner engine, boolean acornEnabled) {
         super(id, name, EngineContainerPlot.class, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.engine = engine;
+        this.acornEnabled = acornEnabled;
+    }
+
+    @Override
+    protected boolean gatewayAlias() {
+        return acornEnabled;
     }
 
     @Override

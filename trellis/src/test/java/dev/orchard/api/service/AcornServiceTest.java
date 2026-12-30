@@ -18,12 +18,16 @@ import dev.orchard.core.model.VmSpec;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ExecTarget;
+import dev.orchard.vine.LocalCommandRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -53,8 +57,12 @@ class AcornServiceTest {
 
         final List<Call> calls = new ArrayList<>();
         String architecture = "amd64";
+        String liveness = "alive\n";
 
         private String answer(String command) {
+            if (command.contains("/proc/")) {
+                return liveness;
+            }
             if (command.contains("{{.Config.Image}}")) {
                 return "sha256:the-image\n";
             }
@@ -169,11 +177,145 @@ class AcornServiceTest {
         assertThat(runner.commands()).anyMatch(c -> c.contains("'exec' '-i'") && c.contains("'-u' 'vscode'") && c.contains("mv -f"));
         assertThat(runner.commands()).anyMatch(c -> c.contains("~/.orchard-acorn") || c.contains("/home/vscode/.orchard-acorn"));
 
-        // The daemon starts detached.
-        assertThat(runner.commands().get(runner.commands().size() - 1))
+        // The daemon starts detached, logging to a file, and is then checked to be alive.
+        int last = runner.commands().size() - 1;
+        assertThat(runner.commands().get(last - 1))
             .contains("'exec' '-d'")
             .contains("daemon")
-            .contains("--config");
+            .contains("--config")
+            .contains("daemon.log");
+        assertThat(runner.commands().get(last)).contains("daemon.pid").contains("/proc/");
+    }
+
+    @Test
+    void start_daemonDeadAfterStart_throwsWithItsLog() {
+        runner.liveness = "dead\nx509: certificate signed by unknown authority\n";
+        EngineContainerPlot plot = enginePlot();
+        stubEngineTarget(plot);
+
+        assertThatThrownBy(() -> service.start(provider, groveWith(plot), ripeFruit()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("exited")
+            .hasMessageContaining("unknown authority");
+    }
+
+    @Test
+    void twoStarts_deliverTwoSecrets() {
+        when(fence.issue(groveId)).thenReturn("first-secret", "second-secret");
+        EngineContainerPlot plot = enginePlot();
+        stubEngineTarget(plot);
+
+        service.start(provider, groveWith(plot), ripeFruit());
+        service.start(provider, groveWith(plot), ripeFruit());
+
+        assertThat(runner.stdins().stream().map(b -> new String(b, StandardCharsets.UTF_8))
+                .filter(s -> s.startsWith("{")))
+            .satisfiesExactly(
+                first -> assertThat(first).contains("\"secret\":\"first-secret\""),
+                second -> assertThat(second).contains("\"secret\":\"second-secret\""));
+    }
+
+    /**
+     * Runs the real in-container scripts in a local shell: {@code podman exec} is a stand-in that
+     * drops its flags, runs the argv here and answers {@code getent} with a temp home.
+     */
+    private ExecTarget localShellTarget(EngineContainerPlot plot, Path root) throws IOException {
+        Path bin = Files.createDirectories(root.resolve("bin"));
+        executable(bin.resolve("getent"), "#!/bin/sh\necho 'u:x:1:1::" + root.resolve("home") + ":/bin/sh'\n");
+        Path podman = executable(bin.resolve("podman"), """
+            #!/bin/sh
+            case "$1" in
+              inspect) echo img; exit 0 ;;
+              image) echo amd64; exit 0 ;;
+            esac
+            shift
+            detach=
+            while :; do
+              case "$1" in
+                -d) detach=1; shift ;;
+                -i) shift ;;
+                -u) shift 2 ;;
+                *) break ;;
+              esac
+            done
+            shift
+            PATH=%s:$PATH
+            if [ -n "$detach" ]; then "$@" </dev/null >/dev/null 2>&1 & exit 0; fi
+            exec "$@"
+            """.formatted(bin));
+        LocalCommandRunner shell = new LocalCommandRunner();
+        CommandRunner rewriting = new CommandRunner() {
+            private String local(String command) {
+                return command.replaceFirst("^'?podman'?", podman.toString());
+            }
+
+            @Override
+            public String execute(String command) throws IOException, InterruptedException {
+                return shell.execute(local(command));
+            }
+
+            @Override
+            public String execute(String command, long timeout) throws IOException, InterruptedException {
+                return shell.execute(local(command), timeout);
+            }
+
+            @Override
+            public String execute(String command, byte[] stdin, long timeout)
+                    throws IOException, InterruptedException {
+                return shell.execute(local(command), stdin, timeout);
+            }
+
+            @Override
+            public void executeStreaming(String command, Consumer<String> consumer, long timeout) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        return new ExecTarget(rewriting, "/ws", plot.id(), ContainerRuntime.PODMAN);
+    }
+
+    private static Path executable(Path path, String content) throws IOException {
+        Files.writeString(path, content);
+        Files.setPosixFilePermissions(path, PosixFilePermissions.fromString("rwxr-xr-x"));
+        return path;
+    }
+
+    private AcornService serviceWithBinary(String script) {
+        return new AcornService(properties, fence, arch -> Optional.of(script.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    @Test
+    void start_inARealShell_reportsADaemonThatDiesAtStart(@TempDir Path root) throws Exception {
+        EngineContainerPlot plot = enginePlot();
+        ExecTarget target = localShellTarget(plot, root);
+        when(provider.execTarget(plot)).thenReturn(target);
+
+        assertThatThrownBy(() -> serviceWithBinary("#!/bin/sh\necho 'bad gateway url' >&2\nexit 1\n")
+                .start(provider, groveWith(plot), ripeFruit()))
+            .hasMessageContaining("exited")
+            .hasMessageContaining("bad gateway url");
+    }
+
+    @Test
+    void start_inARealShell_leavesARunningDaemonAndPrivateFiles(@TempDir Path root) throws Exception {
+        EngineContainerPlot plot = enginePlot();
+        ExecTarget target = localShellTarget(plot, root);
+        when(provider.execTarget(plot)).thenReturn(target);
+        Path dir = root.resolve("home/.orchard-acorn");
+
+        try {
+            serviceWithBinary("#!/bin/sh\nwhile :; do sleep 1; done\n")
+                .start(provider, groveWith(plot), ripeFruit());
+
+            assertThat(Files.getPosixFilePermissions(dir.resolve("config.json")))
+                .isEqualTo(PosixFilePermissions.fromString("rw-------"));
+            assertThat(Files.getPosixFilePermissions(dir))
+                .isEqualTo(PosixFilePermissions.fromString("rwx------"));
+        } finally {
+            Path pid = dir.resolve("daemon.pid");
+            if (Files.exists(pid)) {
+                ProcessHandle.of(Long.parseLong(Files.readString(pid).trim())).ifPresent(ProcessHandle::destroy);
+            }
+        }
     }
 
     @Test

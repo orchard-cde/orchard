@@ -34,7 +34,8 @@ import java.util.function.Function;
  * into {@code ~/.orchard-acorn/}, each via a temp file renamed into place, owned by the remote
  * user. The per-grove secret fence issues on every start appears only inside the config file's
  * stdin payload — never in argv, the environment, an image or a log line. The daemon is then
- * started detached; planting does not wait for its first connection.
+ * started detached, logging to {@code daemon.log} there, and checked a moment later: one that has
+ * already exited fails the start. Planting does not wait for its first connection.
  */
 @Service
 public final class AcornService {
@@ -42,6 +43,7 @@ public final class AcornService {
     private static final Logger log = LoggerFactory.getLogger(AcornService.class);
     private static final JsonMapper CONFIG_MAPPER = JsonMapper.builder().build();
     private static final long TIMEOUT_SECONDS = 120;
+    private static final int SETTLE_SECONDS = 2;
 
     /** Used when the provider carries no gateway URL of its own. */
     public static final String DEFAULT_GATEWAY_URL = ContainerConfig.DEFAULT_GATEWAY_URL;
@@ -119,13 +121,17 @@ public final class AcornService {
 
             String binaryPath = dir + "/orchard-acorn";
             String configPath = dir + "/config.json";
+            String pidFile = ShellQuote.quote(dir + "/daemon.pid");
+            String logFile = ShellQuote.quote(dir + "/daemon.log");
+            sh(target, containerId, user, "rm -f " + pidFile);
             String startCommand = target.containerExec(containerId)
                 .detach(true)
                 .user(user)
-                .shell("exec " + ShellQuote.quote(binaryPath)
-                    + " daemon --config " + ShellQuote.quote(configPath))
+                .shell("umask 077; echo $$ > " + pidFile + "; exec " + ShellQuote.quote(binaryPath)
+                    + " daemon --config " + ShellQuote.quote(configPath) + " > " + logFile + " 2>&1")
                 .commandLine();
             target.runner().execute(startCommand, TIMEOUT_SECONDS);
+            requireAlive(target, containerId, user, grove.id(), pidFile, logFile);
             log.info("Started acorn in grove {} ({} binary, as {})", grove.id(), goArch, user == null ? "container default user" : user);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -148,6 +154,23 @@ public final class AcornService {
             fence.revoke(groveId);
         } catch (RuntimeException e) {
             log.warn("Could not revoke the acorn secret of grove {}: {}", groveId, e.getMessage());
+        }
+    }
+
+    /**
+     * {@code exec -d} reports success once the process is launched, so a daemon that rejects its
+     * config or CA and exits is only visible here. The command line check also rules out a zombie
+     * and a reused pid.
+     */
+    private void requireAlive(ExecTarget target, String containerId, String user, UUID groveId,
+                              String pidFile, String logFile) throws IOException, InterruptedException {
+        String report = sh(target, containerId, user,
+            "sleep " + SETTLE_SECONDS + "; pid=$(cat " + pidFile + " 2>/dev/null); "
+                + "if [ -n \"$pid\" ] && grep -q orchard-acorn \"/proc/$pid/cmdline\" 2>/dev/null; "
+                + "then echo alive; else echo dead; tail -n 5 " + logFile + " 2>/dev/null; fi").trim();
+        if (!report.equals("alive")) {
+            throw new IllegalStateException("acorn in grove " + groveId + " exited right after starting: "
+                + report.replaceFirst("^dead\\s*", ""));
         }
     }
 
@@ -191,7 +214,7 @@ public final class AcornService {
     private void install(ExecTarget target, String containerId, String user, String dir, String name,
                          byte[] content, String mode) throws IOException, InterruptedException {
         String dest = dir + "/" + name;
-        String script = "set -e; d=" + ShellQuote.quote(dir)
+        String script = "set -e; umask 077; d=" + ShellQuote.quote(dir)
             + "; mkdir -p \"$d\"; t=\"$d/.install-tmp\"; trap 'rm -f \"$t\"' EXIT"
             + "; cat > \"$t\"; chmod " + mode + " \"$t\"; mv -f \"$t\" " + ShellQuote.quote(dest);
         String command = target.containerExec(containerId)

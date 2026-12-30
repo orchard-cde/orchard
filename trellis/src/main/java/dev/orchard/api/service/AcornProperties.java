@@ -2,6 +2,8 @@ package dev.orchard.api.service;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.time.Duration;
+
 /**
  * {@code orchard.acorn.*}: whether trellis installs and starts the acorn daemon in container
  * groves at all (default false — a gateway-less setup never runs it), the CA file delivered
@@ -19,6 +21,13 @@ public class AcornProperties {
         private String baseUrl = "http://localhost:7779";
         private String clientId = "orchard-trellis";
         private String clientSecret = "";
+        private Duration connectTimeout = Duration.ofSeconds(5);
+        private Duration readTimeout = Duration.ofSeconds(10);
+
+        public Duration getConnectTimeout() { return connectTimeout; }
+        public void setConnectTimeout(Duration connectTimeout) { this.connectTimeout = connectTimeout; }
+        public Duration getReadTimeout() { return readTimeout; }
+        public void setReadTimeout(Duration readTimeout) { this.readTimeout = readTimeout; }
 
         public String getBaseUrl() { return baseUrl; }
         public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }

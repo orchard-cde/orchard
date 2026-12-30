@@ -209,7 +209,9 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `workspaceRoot` | path | Host directory under which each plot's workspace lives. Nullable: null uses `~/.orchard/plots` on the server. |
 | `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
 | `machineTypeMapping` | map (int → {memoryMb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
-| `gatewayUrl` | string | WebSocket URL the in-grove acorn daemon dials to reach this host's gateway. Nullable: null (or blank) uses `wss://host.docker.internal:8443/acorn/v1/connect`, the host alias injected into every fruit container. |
+| `gatewayUrl` | string | `wss://` URL the in-grove acorn daemon dials to reach this host's gateway. Nullable: null (or blank) uses `wss://host.docker.internal:8443/acorn/v1/connect`. It can be changed while groves exist; each grove reads it when it next starts. |
+
+While `orchard.acorn.enabled` is true, docker fruit containers are created with `host.docker.internal:host-gateway`, which Linux docker does not provide by itself; podman does, so nothing is added there. An image or Dockerfile devcontainer gets it through `runArgs`, a compose devcontainer through an added compose file setting `extra_hosts` on its service (or on the service whose network that one shares), both passed with `--override-config` from a temporary directory. A service that joins a container outside the project gets no alias. The acorn daemon logs to `~/.orchard-acorn/daemon.log` in the grove.
 
 #### kubernetes
 

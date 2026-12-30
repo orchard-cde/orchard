@@ -165,7 +165,8 @@ class ProviderConfigurationsTest {
                 "wss://gw.example:8443/acorn/v1/connect")));
 
         assertThat(config.gatewayUrl()).isEqualTo("wss://gw.example:8443/acorn/v1/connect");
-        assertThat(config.relocatingFields()).containsKey("gatewayUrl");
+        // Rewritten into the grove on every start, so it moves nothing and stays editable.
+        assertThat(config.relocatingFields()).doesNotContainKey("gatewayUrl");
     }
 
     @Test
@@ -363,5 +364,15 @@ class ProviderConfigurationsTest {
     @EnumSource(ProviderType.class)
     void configClass_everyType_isAProviderConfiguration(ProviderType type) {
         assertThat(ProviderConfiguration.class.isAssignableFrom(ProviderConfigurations.configClass(type))).isTrue();
+    }
+
+    @Test
+    void aGatewayUrlThatAcornWouldRefuseIsRejected() {
+        for (String url : new String[] {"ws://gw:8443/acorn/v1/connect", "https://gw:8443/", "wss:///path", "gw:8443"}) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ContainerConfig(null, null, null, url))
+                .as(url)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("wss://");
+        }
     }
 }

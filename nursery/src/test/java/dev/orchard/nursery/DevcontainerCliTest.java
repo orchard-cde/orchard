@@ -7,8 +7,11 @@ import dev.orchard.vine.ExecTarget;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -402,63 +405,132 @@ class DevcontainerCliTest {
             });
     }
 
+    /** Holds one devcontainer.json and records commands and stdin payloads. */
+    static final class ConfigRunner implements CommandRunner {
+        final List<String> calls = new ArrayList<>();
+        final Map<String, String> written = new LinkedHashMap<>();
+        private final String config;
+        String composeConfig = "{\"services\":{\"app\":{}}}";
+
+        ConfigRunner(String config) { this.config = config; }
+
+        @Override
+        public String execute(String c) { return execute(c, 0L); }
+
+        @Override
+        public String execute(String c, long timeoutSeconds) {
+            calls.add(c);
+            if (c.startsWith("mktemp")) {
+                return "/tmp/orchard-x\n";
+            }
+            return c.contains(" config --format json") ? composeConfig : "";
+        }
+
+        @Override
+        public String execute(String c, byte[] stdin, long timeoutSeconds) {
+            calls.add(c);
+            written.put(c, new String(stdin, StandardCharsets.UTF_8));
+            return "";
+        }
+
+        @Override
+        public java.util.Optional<String> readFile(String p) {
+            return p.endsWith("/.devcontainer/devcontainer.json")
+                ? java.util.Optional.of(config) : java.util.Optional.empty();
+        }
+
+        @Override
+        public void executeStreaming(String c, Consumer<String> consumer, long timeoutSeconds) {
+            calls.add(c);
+            consumer.accept("{\"outcome\":\"success\",\"containerId\":\"abc123\"}");
+        }
+
+        String upCommand() {
+            return calls.stream().filter(c -> c.startsWith("devcontainer up")).findFirst().orElseThrow();
+        }
+    }
+
+    private static void up(ConfigRunner runner, ContainerRuntime runtime, boolean gatewayAlias) throws Exception {
+        cliFor().up(new ExecTarget(runner, "/ws", PLOT_ID, runtime, gatewayAlias),
+            UUID.randomUUID(), "my-fruit", line -> {});
+    }
+
+    private static final String IMAGE_CONFIG = """
+        {
+          // the repo's own run args must survive the merge
+          "image": "ubuntu",
+          "runArgs": ["--label", "x=y"],
+        }
+        """;
+
     @Test
-    void up_onAnEngine_injectsGatewayHostAliasesViaRunArgs() throws Exception {
-        var calls = new ArrayList<String>();
-        var writtenOverride = new java.util.concurrent.atomic.AtomicReference<byte[]>();
-        String existingConfig = """
-            {
-              // the repo's own run args must survive the merge
-              "image": "ubuntu",
-              "runArgs": ["--label", "x=y"]
-            }
-            """;
-        CommandRunner runner = new CommandRunner() {
-            @Override
-            public String execute(String c) {
-                calls.add(c);
-                return "";
-            }
+    void up_withGatewayAlias_onDocker_passesAFullCopyOverrideConfig() throws Exception {
+        var runner = new ConfigRunner(IMAGE_CONFIG);
 
-            @Override
-            public String execute(String c, long timeoutSeconds) {
-                calls.add(c);
-                return "";
-            }
+        up(runner, ContainerRuntime.DOCKER, true);
 
-            @Override
-            public String execute(String c, byte[] stdin, long timeoutSeconds) {
-                calls.add(c);
-                writtenOverride.set(stdin);
-                return "";
-            }
-
-            @Override
-            public java.util.Optional<String> readFile(String p) {
-                return p.endsWith("/.devcontainer/devcontainer.json")
-                    ? java.util.Optional.of(existingConfig) : java.util.Optional.empty();
-            }
-
-            @Override
-            public void executeStreaming(String c, Consumer<String> consumer, long timeoutSeconds) {
-                calls.add(c);
-                consumer.accept("{\"outcome\":\"success\",\"containerId\":\"abc123\"}");
-            }
-        };
-
-        cliFor().up(target(runner, "/ws"), UUID.randomUUID(), "my-fruit", line -> {});
-
-        assertThat(calls).anyMatch(c -> c.startsWith("devcontainer up")
-            && c.contains(" --config '/ws/.devcontainer/.orchard-acorn-devcontainer.json'"));
-        String override = new String(writtenOverride.get(), java.nio.charset.StandardCharsets.UTF_8);
-        assertThat(override)
-            .contains("\"--add-host\"")
-            .contains("host.docker.internal:host-gateway")
-            .contains("host.containers.internal:host-gateway")
+        assertThat(runner.upCommand())
+            .contains(" --override-config '/tmp/orchard-x/devcontainer.json'")
+            .doesNotContain(" --config ");
+        assertThat(runner.written.values()).singleElement().satisfies(override -> assertThat(override)
+            .contains("\"--add-host\",\"host.docker.internal:host-gateway\"")
             .contains("\"--label\"")
-            .contains("\"ubuntu\"");
-        // The merged override is removed afterwards; the workspace keeps only the repo's config.
-        assertThat(calls).anyMatch(c -> c.contains("rm -f '/ws/.devcontainer/.orchard-acorn-devcontainer.json'"));
+            .contains("\"ubuntu\""));
+        // Nothing is written into the checkout, and the temp directory is removed.
+        assertThat(runner.written.keySet()).noneMatch(c -> c.contains("/ws/"));
+        assertThat(runner.calls).contains("rm -rf '/tmp/orchard-x'");
+    }
+
+    @Test
+    void up_withoutGatewayAlias_runsExactlyTheSameCommandsAsBefore() throws Exception {
+        var runner = new ConfigRunner(IMAGE_CONFIG);
+
+        up(runner, ContainerRuntime.DOCKER, false);
+
+        assertThat(runner.calls).singleElement().satisfies(c -> assertThat(c)
+            .startsWith("devcontainer up")
+            .doesNotContain("--override-config")
+            .doesNotContain("--config "));
+    }
+
+    @Test
+    void up_withGatewayAlias_onPodman_needsNoOverride() throws Exception {
+        var runner = new ConfigRunner(IMAGE_CONFIG);
+
+        up(runner, ContainerRuntime.PODMAN, true);
+
+        assertThat(runner.upCommand()).doesNotContain("--override-config");
+        assertThat(runner.written).isEmpty();
+    }
+
+    @Test
+    void up_compose_addsAnExtraHostsFileForTheService() throws Exception {
+        var runner = new ConfigRunner("""
+            {"dockerComposeFile": "compose.yml", "service": "app"}
+            """);
+
+        up(runner, ContainerRuntime.DOCKER, true);
+
+        assertThat(runner.calls).contains(
+            "docker compose -f '/ws/.devcontainer/compose.yml' config --format json");
+        assertThat(runner.written).containsEntry("cat > '/tmp/orchard-x/compose.yml'",
+            "{\"services\":{\"app\":{\"extra_hosts\":[\"host.docker.internal:host-gateway\"]}}}");
+        assertThat(runner.written.get("cat > '/tmp/orchard-x/devcontainer.json'"))
+            .contains("\"dockerComposeFile\":[\"compose.yml\",\"/tmp/orchard-x/compose.yml\"]")
+            .doesNotContain("runArgs");
+        assertThat(runner.upCommand()).contains(" --override-config '/tmp/orchard-x/devcontainer.json'");
+    }
+
+    @Test
+    void up_compose_putsTheAliasOnTheServiceThatOwnsTheNetwork() throws Exception {
+        var runner = new ConfigRunner("""
+            {"dockerComposeFile": ["compose.yml"], "service": "app"}
+            """);
+        runner.composeConfig = "{\"services\":{\"app\":{\"network_mode\":\"service:db\"},\"db\":{}}}";
+
+        up(runner, ContainerRuntime.DOCKER, true);
+
+        assertThat(runner.written.get("cat > '/tmp/orchard-x/compose.yml'")).startsWith("{\"services\":{\"db\":");
     }
 
     @Test

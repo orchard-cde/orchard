@@ -492,6 +492,17 @@ class GroveServiceTest {
     }
 
     @Test
+    void provision_acornFailingToStart_blightsTheGrove() throws Exception {
+        org.mockito.Mockito.doThrow(new IllegalStateException("acorn died"))
+            .when(acornService).start(any(), any(), any());
+
+        provisionRecording(containerPlot(), "https://github.com/user/repo", "main", "/h/ws",
+            mock(CommandRunner.class));
+
+        assertThat(lastSavedGrove().getState()).isEqualTo(GroveState.BLIGHTED);
+    }
+
+    @Test
     void provision_containerPlot_skipsCloudInit() throws Exception {
         CommandRunner runner = mock(CommandRunner.class);
         List<String> commands = provisionRecording(containerPlot(),
