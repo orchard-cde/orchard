@@ -1,5 +1,6 @@
 package dev.orchard.nursery.qemu;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.VmPlot;
 import dev.orchard.nursery.CloudInitTemplate;
 import dev.orchard.nursery.DevcontainerCliConfig;
@@ -22,9 +23,11 @@ class DefaultQemuCommands implements QemuCommands {
     private static final Logger log = LoggerFactory.getLogger(DefaultQemuCommands.class);
 
     private final QemuConfig config;
+    private final WoodshedSettings woodshed;
     private final DevcontainerCliConfig devcontainerCliConfig;
 
-    DefaultQemuCommands(QemuConfig config, DevcontainerCliConfig devcontainerCliConfig) {
+    DefaultQemuCommands(QemuConfig config, DevcontainerCliConfig devcontainerCliConfig, WoodshedSettings woodshed) {
+        this.woodshed = woodshed;
         this.config = config;
         this.devcontainerCliConfig = devcontainerCliConfig;
     }
@@ -101,9 +104,9 @@ class DefaultQemuCommands implements QemuCommands {
             "ssh_authorized_keys_block", sshBlock,
             "cli_version", devcontainerCliConfig.version(),
             "woodshed_write_files",
-            WoodshedCloudInit.writeFiles(config.woodshedUrl(), config.woodshedRegistriesOrDefault()),
+            WoodshedCloudInit.writeFiles(woodshed.url(), woodshed.registriesOrDefault()),
             "woodshed_boot_check",
-            WoodshedCloudInit.bootCheck(config.woodshedUrl(), config.woodshedRegistriesOrDefault())
+            WoodshedCloudInit.bootCheck(woodshed.url(), woodshed.registriesOrDefault())
         ));
     }
 

@@ -8,18 +8,12 @@ import dev.orchard.nursery.SshKeyed;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
  * Configuration for the QEMU seedling provider.
  *
- * @param woodshedUrl        base URL of the Woodshed image cache as the VM reaches it; null leaves it to
- *                           {@link WoodshedDefaults}, and it is off when that is null too
- * @param woodshedRegistries comma-separated registry hosts to pull through Woodshed; null leaves it to
- *                           {@link WoodshedDefaults}, then to {@link #woodshedRegistriesOrDefault()}
  */
 public record QemuConfig(
     Path qemuBinary,
@@ -35,9 +29,7 @@ public record QemuConfig(
     String sshPublicKey,
     String serialOutput,
     boolean autoProvision,
-    Path sshKeyPath,
-    String woodshedUrl,
-    String woodshedRegistries
+    Path sshKeyPath
 ) implements ProviderConfiguration<QemuGroveProvider>, SshKeyed, MachineTypes<QemuConfig.MachineShape> {
 
     public record MachineShape(int memoryMb, int diskGb) {
@@ -48,70 +40,10 @@ public record QemuConfig(
             .collect(Collectors.toUnmodifiableMap(PlotResources::cpuCores,
                 r -> new MachineShape(r.memoryMb(), r.diskGb())));
 
-    private static final String DEFAULT_WOODSHED_REGISTRIES = "docker.io,mcr.microsoft.com,ghcr.io";
-
-    // Both values end up in cloud-init YAML, shell arguments and path segments, so matching is strict:
-    // no registry label may be empty, "..", or start with a hyphen.
-    private static final String LABEL = "[a-z0-9]++(?:-++[a-z0-9]++)*+";
-    private static final String PORT = "(?::(?<port>[0-9]{1,5}))?";
-    private static final Pattern WOODSHED_URL = Pattern.compile("https?://[A-Za-z0-9.\\-]+" + PORT + "/?");
-    private static final Pattern REGISTRY = Pattern.compile(LABEL + "(?:\\." + LABEL + ")*+" + PORT);
-
     public QemuConfig {
         if (machineTypeMapping == null) {
             machineTypeMapping = DEFAULT_MACHINE_TYPES;
         }
-        woodshedUrl = normalizeWoodshedUrl("woodshedUrl", woodshedUrl);
-        woodshedRegistries = validateWoodshedRegistries("woodshedRegistries", woodshedRegistries);
-    }
-
-    static String normalizeWoodshedUrl(String name, String url) {
-        if (url == null || url.isBlank()) {
-            return null;
-        }
-        if (!matchesWithValidPort(WOODSHED_URL, url)) {
-            throw new IllegalArgumentException(name + " must be http(s)://host[:port] without a path, port 1-65535");
-        }
-        return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
-    }
-
-    static String validateWoodshedRegistries(String name, String registries) {
-        if (registries == null) {
-            return null;
-        }
-        for (String registry : registries.split(",", -1)) {
-            if (!matchesWithValidPort(REGISTRY, registry)) {
-                throw new IllegalArgumentException(
-                    name + " must be a comma-separated list of lowercase host[:port] without spaces, port 1-65535");
-            }
-        }
-        return registries;
-    }
-
-    private static boolean matchesWithValidPort(Pattern pattern, String value) {
-        Matcher matcher = pattern.matcher(value);
-        if (!matcher.matches()) {
-            return false;
-        }
-        String port = matcher.group("port");
-        if (port == null) {
-            return true;
-        }
-        int number = Integer.parseInt(port);
-        return number >= 1 && number <= 65535;
-    }
-
-    /** This configuration with each unset Woodshed value taken from the deployment; not for storing. */
-    public QemuConfig withWoodshedDefaults(WoodshedDefaults defaults) {
-        return new QemuConfig(qemuBinary, qemuImgBinary, baseImagePath, vmStoragePath,
-            cloudInitTemplatePath, sshPortRangeStart, sshPortRangeEnd, vncPortRangeStart, machineTypeMapping, enableKvm,
-            sshPublicKey, serialOutput, autoProvision, sshKeyPath,
-            woodshedUrl != null ? woodshedUrl : defaults.url(),
-            woodshedRegistries != null ? woodshedRegistries : defaults.registries());
-    }
-
-    public String woodshedRegistriesOrDefault() {
-        return woodshedRegistries != null ? woodshedRegistries : DEFAULT_WOODSHED_REGISTRIES;
     }
 
     @Override
@@ -134,9 +66,7 @@ public record QemuConfig(
             "",
             QemuPlatformDefaults.defaultSerialOutput(),
             true,
-            QemuPlatformDefaults.defaultSshKeyPath(),
-            null,
-            null
+            QemuPlatformDefaults.defaultSshKeyPath()
         );
     }
 
@@ -159,8 +89,6 @@ public record QemuConfig(
         private String serialOutput = "stdio";
         private boolean autoProvision = true;
         private Path sshKeyPath = QemuPlatformDefaults.defaultSshKeyPath();
-        private String woodshedUrl;
-        private String woodshedRegistries;
 
         public Builder qemuBinary(Path path) { this.qemuBinary = path; return this; }
         public Builder qemuImgBinary(Path path) { this.qemuImgBinary = path; return this; }
@@ -176,13 +104,11 @@ public record QemuConfig(
         public Builder serialOutput(String serialOutput) { this.serialOutput = serialOutput; return this; }
         public Builder autoProvision(boolean autoProvision) { this.autoProvision = autoProvision; return this; }
         public Builder sshKeyPath(Path sshKeyPath) { this.sshKeyPath = sshKeyPath; return this; }
-        public Builder woodshedUrl(String woodshedUrl) { this.woodshedUrl = woodshedUrl; return this; }
-        public Builder woodshedRegistries(String registries) { this.woodshedRegistries = registries; return this; }
 
         public QemuConfig build() {
             return new QemuConfig(qemuBinary, qemuImgBinary, baseImagePath, vmStoragePath,
                 cloudInitTemplatePath, sshPortRangeStart, sshPortRangeEnd, vncPortRangeStart, machineTypeMapping, enableKvm,
-                sshPublicKey, serialOutput, autoProvision, sshKeyPath, woodshedUrl, woodshedRegistries);
+                sshPublicKey, serialOutput, autoProvision, sshKeyPath);
         }
     }
 

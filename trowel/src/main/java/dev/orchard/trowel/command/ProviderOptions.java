@@ -237,17 +237,6 @@ abstract class ProviderOptions {
         @CommandLine.Option(names = "--ssh-key-path", description = "Orchard private SSH key")
         Path sshKeyPath;
 
-        @CommandLine.Option(names = "--woodshed-url",
-            description = "Woodshed image cache as the VM reaches it; omitted on add uses the server's "
-                + "orchard.woodshed.url, off if that is unset")
-        String woodshedUrl;
-
-        @CommandLine.Option(names = "--woodshed-registries",
-            description = "Comma-separated registries pulled through Woodshed; "
-                + "omitted on add uses the server's orchard.woodshed.registries, "
-                + "else docker.io,mcr.microsoft.com,ghcr.io")
-        String woodshedRegistries;
-
         @Override
         void collect(Fields f) {
             f.required("qemuBinary", qemuBinary);
@@ -264,8 +253,6 @@ abstract class ProviderOptions {
             f.required("serialOutput", serialOutput);
             f.flag("autoProvision", autoProvision);
             f.nullable("sshKeyPath", sshKeyPath);
-            f.nullable("woodshedUrl", woodshedUrl);
-            f.nullable("woodshedRegistries", woodshedRegistries);
         }
     }
 
