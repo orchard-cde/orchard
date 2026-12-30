@@ -49,14 +49,14 @@ import static dev.orchard.e2e.E2ETestConstants.TEST_REPO_URL;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-final class GroveClient {
+public final class GroveClient {
 
     private static final Logger log = LoggerFactory.getLogger(GroveClient.class);
 
     private final RestTemplate restTemplate = new RestTemplate();
     private final String baseUrl;
 
-    GroveClient(String baseUrl) {
+    public GroveClient(String baseUrl) {
         this.baseUrl = baseUrl;
     }
 
@@ -64,7 +64,7 @@ final class GroveClient {
         return plant(null);
     }
 
-    UUID plant(String provider) {
+    public UUID plant(String provider) {
         return plant(TEST_REPO_URL, TEST_REPO_BRANCH, provider);
     }
 
@@ -84,7 +84,7 @@ final class GroveClient {
         return response.getBody().id();
     }
 
-    ProviderInstanceResponse provider(String name) {
+    public ProviderInstanceResponse provider(String name) {
         ResponseEntity<List<ProviderInstanceResponse>> response = restTemplate.exchange(
             baseUrl + "/api/nursery/providers", HttpMethod.GET, null,
             new ParameterizedTypeReference<List<ProviderInstanceResponse>>() {});
@@ -106,7 +106,7 @@ final class GroveClient {
         return response.getBody();
     }
 
-    void registerSshKey(String name, String publicKey) {
+    public void registerSshKey(String name, String publicKey) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         ResponseEntity<Void> response = restTemplate.exchange(baseUrl + "/api/ssh-keys", HttpMethod.POST,
@@ -114,7 +114,7 @@ final class GroveClient {
         assertThat(response.getStatusCode()).as("register ssh key: status").isEqualTo(HttpStatus.CREATED);
     }
 
-    void updateProvider(ProviderInstanceResponse current, Map<String, Object> config) {
+    public void updateProvider(ProviderInstanceResponse current, Map<String, Object> config) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         Map<String, Object> body = Map.of("name", current.name(), "type", current.type(), "config", config);
@@ -130,7 +130,7 @@ final class GroveClient {
         updateProvider(qemu, QemuInstanceConfig.e2e(qemu.config()));
     }
 
-    ProviderInstanceResponse configureContainer(Path workspaceRoot) {
+    public ProviderInstanceResponse configureContainer(Path workspaceRoot) {
         var container = provider("container");
         Map<String, Object> config = new LinkedHashMap<>(container.config());
         config.put("workspaceRoot", workspaceRoot.toString());
@@ -155,7 +155,7 @@ final class GroveClient {
         return resp;
     }
 
-    GroveResponse awaitRooted(UUID groveId, String step) {
+    public GroveResponse awaitRooted(UUID groveId, String step) {
         await()
             .atMost(GROVE_FLOURISHING_TIMEOUT)
             .pollInterval(POLL_INTERVAL)
@@ -172,7 +172,7 @@ final class GroveClient {
         return resp;
     }
 
-    void stopAndAwaitDormant(UUID groveId) {
+    public void stopAndAwaitDormant(UUID groveId) {
         ResponseEntity<GroveResponse> response = restTemplate.postForEntity(
             baseUrl + "/api/groves/" + groveId + "/actions/stop", null, GroveResponse.class);
         assertThat(response.getStatusCode()).as("stop: status").isEqualTo(HttpStatus.OK);
@@ -189,13 +189,13 @@ final class GroveClient {
         assertThat(resp.plot().state()).as("%s: plot state", step).isEqualTo(PlotState.DORMANT);
     }
 
-    void start(UUID groveId) {
+    public void start(UUID groveId) {
         ResponseEntity<GroveResponse> response = restTemplate.postForEntity(
             baseUrl + "/api/groves/" + groveId + "/actions/start", null, GroveResponse.class);
         assertThat(response.getStatusCode()).as("start: status").isEqualTo(HttpStatus.OK);
     }
 
-    void clearAndAwaitCleared(UUID groveId) {
+    public void clearAndAwaitCleared(UUID groveId) {
         ResponseEntity<Void> response = restTemplate.exchange(
             baseUrl + "/api/groves/" + groveId, HttpMethod.DELETE, null, Void.class);
         assertThat(response.getStatusCode()).as("clear: status").isEqualTo(HttpStatus.NO_CONTENT);
@@ -214,7 +214,7 @@ final class GroveClient {
             .isEqualTo(GroveState.CLEARED);
     }
 
-    void clearQuietly(UUID groveId) {
+    public void clearQuietly(UUID groveId) {
         try {
             GroveResponse resp = get(groveId);
             if (resp == null || isTerminal(resp.state())) {

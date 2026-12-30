@@ -19,6 +19,7 @@ dependencies {
 
     "integrationTestImplementation"("info.picocli:picocli:4.7.7")
     "integrationTestImplementation"("org.assertj:assertj-core:3.27.7")
+    "integrationTestImplementation"("org.apache.sshd:sshd-core:2.21.0")
     "integrationTestImplementation"("org.awaitility:awaitility:4.4.1")
     "integrationTestImplementation"(platform("org.junit:junit-bom:6.1.3"))
     "integrationTestImplementation"("org.junit.jupiter:junit-jupiter")
