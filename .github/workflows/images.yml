@@ -9,7 +9,7 @@ permissions:
 
 env:
   # service:ports entries; '_' separates ports and becomes a space in the PORTS build arg.
-  SERVICES: 'trellis:8080 fence:7779 gateway:2222_8081'
+  SERVICES: 'trellis:8080 fence:7779 gateway:2222_8081_8443'
 
 jobs:
   stage:
