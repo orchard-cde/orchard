@@ -1,5 +1,6 @@
 package dev.orchard.trellis.config;
 
+import dev.orchard.api.service.AcornProperties;
 import dev.orchard.core.model.ProviderInstance;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderConfigurations;
@@ -34,7 +35,47 @@ class ProviderInstanceBootstrapTest {
 
     private final ProviderInstanceRepository repository = mock(ProviderInstanceRepository.class);
     private final ProviderInstanceRegistry registry = mock(ProviderInstanceRegistry.class);
-    private final ProviderInstanceBootstrap bootstrap = new ProviderInstanceBootstrap(repository, registry);
+    private final AcornProperties acorn = new AcornProperties();
+    private final ProviderInstanceBootstrap bootstrap = new ProviderInstanceBootstrap(repository, registry, acorn);
+
+    private static final String ACORN_OFF = "container groves have no shell or exec until acorn is enabled";
+
+    private void rows(ProviderType type) {
+        ProviderInstance instance = ProviderInstance.create("a", type,
+            ProviderConfigurations.toConfig(type == ProviderType.CONTAINER
+                ? ContainerConfig.defaults() : QemuConfig.platformDefaults())).withDefault(true);
+        when(repository.count()).thenReturn(1L);
+        when(repository.findAll()).thenReturn(List.of(ProviderInstanceEntity.fromModel(instance)));
+    }
+
+    @Test
+    void containerInstanceWithAcornOff_warns(CapturedOutput output) {
+        acorn.setEnabled(false);
+        rows(ProviderType.CONTAINER);
+
+        bootstrap.run(new DefaultApplicationArguments());
+
+        assertThat(output).contains("WARN").contains(ACORN_OFF).contains("ORCHARD_ACORN_ENABLED");
+    }
+
+    @Test
+    void containerInstanceWithAcornOn_doesNotWarn(CapturedOutput output) {
+        rows(ProviderType.CONTAINER);
+
+        bootstrap.run(new DefaultApplicationArguments());
+
+        assertThat(output).doesNotContain(ACORN_OFF);
+    }
+
+    @Test
+    void noContainerInstanceWithAcornOff_doesNotWarn(CapturedOutput output) {
+        acorn.setEnabled(false);
+        rows(ProviderType.QEMU_LOCAL);
+
+        bootstrap.run(new DefaultApplicationArguments());
+
+        assertThat(output).doesNotContain(ACORN_OFF);
+    }
 
     @Test
     void emptyTable_seedsQemuLocalAsDefaultAndContainer_thenLoadsBoth() {
