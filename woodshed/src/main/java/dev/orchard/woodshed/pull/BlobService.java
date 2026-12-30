@@ -183,25 +183,30 @@ public class BlobService {
             if (leader) {
                 start(digest, download);
             }
-            BlobDownload.Phase phase = download.awaitStart();
-            if (phase == BlobDownload.Phase.REFUSED) {
-                download.release();
-                // Another repository may well have what this one was refused.
-                if (!leader && !download.source().equals(source)) {
-                    continue;
+            switch (download.awaitStart()) {
+                case REFUSED -> {
+                    download.release();
+                    // Another repository may well have what this one was refused.
+                    if (!leader && !download.source().equals(source)) {
+                        continue;
+                    }
+                    return download.refusal();
                 }
-                return download.refusal();
+                case PROXY -> {
+                    download.release();
+                    return leader ? relay(source, digest, download.handover(), false, null)
+                            : forward(source, digest, false, null);
+                }
+                case ABORTED -> {
+                    download.release();
+                    return new Result.Failed(HttpStatus.BAD_GATEWAY.value(), null);
+                }
+                case STREAMING, VERIFIED -> {
+                    return new Result.Content(HttpStatus.OK.value(), download.length(), null,
+                        tail(source.upstream(), digest, download));
+                }
+                case PENDING -> throw new IllegalStateException("awaitStart returned while pending");
             }
-            if (phase == BlobDownload.Phase.PROXY) {
-                download.release();
-                return leader ? relay(source, digest, download.handover(), false, null)
-                        : forward(source, digest, false, null);
-            }
-            if (phase == BlobDownload.Phase.ABORTED) {
-                download.release();
-                return new Result.Failed(HttpStatus.BAD_GATEWAY.value(), null);
-            }
-            return new Result.Content(HttpStatus.OK.value(), download.length(), null, tail(source.upstream(), digest, download));
         }
     }
 
