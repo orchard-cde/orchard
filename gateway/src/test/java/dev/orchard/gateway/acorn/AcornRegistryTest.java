@@ -92,6 +92,7 @@ class AcornRegistryTest {
 
         registry.register(first);
         registry.register(second);
+        first.flush();
 
         assertThat(firstClosed).isTrue();
         assertThat(secondClosed).isFalse();
@@ -117,6 +118,7 @@ class AcornRegistryTest {
 
         clock.advance(Duration.ofSeconds(61));
         registry.recheck();
+        connection.flush();
 
         assertThat(transportClosed).isTrue();
         assertThat(registry.connection(groveId)).isEmpty();

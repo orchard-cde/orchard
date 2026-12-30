@@ -6,11 +6,13 @@ import dev.orchard.gateway.acorn.protocol.Messages;
 import dev.orchard.gateway.acorn.protocol.ProtocolException;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
@@ -24,6 +26,7 @@ import java.util.function.LongConsumer;
  * {@code STDERR} payloads, the receiver returns budget with {@link #consumed}
  * once its consumer has taken the bytes, and {@link #send} blocks while no
  * budget remains. One stalled stream therefore holds up only its own sender.
+ * {@link #send} also waits for the wire; nothing else here does.
  *
  * <p>A stream ends with one {@code CLOSE} from each side, or with a
  * {@code STREAM_ERR} from either. Nothing is written for a stream after the
@@ -77,7 +80,7 @@ public final class AcornStream {
     private final AcornConnection connection;
     private final CompletableFuture<AcornStream> openFuture = new CompletableFuture<>();
 
-    /** Held across "still open?" and the wire write, so nothing can follow {@code CLOSE}. */
+    /** Held across "still open?" and queueing the frame, so nothing can follow {@code CLOSE}. */
     private final ReentrantLock wire = new ReentrantLock();
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition budgetAvailable = lock.newCondition();
@@ -199,13 +202,37 @@ public final class AcornStream {
                 lock.unlock();
             }
             try {
-                if (!sendIfOpen(new Frame(FrameType.DATA, id, chunk))) {
-                    throw new IOException("acorn stream " + id + " is closed");
-                }
+                awaitWritten(queueData(new Frame(FrameType.DATA, id, chunk)));
+            } catch (InterruptedIOException e) {
+                throw e; // the frame is still queued; the stream is not at fault
             } catch (IOException e) {
                 markClosed(e);
                 throw e;
             }
+        }
+    }
+
+    private CompletableFuture<Void> queueData(Frame frame) throws IOException {
+        wire.lock();
+        try {
+            if (isClosed()) {
+                throw new IOException("acorn stream " + id + " is closed");
+            }
+            return connection.sendData(frame);
+        } finally {
+            wire.unlock();
+        }
+    }
+
+    /** Waits outside {@code wire}, so a slow link never holds up closing the stream. */
+    private void awaitWritten(CompletableFuture<Void> written) throws IOException {
+        try {
+            written.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("interrupted while sending on acorn stream " + id);
+        } catch (ExecutionException e) {
+            throw new IOException("could not send on acorn stream " + id, e.getCause());
         }
     }
 

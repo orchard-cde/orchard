@@ -285,7 +285,7 @@ class AcornEndpointFramingTest {
     }
 
     @Test
-    void closingAConnectionDoesNotWaitForASendStuckOnADeadPeer() throws Exception {
+    void aPeerThatStopsReadingIsDropped_andNoSenderWaitsForIt() throws Exception {
         serve();
         Socket socket = upgrade();
         read(socket);
@@ -293,18 +293,17 @@ class AcornEndpointFramingTest {
         assertThat(connected()).isTrue();
         AcornConnection connection = registry.connection(groveId).orElseThrow();
         var opening = connection.openStream(new Messages.OpenExec("cat", Map.of(), ""));
-        // The peer never reads again: fill the socket until a write blocks.
+        // The peer never reads again: the socket fills, then the queue behind it.
         Thread sender = Thread.ofVirtual().start(() -> {
             for (int i = 0; i < 2000; i++) {
                 connection.openStream(new Messages.OpenExec("x".repeat(60_000), Map.of(), ""));
             }
         });
-        assertThat(sender.join(Duration.ofSeconds(2))).isFalse();
 
-        Thread closer = Thread.ofVirtual().start(connection::close);
-
-        assertThat(closer.join(Duration.ofSeconds(10))).isTrue();
-        assertThat(sender.join(Duration.ofSeconds(20))).isTrue();
+        assertThat(sender.join(Duration.ofSeconds(10))).isTrue();
+        // The socket is closed under the stuck write, so the writer finishes too.
+        assertThat(Thread.ofVirtual().start(connection::flush).join(Duration.ofSeconds(10))).isTrue();
+        assertThat(connection.isClosed()).isTrue();
         assertThat(opening).isDone();
     }
 }

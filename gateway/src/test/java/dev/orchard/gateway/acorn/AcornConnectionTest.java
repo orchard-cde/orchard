@@ -4,6 +4,7 @@ import dev.orchard.gateway.acorn.protocol.Frame;
 import dev.orchard.gateway.acorn.protocol.FrameType;
 import dev.orchard.gateway.acorn.protocol.Messages;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +16,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -42,7 +44,10 @@ class AcornConnectionTest {
             closed.set(true);
         }
 
+        AcornConnection connection;
+
         List<Frame> frames() {
+            connection.flush();
             return sent.stream().map(Frame::decode).toList();
         }
 
@@ -59,6 +64,7 @@ class AcornConnectionTest {
     private AcornConnection newConnection() throws IOException {
         connection = new AcornConnection(groveId, transport,
                 () -> helloOkCallback.set(true), () -> {});
+        transport.connection = connection;
         connection.start();
         return connection;
     }
@@ -464,5 +470,137 @@ class AcornConnectionTest {
                 closed.add(frame.streamId());
             }
         }
+    }
+
+    /** A link that takes nothing once paused: {@code send} blocks until the transport is closed. */
+    static final class PausableTransport implements AcornConnection.Transport {
+        final List<Frame> sent = new CopyOnWriteArrayList<>();
+        final CountDownLatch closed = new CountDownLatch(1);
+        volatile CountDownLatch paused;
+
+        @Override
+        public void send(byte[] frameBytes) throws IOException {
+            CountDownLatch gate = paused;
+            if (gate != null) {
+                try {
+                    gate.await();
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                if (closed.getCount() == 0) {
+                    throw new IOException("closed");
+                }
+            }
+            sent.add(Frame.decode(frameBytes));
+        }
+
+        void pause() {
+            paused = new CountDownLatch(1);
+        }
+
+        void resume() {
+            CountDownLatch gate = paused;
+            paused = null;
+            gate.countDown();
+        }
+
+        @Override
+        public void close() {
+            closed.countDown();
+            CountDownLatch gate = paused;
+            if (gate != null) {
+                gate.countDown();
+            }
+        }
+    }
+
+    private AcornStream acceptedOn(PausableTransport link, int id) throws Exception {
+        if (connection == null) {
+            connection = new AcornConnection(groveId, link, () -> {
+            }, () -> {
+            });
+            connection.start();
+            handshake();
+        }
+        return accepted(id);
+    }
+
+    /** Sends {@code bytes} of DATA from its own thread; the future ends when the send does. */
+    private static CompletableFuture<Void> sending(AcornStream stream, int bytes) {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        Thread.ofVirtual().start(() -> {
+            try {
+                stream.send(new byte[bytes]);
+                done.complete(null);
+            } catch (IOException e) {
+                done.completeExceptionally(e);
+            }
+        });
+        return done;
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void onAPausedLink_onlyDataSendersWait_andFrameOrderIsKept() throws Exception {
+        PausableTransport link = new PausableTransport();
+        AcornStream busy = acceptedOn(link, 1);
+        AcornStream other = acceptedOn(link, 3);
+        busy.onData((bytes, stderr) -> {
+        });
+        agentSends(new Frame(FrameType.DATA, 1, new byte[4]));
+        link.pause();
+        CompletableFuture<Void> data = sending(busy, 8);
+        Thread.sleep(100);
+
+        // Each of these is called from an SSH I/O thread, or could be.
+        busy.winch(80, 24);
+        busy.signal("INT");
+        busy.consumed(4);
+        connection.openStream(new Messages.OpenTcp("h", 1));
+        busy.closeWrite();
+        busy.close();
+        other.close();
+
+        assertThat(data).isNotDone();
+        link.resume();
+        data.get(5, TimeUnit.SECONDS);
+        connection.flush();
+        assertThat(link.sent).filteredOn(f -> f.streamId() == 1).extracting(Frame::type).containsExactly(
+                FrameType.OPEN_EXEC, FrameType.DATA, FrameType.WINCH, FrameType.SIGNAL, FrameType.WINDOW,
+                FrameType.CLOSE_WRITE, FrameType.CLOSE);
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void closingAPausedLink_releasesDataSenders_andClosesTheTransport() throws Exception {
+        PausableTransport link = new PausableTransport();
+        AcornStream first = acceptedOn(link, 1);
+        AcornStream second = acceptedOn(link, 3);
+        link.pause();
+        CompletableFuture<Void> inFlight = sending(first, 8);
+        CompletableFuture<Void> queued = sending(second, 8);
+        Thread.sleep(100);
+
+        connection.close();
+
+        assertThatThrownBy(() -> inFlight.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(ExecutionException.class);
+        assertThatThrownBy(() -> queued.get(500, TimeUnit.MILLISECONDS)).isInstanceOf(ExecutionException.class);
+        assertThat(link.closed.await(5, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aBacklogPastTheLimit_dropsTheConnection() throws Exception {
+        PausableTransport link = new PausableTransport();
+        acceptedOn(link, 1);
+        link.pause();
+        String command = "x".repeat(60_000);
+
+        for (int i = 0; i <= AcornConnection.MAX_QUEUED_CONTROL_BYTES / command.length() + 2; i++) {
+            connection.openStream(new Messages.OpenExec(command, Map.of(), ""));
+        }
+
+        assertThat(link.closed.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(connection.isClosed()).isTrue();
     }
 }

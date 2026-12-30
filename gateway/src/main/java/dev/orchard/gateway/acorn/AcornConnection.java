@@ -9,7 +9,10 @@ import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -17,6 +20,7 @@ import java.util.UUID;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -26,13 +30,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * carrying v1 frames. The gateway speaks first ({@code HELLO}), the agent
  * answers {@code HELLO_OK}, and only then is the connection offered to the
  * registry. Inbound bytes are reassembled into frames and dispatched to the
- * stream handlers; outbound frames are serialized through one lock so
- * concurrent streams never interleave.
+ * stream handlers.
+ *
+ * <p>Only the connection's writer thread touches the wire. Sending a frame queues
+ * it and returns, because callers include SSH I/O threads that every grove
+ * shares. {@code DATA} senders, which are each stream's own thread, then wait for
+ * their frame to be written; everything else is bounded by
+ * {@link #MAX_QUEUED_CONTROL_BYTES}. A write that stalls is ended by the
+ * transport's owner, which closes this connection.
  */
 public final class AcornConnection {
 
     private static final Logger log = LoggerFactory.getLogger(AcornConnection.class);
     static final String GATEWAY_BUILD = "orchard-gateway";
+    /** Queued frames nobody waits on, beyond which the daemon is not keeping up and is dropped. */
+    static final int MAX_QUEUED_CONTROL_BYTES = 4 << 20;
+    /** How long a closing connection may take to write what is queued, such as {@code ERROR}. */
+    private static final long CLOSE_GRACE_MILLIS = 1_000;
 
     /** The wire under the frames: one binary WebSocket message per frame. */
     public interface Transport {
@@ -47,10 +61,22 @@ public final class AcornConnection {
     private final Runnable onClose;
 
     private final Map<Integer, AcornStream> streams = new ConcurrentHashMap<>();
-    /** The next odd id; every odd id below it has been opened. Written under {@code writeLock}. */
+    /** The next odd id; every odd id below it has been opened. Written under {@code openLock}. */
     private volatile int nextStreamId = 1;
     private final AtomicBoolean closed = new AtomicBoolean();
-    private final Object writeLock = new Object();
+    /** Keeps {@code OPEN} frames queued in stream id order. */
+    private final Object openLock = new Object();
+
+    /** A queued frame; {@code written} is null when nobody waits for it. */
+    private record Outbound(byte[] wire, CompletableFuture<Void> written) {}
+
+    /** The send queue, guarded by itself, as are the fields below it. */
+    private final Deque<Outbound> outbound = new ArrayDeque<>();
+    private Outbound writing;
+    private int queuedControlBytes;
+    private boolean draining;
+    private boolean transportDone;
+    private final AtomicBoolean transportClosed = new AtomicBoolean();
 
     private volatile boolean helloOkReceived;
     private volatile Messages.HelloOk helloOk;
@@ -62,6 +88,7 @@ public final class AcornConnection {
         this.transport = transport;
         this.onHelloOk = onHelloOk;
         this.onClose = onClose;
+        Thread.ofVirtual().name("acorn-write-" + groveId).start(this::writeLoop);
     }
 
     public UUID groveId() {
@@ -98,8 +125,8 @@ public final class AcornConnection {
             return CompletableFuture.failedFuture(e);
         }
         AcornStream stream;
-        // The agent requires ids in increasing order, so allocation and write are one step.
-        synchronized (writeLock) {
+        // The agent requires ids in increasing order, so allocation and queueing are one step.
+        synchronized (openLock) {
             int id = nextStreamId;
             if (id < 0) {
                 return CompletableFuture.failedFuture(
@@ -130,13 +157,114 @@ public final class AcornConnection {
         streams.remove(id);
     }
 
+    /** Queues {@code frame} for the writer. Never blocks on the wire. */
     void sendFrame(Frame frame) throws IOException {
-        if (closed.get()) {
-            throw new IOException("acorn connection for grove " + groveId + " is closed");
-        }
+        enqueue(frame, null);
+    }
+
+    /** As {@link #sendFrame}, completing when the frame has been written or cannot be. */
+    CompletableFuture<Void> sendData(Frame frame) throws IOException {
+        CompletableFuture<Void> written = new CompletableFuture<>();
+        enqueue(frame, written);
+        return written;
+    }
+
+    private void enqueue(Frame frame, CompletableFuture<Void> written) throws IOException {
         byte[] wire = frame.encoded();
-        synchronized (writeLock) {
-            transport.send(wire);
+        synchronized (outbound) {
+            if (closed.get()) {
+                throw closedError();
+            }
+            if (written != null || queuedControlBytes <= MAX_QUEUED_CONTROL_BYTES) {
+                if (written == null) {
+                    queuedControlBytes += wire.length;
+                }
+                outbound.add(new Outbound(wire, written));
+                outbound.notifyAll();
+                return;
+            }
+        }
+        log.warn("acorn grove {} is not taking frames; dropping its connection", groveId);
+        // Not on this thread: the caller may hold a stream's lock, or be an SSH I/O thread.
+        Thread.startVirtualThread(this::close);
+        throw new IOException("acorn connection for grove " + groveId + " is not taking frames");
+    }
+
+    private IOException closedError() {
+        return new IOException("acorn connection for grove " + groveId + " is closed");
+    }
+
+    /** Waits until everything queued has been written, and a closed connection's transport closed. */
+    void flush() {
+        synchronized (outbound) {
+            while (closed.get() ? !transportDone : draining || !outbound.isEmpty()) {
+                try {
+                    outbound.wait();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
+    private void writeLoop() {
+        try {
+            while (true) {
+                Outbound next;
+                synchronized (outbound) {
+                    while (outbound.isEmpty() && !closed.get()) {
+                        outbound.wait();
+                    }
+                    next = outbound.poll();
+                    if (next == null) {
+                        break;
+                    }
+                    writing = next;
+                    draining = true;
+                    if (next.written() == null) {
+                        queuedControlBytes -= next.wire().length;
+                    }
+                }
+                write(next);
+                synchronized (outbound) {
+                    writing = null;
+                    draining = false;
+                    outbound.notifyAll();
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        closeTransport();
+        synchronized (outbound) {
+            transportDone = true;
+            outbound.notifyAll();
+        }
+    }
+
+    private void write(Outbound next) {
+        try {
+            transport.send(next.wire());
+            if (next.written() != null) {
+                next.written().complete(null);
+            }
+        } catch (IOException | RuntimeException e) {
+            log.debug("acorn grove {} write failed: {}", groveId, e.toString());
+            if (next.written() != null) {
+                next.written().completeExceptionally(e);
+            }
+            close();
+        }
+    }
+
+    private void closeTransport() {
+        if (transportClosed.compareAndSet(false, true)) {
+            try {
+                transport.close();
+            } catch (RuntimeException ignored) {
+                // Already gone.
+            }
         }
     }
 
@@ -179,9 +307,16 @@ public final class AcornConnection {
         close();
     }
 
+    /**
+     * Tears the connection down without waiting for the wire: the writer sends what
+     * is queued and closes the transport, which is closed under it if it takes too long.
+     */
     public void close() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
+        synchronized (outbound) {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            outbound.notifyAll();
         }
         IOException cause = new IOException("acorn connection for grove " + groveId + " closed");
         List<AcornStream> open = List.copyOf(streams.values());
@@ -189,11 +324,23 @@ public final class AcornConnection {
         for (AcornStream stream : open) {
             stream.failAll(cause);
         }
-        try {
-            transport.close();
-        } catch (RuntimeException ignored) {
-            // Already gone.
+        // Release DATA senders now: the write in progress may never return.
+        List<CompletableFuture<Void>> waiting = new ArrayList<>();
+        synchronized (outbound) {
+            if (writing != null && writing.written() != null) {
+                waiting.add(writing.written());
+            }
+            outbound.removeIf(frame -> {
+                if (frame.written() == null) {
+                    return false;
+                }
+                waiting.add(frame.written());
+                return true;
+            });
         }
+        waiting.forEach(written -> written.completeExceptionally(cause));
+        CompletableFuture.delayedExecutor(CLOSE_GRACE_MILLIS, TimeUnit.MILLISECONDS, Thread::startVirtualThread)
+                .execute(this::closeTransport);
         onClose.run();
     }
 
