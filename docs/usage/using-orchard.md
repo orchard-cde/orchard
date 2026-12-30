@@ -246,7 +246,9 @@ A container grove runs no SSH server. Trellis installs `orchard-acorn`, a small 
 
 **Limits.** The gateway drops a connection that sends no `HELLO_OK` within 10 seconds, allows 64 unauthenticated connections (16 per source address, which groves behind one NAT or proxy share), 4 connections per grove and 256 open streams (sessions and forwards) per grove.
 
-**Recreate existing container groves.** Clear container groves planted before acorn and plant them again. On docker, the host alias acorn dials is added only when the container is created.
+**Paths.** Exec and shell start in the workspace folder; relative `sftp` and `scp` paths resolve against the remote user's home.
+
+**Upgrading.** Acorn is now always on: clear container groves planted before that and plant them again (on docker, the host alias acorn dials is added only when the container is created). Setting `ORCHARD_ACORN_ENABLED=false` removes shell and exec for container groves.
 
 Acorn needs the fence auth server, the gateway, and a linux/amd64 or linux/arm64 image. Its log in the grove is `~/.orchard-acorn/daemon.log`.
 
@@ -258,7 +260,7 @@ Acorn is on by default, and a container grove fails to plant if trellis cannot r
 |-----------|--------------------------------|-------|
 | fence | `FENCE_TRELLIS_CLIENT_SECRET` | A secret you generate. `FENCE_TRELLIS_CLIENT_ID` defaults to `orchard-trellis`. |
 | fence | `FENCE_AGENT_SECRETS_PATH` | File holding the hashes of the per-grove secrets; default `~/.orchard/acorn-secrets`. Run a single fence instance. |
-| trellis | `ORCHARD_ACORN_ENABLED` | Nothing to set: default `true`. |
+| trellis | `ORCHARD_ACORN_ENABLED` | Nothing to set: default `true`. `false` leaves container groves without shell or exec. |
 | trellis | `ORCHARD_ACORN_FENCE_CLIENT_SECRET` | The same secret as fence's. `ORCHARD_ACORN_FENCE_CLIENT_ID` defaults to `orchard-trellis`. |
 | trellis | `ORCHARD_ACORN_FENCE_BASE_URL` | Fence's URL; default `http://localhost:7779`. |
 | trellis | `ORCHARD_ACORN_CA_FILE` | Extra CA for acorn to trust, delivered into each grove; readable by trellis. Blank: acorn trusts the image's root certificates, or the public roots it carries when the image has none. |
@@ -266,6 +268,7 @@ Acorn is on by default, and a container grove fails to plant if trellis cannot r
 | gateway | `GATEWAY_ACORN_BIND_ADDRESS` | Default `0.0.0.0`. |
 | gateway | `GATEWAY_ACORN_TLS_CERT`, `GATEWAY_ACORN_TLS_KEY` | Your PEM certificate chain and PKCS8 key; set both or neither. |
 | gateway | `GATEWAY_ACORN_CA_PATH` | Where the generated CA is kept when you give no certificate; default `~/.orchard/gateway-ca.pem`. |
+| gateway | `GATEWAY_ACORN_MAX_QUEUED_CONTROL_BYTES` | Bytes of non-data frames queued on one acorn connection before it is dropped (`orchard.gateway.acorn-max-queued-control-bytes`); default `4194304`, at least `65536`. |
 
 ### Port and firewall
 
