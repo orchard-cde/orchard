@@ -26,6 +26,11 @@ class SecretCommandTest {
         "{\"name\":\"GITHUB_TOKEN\",\"createdAt\":\"2026-11-19T10:00:00Z\","
             + "\"updatedAt\":\"2026-11-19T10:00:00Z\",\"rotatedAt\":\"2026-11-19T10:00:00Z\"}";
 
+    @TempDir
+    Path tempDir;
+
+    private String originalHome;
+
     private HttpServer server;
     private final AtomicReference<String> method = new AtomicReference<>();
     private final AtomicReference<String> path = new AtomicReference<>();
@@ -38,6 +43,8 @@ class SecretCommandTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempDir.toString());
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/secrets", exchange -> {
             method.set(exchange.getRequestMethod());
@@ -61,6 +68,7 @@ class SecretCommandTest {
 
     @AfterEach
     void tearDown() {
+        System.setProperty("user.home", originalHome);
         System.setOut(origOut);
         System.setErr(origErr);
         System.setIn(origIn);
