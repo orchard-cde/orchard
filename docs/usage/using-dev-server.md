@@ -28,6 +28,7 @@ The rest of this guide covers the **manual contributor workflow** — running Tr
 |-------------|---------|---------|
 | Java | 25+, a Java 25 `java` on `PATH` | Backend (Trellis) and CLI (Trowel); `trowel dev-server` runs orchard-server, fence and the gateway with `java -jar` |
 | Docker & Docker Compose | Latest | PostgreSQL and devcontainer runtime |
+| Go | 1.26+ | Building Trellis, which compiles the acorn daemon it installs in container groves |
 | QEMU | Latest | VM engine for the `qemu-local` instance |
 | docker or podman | Latest | Container engine for the `container` instance; groves run on it. It must be reachable (`docker info` or `podman info` succeeds) |
 | devcontainer CLI | 0.93.0 | Used by the `container` instance to build and start each grove's devcontainer on that engine: `npm install -g @devcontainers/cli@0.93.0` |
@@ -94,7 +95,15 @@ The container provider runs repository-controlled commands and mounts with the t
 
 `trowel grove connect <id>` goes through the gateway for every grove and authenticates with the target's provisioned key only (`IdentitiesOnly=yes`). `trowel ssh-key add` records that key. With the fence enabled, `dev-server start` (background or `-f`) registers a `dev-server` key once core and the gateway are healthy, when you have logged in; otherwise it prints `connect needs a registered key: run trowel login, then trowel ssh-key add`. It does nothing when the active target points at another server. `--no-auth` and `--no-gateway` disable connect. The gateway address comes from `orchard.gateway.ssh-host` and `orchard.gateway.ssh-port`; on any non-local deployment set `orchard.gateway.ssh-host` to the gateway's public host.
 
-Container groves support shell and exec sessions; sftp, port forwarding and window-resize are not available. On docker the shell has no TTY (no line editing); podman gets one.
+### Container grove SSH
+
+Through the gateway, container groves support shell (with window resize), exec, sftp and `-L` port forwarding. A daemon in the grove, [acorn](using-orchard.md#ssh-into-container-groves-acorn), dials out to the gateway for this. Clear and replant container groves that were planted before acorn. `--no-auth` and `--no-gateway` neither install nor start it.
+
+When `dev-server start` runs the gateway it enables acorn, generates a secret for trellis to authenticate to fence with (new at each start, passed in the environment) and hands trellis the gateway's generated CA.
+
+- **Port:** the gateway listens for acorn on `8443`. To change it, export `GATEWAY_ACORN_PORT` before `dev-server start` and set the same port in the instance's `gatewayUrl` (`trowel provider edit container container --gateway-url wss://host.docker.internal:<port>/acorn/v1/connect`).
+- **Firewall:** the listener binds `0.0.0.0` so that containers can reach it, which also opens it to your network. Block the port from outside the host. `GATEWAY_ACORN_BIND_ADDRESS` narrows it; `127.0.0.1` does not work.
+- **TLS:** dev-server always uses the generated CA, `~/.orchard/gateway-ca.pem`. Do not set `GATEWAY_ACORN_TLS_CERT` with it: trellis is still pointed at the generated CA, not at yours. For your own certificate, [run the components yourself](using-orchard.md#tls).
 
 ## Starting the Web UI (Optional)
 
@@ -149,6 +158,7 @@ The key path is the `sshKeyPath` field of the `qemu-local` instance; to inject a
 | Symptom | Cause | Fix |
 |---------|-------|-----|
 | Container grove BLIGHTED at plant | No reachable engine or wrong devcontainer CLI version | Check `docker info`/`podman info` and `devcontainer --version` prints `0.93.0` |
+| `acorn is not connected` over SSH | The grove's daemon cannot reach the gateway, or has not yet | Retry after a minute; then check `~/.orchard-acorn/daemon.log` in the grove, that the gateway log shows the acorn listener, and the host firewall |
 | VM stuck in SPROUTING | QEMU not installed or base image missing | Verify `qemu-system-x86_64` is on PATH and base image exists |
 | Connection refused on :8080 | Trellis not running | Run `./gradlew :trellis:bootRun` |
 | PostgreSQL connection error | Database not started | Run `docker compose up -d postgres` |

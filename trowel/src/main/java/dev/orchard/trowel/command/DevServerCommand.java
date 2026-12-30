@@ -18,8 +18,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -103,6 +105,17 @@ public class DevServerCommand implements Callable<Integer> {
         return orchardHome().resolve("logs").resolve("orchard-gateway.log");
     }
 
+    /** Where the gateway writes its generated CA, which trellis delivers into container groves. */
+    static Path acornCaPath() {
+        return orchardHome().resolve("gateway-ca.pem");
+    }
+
+    private static String newSecret() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
     // Same key path trellis/QEMU resolves by default (QemuPlatformDefaults.defaultSshKeyPath()):
     // ~/.ssh/orchard_ed25519. The gateway's internal-ssh-key-path must match this for the seeded
     // default instance. Other instances supply their own sshKeyPath, yet the gateway relays with
@@ -158,6 +171,9 @@ public class DevServerCommand implements Callable<Integer> {
 
         @Option(names = {"--no-gateway"}, description = "Start without the SSH gateway")
         boolean noGateway;
+
+        // Shared by fence and trellis for one start. Passed in their environments, never in argv.
+        final String trellisClientSecret = newSecret();
 
         // Test seam: override the core port without picocli parsing.
         void setCorePortForTest(int p) { this.corePort = p; }
@@ -293,6 +309,13 @@ public class DevServerCommand implements Callable<Integer> {
                 command.add("--spring.security.oauth2.resourceserver.jwt.issuer-uri=http://localhost:" + fencePort);
             }
 
+            // Without a gateway nothing would accept acorn's connection, so it stays disabled.
+            if (shouldStartGateway()) {
+                command.add("--orchard.acorn.enabled=true");
+                command.add("--orchard.acorn.ca-file=" + acornCaPath());
+                command.add("--orchard.acorn.fence.base-url=http://localhost:" + fencePort);
+            }
+
             return command;
         }
 
@@ -404,8 +427,19 @@ public class DevServerCommand implements Callable<Integer> {
             return command;
         }
 
+        Map<String, String> coreEnv() {
+            return shouldStartGateway()
+                    ? Map.of("ORCHARD_ACORN_FENCE_CLIENT_SECRET", trellisClientSecret)
+                    : Map.of();
+        }
+
         Map<String, String> fenceEnv() {
-            return Map.of("FENCE_CLIENT_SECRET", DEV_UI_CLIENT_SECRET);
+            if (!shouldStartGateway()) {
+                return Map.of("FENCE_CLIENT_SECRET", DEV_UI_CLIENT_SECRET);
+            }
+            return Map.of(
+                    "FENCE_CLIENT_SECRET", DEV_UI_CLIENT_SECRET,
+                    "FENCE_TRELLIS_CLIENT_SECRET", trellisClientSecret);
         }
 
         Map<String, String> uiEnv() {
@@ -428,6 +462,7 @@ public class DevServerCommand implements Callable<Integer> {
             System.out.println();
 
             ProcessBuilder pb = new ProcessBuilder(command);
+            pb.environment().putAll(coreEnv());
             pb.inheritIO();
             Process process = pb.start();
 
@@ -473,6 +508,7 @@ public class DevServerCommand implements Callable<Integer> {
             System.out.println("\u001B[1;32mStarting Orchard dev-server...\u001B[0m");
 
             ProcessBuilder pb = new ProcessBuilder(command);
+            pb.environment().putAll(coreEnv());
             pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile().toFile()));
             pb.redirectErrorStream(true);
             Process process = pb.start();
@@ -677,6 +713,7 @@ public class DevServerCommand implements Callable<Integer> {
             command.add("--orchard.gateway.fence.issuer-uri=http://localhost:" + fencePort);
             command.add("--orchard.gateway.trellis.base-url=http://localhost:" + corePort);
             command.add("--orchard.gateway.oauth2.client-secret=" + DEV_GATEWAY_CLIENT_SECRET);
+            command.add("--orchard.gateway.acorn-ca-path=" + acornCaPath());
             return command;
         }
 
