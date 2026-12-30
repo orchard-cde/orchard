@@ -3,23 +3,31 @@ package dev.orchard.gateway.acorn;
 import dev.orchard.gateway.api.TrellisApiClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * The acorn WebSocket endpoint, served by the TLS listener in
@@ -29,6 +37,11 @@ import java.util.concurrent.atomic.AtomicReference;
  * still connect, in that order, and only then upgrades. A fence or trellis
  * that cannot answer is a 503 — never an acceptance. After the upgrade the
  * socket carries one binary message per protocol frame, in both directions.
+ *
+ * <p>The listener is reachable by anyone, so a socket that has not authenticated
+ * gets a deadline for its TLS handshake and request head and counts against a
+ * cap. An upgraded one is pinged, and dropped when it goes silent or stops
+ * taking writes.
  *
  * <p>The HTTP layer is hand-rolled over the TLS socket: the JDK's
  * {@code com.sun.net.httpserver} closes the exchange streams on a 101
@@ -57,14 +70,34 @@ public final class AcornEndpoint {
         }
     }
 
+    /**
+     * Socket limits: how long the handshake and request head may take, how many connections
+     * may be short of authentication at once, how often an upgraded link is pinged, and how
+     * long it may send nothing (or take nothing) before it is dropped.
+     */
+    record Limits(Duration headTimeout, int maxUnauthenticated, Duration pingInterval, Duration idleTimeout) {
+        static final Limits DEFAULT =
+                new Limits(Duration.ofSeconds(10), 64, Duration.ofSeconds(20), Duration.ofSeconds(60));
+    }
+
     private final AcornRegistry registry;
     private final FenceAgentVerifyClient fenceVerify;
     private final TrellisApiClient trellis;
+    private final Limits limits;
+    private final Semaphore unauthenticated;
 
+    @Autowired
     public AcornEndpoint(AcornRegistry registry, FenceAgentVerifyClient fenceVerify, TrellisApiClient trellis) {
+        this(registry, fenceVerify, trellis, Limits.DEFAULT);
+    }
+
+    AcornEndpoint(AcornRegistry registry, FenceAgentVerifyClient fenceVerify, TrellisApiClient trellis,
+                  Limits limits) {
         this.registry = registry;
         this.fenceVerify = fenceVerify;
         this.trellis = trellis;
+        this.limits = limits;
+        this.unauthenticated = new Semaphore(limits.maxUnauthenticated());
     }
 
     /**
@@ -124,11 +157,34 @@ public final class AcornEndpoint {
 
     /** Handles one connected socket for its lifetime: HTTP head, upgrade, then frames until the peer goes away. */
     public void handle(Socket socket) {
+        handle(socket, socket);
+    }
+
+    /**
+     * As {@link #handle(Socket)}. {@code abort} is what to close to drop the link from another
+     * thread: under TLS, the raw socket, whose close waits for no read or write in progress.
+     */
+    void handle(Socket socket, Closeable abort) {
+        if (!unauthenticated.tryAcquire()) {
+            log.debug("acorn connection refused: too many unauthenticated connections");
+            closeQuietly(abort);
+            return;
+        }
+        AtomicBoolean pending = new AtomicBoolean(true);
         AcornConnection connection = null;
+        Thread keepAlive = null;
+        // An absolute deadline: a read timeout alone lets a trickle of bytes hold the socket.
+        CompletableFuture<Void> headRead = new CompletableFuture<>();
+        headRead.orTimeout(limits.headTimeout().toMillis(), TimeUnit.MILLISECONDS).whenComplete((done, late) -> {
+            if (late != null) {
+                closeQuietly(abort);
+            }
+        });
         try (socket) {
             InputStream in = new BufferedInputStream(socket.getInputStream());
             OutputStream out = socket.getOutputStream();
             String head = readHead(in);
+            headRead.complete(null);
             if (head == null) {
                 return;
             }
@@ -167,15 +223,19 @@ public final class AcornEndpoint {
                     + "Connection: Upgrade\r\n"
                     + "Sec-WebSocket-Accept: " + accept + "\r\n"
                     + "\r\n";
+            socket.setSoTimeout((int) limits.idleTimeout().toMillis());
+            pending.set(false);
+            unauthenticated.release();
             out.write(response.getBytes(StandardCharsets.US_ASCII));
             out.flush();
 
-            WsTransport transport = new WsTransport(out);
+            WsTransport transport = new WsTransport(out, abort);
             AtomicReference<AcornConnection> self = new AtomicReference<>();
             connection = new AcornConnection(groveId, transport,
                     () -> registry.register(self.get()),
                     () -> registry.unregister(groveId, self.get()));
             self.set(connection);
+            keepAlive = Thread.ofVirtual().name("acorn-ping").start(() -> keepAlive(transport, abort));
             connection.start();
             readLoop(in, transport, connection);
         } catch (IOException e) {
@@ -183,9 +243,52 @@ public final class AcornEndpoint {
         } catch (RuntimeException e) {
             log.warn("acorn endpoint failed", e);
         } finally {
+            headRead.complete(null);
+            if (pending.get()) {
+                unauthenticated.release();
+            }
+            if (keepAlive != null) {
+                keepAlive.interrupt();
+            }
             if (connection != null) {
                 connection.close();
             }
+        }
+    }
+
+    /**
+     * Pings until interrupted. Silence is caught by the socket's read timeout; a peer that
+     * stops taking writes is caught here, since it can leave every writer, the reader
+     * included, blocked.
+     */
+    private void keepAlive(WsTransport transport, Closeable abort) {
+        try {
+            while (true) {
+                Thread.sleep(limits.pingInterval());
+                if (transport.stalledFor().compareTo(limits.idleTimeout()) > 0) {
+                    log.debug("acorn link stopped taking writes; dropping it");
+                    closeQuietly(abort);
+                    return;
+                }
+                // On its own thread: a ping that blocks must not stop this watch.
+                Thread.ofVirtual().start(() -> {
+                    try {
+                        transport.sendControl(0x9, new byte[0]);
+                    } catch (IOException e) {
+                        closeQuietly(abort);
+                    }
+                });
+            }
+        } catch (InterruptedException done) {
+            // The connection has ended.
+        }
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+            // Already gone.
         }
     }
 
@@ -294,8 +397,18 @@ public final class AcornEndpoint {
         }
         boolean fin = (first & 0x80) != 0;
         int opcode = first & 0x0f;
-        boolean masked = (second & 0x80) != 0;
         long length = second & 0x7f;
+        // RFC 6455 §5: client frames are masked, no extension was agreed, and control
+        // frames are whole and short.
+        if ((first & 0x70) != 0) {
+            throw new IOException("websocket reserved bits set");
+        }
+        if ((second & 0x80) == 0) {
+            throw new IOException("unmasked websocket frame");
+        }
+        if (opcode >= 0x8 && (!fin || length > 125)) {
+            throw new IOException("fragmented or oversized websocket control frame");
+        }
         if (length == 126) {
             length = (readByte(in) << 8) | readByte(in);
         } else if (length == 127) {
@@ -307,18 +420,16 @@ public final class AcornEndpoint {
         if (length < 0 || length > MAX_MESSAGE_BYTES) {
             throw new IOException("websocket frame too large: " + length);
         }
-        byte[] mask = masked ? in.readNBytes(4) : null;
-        if (masked && mask.length != 4) {
+        byte[] mask = in.readNBytes(4);
+        if (mask.length != 4) {
             throw new IOException("truncated websocket mask");
         }
         byte[] payload = in.readNBytes((int) length);
         if (payload.length != length) {
             throw new IOException("truncated websocket frame payload");
         }
-        if (masked) {
-            for (int i = 0; i < payload.length; i++) {
-                payload[i] ^= mask[i % 4];
-            }
+        for (int i = 0; i < payload.length; i++) {
+            payload[i] ^= mask[i % 4];
         }
         return new WsFrame(fin, opcode, payload);
     }
@@ -374,21 +485,42 @@ public final class AcornEndpoint {
     /** Server-side WebSocket writer: unmasked frames, one lock for data and control. */
     static final class WsTransport implements AcornConnection.Transport {
         private final OutputStream out;
+        private final Closeable abort;
+        private final ReentrantLock lock = new ReentrantLock();
+        /** {@code System.nanoTime()} when the write in progress began, or 0. */
+        private volatile long writingSince;
 
-        WsTransport(OutputStream out) {
+        WsTransport(OutputStream out, Closeable abort) {
             this.out = out;
+            this.abort = abort;
         }
 
         @Override
-        public synchronized void send(byte[] frameBytes) throws IOException {
-            writeFrame(0x2, frameBytes, 0, frameBytes.length);
+        public void send(byte[] frameBytes) throws IOException {
+            lock.lock();
+            try {
+                writeFrame(0x2, frameBytes);
+            } finally {
+                lock.unlock();
+            }
         }
 
-        synchronized void sendControl(int opcode, byte[] payload) throws IOException {
-            writeFrame(opcode, payload, 0, payload.length);
+        void sendControl(int opcode, byte[] payload) throws IOException {
+            lock.lock();
+            try {
+                writeFrame(opcode, payload);
+            } finally {
+                lock.unlock();
+            }
         }
 
-        private void writeFrame(int opcode, byte[] payload, int offset, int length) throws IOException {
+        Duration stalledFor() {
+            long since = writingSince;
+            return since == 0 ? Duration.ZERO : Duration.ofNanos(System.nanoTime() - since);
+        }
+
+        private void writeFrame(int opcode, byte[] payload) throws IOException {
+            int length = payload.length;
             ByteArrayOutputStream header = new ByteArrayOutputStream(10);
             header.write(0x80 | opcode);
             if (length < 126) {
@@ -404,24 +536,38 @@ public final class AcornEndpoint {
                     header.write((int) (wide >>> shift) & 0xff);
                 }
             }
-            out.write(header.toByteArray());
-            out.write(payload, offset, length);
-            out.flush();
+            writingSince = System.nanoTime();
+            try {
+                out.write(header.toByteArray());
+                out.write(payload);
+                out.flush();
+            } finally {
+                writingSince = 0;
+            }
         }
 
+        /** Says goodbye if the writer is free, then drops the socket. Never waits for a stuck send. */
         @Override
-        public synchronized void close() {
-            try {
-                out.write(new byte[]{(byte) 0x88, 0x00});
-                out.flush();
-            } catch (IOException ignored) {
-                // The peer is already gone.
+        public void close() {
+            if (lock.tryLock()) {
+                // The goodbye itself may block on a full socket: the deadline drops it.
+                CompletableFuture<Void> said = new CompletableFuture<>();
+                said.orTimeout(1, TimeUnit.SECONDS).whenComplete((done, late) -> {
+                    if (late != null) {
+                        closeQuietly(abort);
+                    }
+                });
+                try {
+                    out.write(new byte[]{(byte) 0x88, 0x00});
+                    out.flush();
+                } catch (IOException ignored) {
+                    // The peer is already gone.
+                } finally {
+                    said.complete(null);
+                    lock.unlock();
+                }
             }
-            try {
-                out.close();
-            } catch (IOException ignored) {
-                // The peer is already gone.
-            }
+            closeQuietly(abort);
         }
     }
 }

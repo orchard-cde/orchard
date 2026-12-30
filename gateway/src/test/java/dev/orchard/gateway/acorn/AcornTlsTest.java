@@ -58,4 +58,11 @@ class AcornTlsTest {
         leaf.verify(ca.getPublicKey());
         assertThat(leaf.getIssuerX500Principal()).isEqualTo(ca.getSubjectX500Principal());
     }
+
+    @Test
+    void offersTls13(@TempDir Path dir) throws Exception {
+        AcornTls tls = AcornTls.generated(dir.resolve("gateway-ca.pem"));
+
+        assertThat(tls.sslContext().getDefaultSSLParameters().getProtocols()).contains("TLSv1.3", "TLSv1.2");
+    }
 }

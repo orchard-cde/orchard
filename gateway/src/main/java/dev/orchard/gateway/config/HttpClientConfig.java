@@ -25,7 +25,7 @@ public class HttpClientConfig {
 
     @Bean
     FenceTokenClient fenceTokenClient(RestClient.Builder builder, GatewayProperties properties) {
-        return new FenceTokenClient(builder.build(), properties);
+        return new FenceTokenClient(builder.requestFactory(TrellisApiClient.requestFactory()).build(), properties);
     }
 
     @Bean
