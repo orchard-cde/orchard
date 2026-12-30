@@ -3,6 +3,7 @@ package dev.orchard.woodshed.upstream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 
 /**
  * An upstream answer of any status. Reading {@code body} throws {@link java.net.http.HttpTimeoutException}
@@ -13,9 +14,9 @@ public record UpstreamResponse(int status, HttpHeaders headers, InputStream body
 
     /** The status to answer a client with when this is not the answer that was wanted. */
     public int failureStatus() {
-        int mapped = status >= 400 ? status : 502;
+        int mapped = status >= HttpStatus.BAD_REQUEST.value() ? status : HttpStatus.BAD_GATEWAY.value();
         // containerd retries a 429 on the same host at once, several times over.
-        return mapped == 429 ? 503 : mapped;
+        return mapped == HttpStatus.TOO_MANY_REQUESTS.value() ? HttpStatus.SERVICE_UNAVAILABLE.value() : mapped;
     }
 
     /** The Retry-After header to pass on, or null. */
