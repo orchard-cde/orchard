@@ -188,4 +188,13 @@ class AcornProtocolTest {
         }
         return out;
     }
+
+    @Test
+    void aPayloadLengthAboveTwoGigabytes_isAProtocolError() {
+        byte[] wire = new Frame(FrameType.DATA, 1, new byte[0]).encoded();
+        wire[12] = (byte) 0x80;
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> Frame.decode(wire))
+                .isInstanceOf(ProtocolException.class)
+                .hasMessageContaining("payload_too_large");
+    }
 }

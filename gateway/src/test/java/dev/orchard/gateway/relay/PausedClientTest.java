@@ -308,16 +308,12 @@ class PausedClientTest {
         conn.onBytes(frame.encoded());
     }
 
-    /** Plays the daemon: OPEN_OK, then output() under WINDOW pacing, then EXIT and CLOSE_WRITE. */
+    /** Plays the daemon: OPEN_OK, then output() under WINDOW pacing, then EXIT and CLOSE. */
     private static void feedLikeAnAgent(dev.orchard.gateway.acorn.AcornConnection conn, FakeTransport transport) {
         try {
             dev.orchard.gateway.acorn.protocol.Frame open = awaitFrame(transport,
                 f -> f.type() == dev.orchard.gateway.acorn.protocol.FrameType.OPEN_EXEC);
             int id = open.streamId();
-            agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
-                dev.orchard.gateway.acorn.protocol.FrameType.WINDOW, id,
-                new dev.orchard.gateway.acorn.protocol.Messages.Window(
-                    dev.orchard.gateway.acorn.protocol.Frame.INITIAL_WINDOW).encode()));
             agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
                 dev.orchard.gateway.acorn.protocol.FrameType.OPEN_OK, id, new byte[0]));
 
@@ -347,7 +343,7 @@ class PausedClientTest {
                     dev.orchard.gateway.acorn.protocol.FrameType.EXIT, id,
                     new dev.orchard.gateway.acorn.protocol.Messages.Exit(0).encode()));
                 agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(
-                    dev.orchard.gateway.acorn.protocol.FrameType.CLOSE_WRITE, id, new byte[0]));
+                    dev.orchard.gateway.acorn.protocol.FrameType.CLOSE, id, new byte[0]));
             }
         } catch (Exception ignored) {
             // The gateway side went away (paused client timeout, channel close); the feeder ends.

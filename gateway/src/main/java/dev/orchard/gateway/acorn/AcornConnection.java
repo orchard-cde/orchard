@@ -14,10 +14,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * One acorn daemon's connection to the gateway: a WebSocket byte stream
@@ -45,7 +47,8 @@ public final class AcornConnection {
     private final Runnable onClose;
 
     private final Map<Integer, AcornStream> streams = new ConcurrentHashMap<>();
-    private final AtomicInteger nextStreamId = new AtomicInteger(1);
+    /** The next odd id; every odd id below it has been opened. Written under {@code writeLock}. */
+    private volatile int nextStreamId = 1;
     private final AtomicBoolean closed = new AtomicBoolean();
     private final Object writeLock = new Object();
 
@@ -88,21 +91,39 @@ public final class AcornConnection {
      * message, or when the stream or connection is torn down first.
      */
     public CompletableFuture<AcornStream> openStream(Messages.Message open) {
-        int id = nextStreamId.getAndAdd(2);
-        if (id < 0) {
-            return CompletableFuture.failedFuture(
-                    new IllegalStateException("acorn stream id space exhausted for grove " + groveId));
-        }
-        AcornStream stream = new AcornStream(groveId, id, this);
-        streams.put(id, stream);
+        byte[] payload;
         try {
-            sendFrame(new Frame(open.type(), id, open.encode()));
-        } catch (IOException e) {
-            streams.remove(id, stream);
-            stream.failOpen(e);
-            return stream.openFuture();
+            payload = open.encode();
+        } catch (RuntimeException e) {
+            return CompletableFuture.failedFuture(e);
         }
-        return stream.openFuture();
+        AcornStream stream;
+        // The agent requires ids in increasing order, so allocation and write are one step.
+        synchronized (writeLock) {
+            int id = nextStreamId;
+            if (id < 0) {
+                return CompletableFuture.failedFuture(
+                        new IllegalStateException("acorn stream id space exhausted for grove " + groveId));
+            }
+            nextStreamId = id + 2;
+            stream = new AcornStream(groveId, id, this);
+            streams.put(id, stream);
+            try {
+                sendFrame(new Frame(open.type(), id, payload));
+            } catch (IOException e) {
+                streams.remove(id, stream);
+                stream.failOpen(e);
+                return stream.openFuture();
+            }
+        }
+        // A caller that gives up on the open (timeout or cancel) releases it on the agent.
+        AcornStream opening = stream;
+        opening.openFuture().whenComplete((opened, error) -> {
+            if (error instanceof TimeoutException || error instanceof CancellationException) {
+                opening.close();
+            }
+        });
+        return opening.openFuture();
     }
 
     void removeStream(int id) {
@@ -186,37 +207,36 @@ public final class AcornConnection {
                 case HELLO_OK -> violate(frame, "duplicate HELLO_OK");
                 case HELLO -> violate(frame, "agent must not send HELLO");
                 case ERROR -> dispatchSessionError(frame);
-                case OPEN_OK -> requireStream(frame).completeOpen();
+                case OPEN_OK -> onStream(frame, AcornStream::completeOpen);
                 case OPEN_ERR -> {
                     Messages.OpenErr err = (Messages.OpenErr) Messages.decode(frame.type(), frame.payload());
-                    AcornStream stream = requireStream(frame);
-                    stream.failOpen(new AcornStream.OpenException(err.code(), err.message()));
+                    onStream(frame, s -> s.failOpen(new AcornStream.OpenException(err.code(), err.message())));
                 }
-                case DATA -> requireStream(frame).receiveData(frame.payload(), false);
-                case STDERR -> requireStream(frame).receiveData(frame.payload(), true);
+                case DATA -> onStream(frame, s -> s.receiveData(frame.payload(), false));
+                case STDERR -> onStream(frame, s -> s.receiveData(frame.payload(), true));
                 case WINDOW -> {
                     Messages.Window window = (Messages.Window) Messages.decode(frame.type(), frame.payload());
-                    requireStream(frame).receiveWindow(window.budget());
+                    onStream(frame, s -> s.receiveWindow(window.budget()));
                 }
                 case EXIT -> {
                     Messages.Exit exit = (Messages.Exit) Messages.decode(frame.type(), frame.payload());
-                    requireStream(frame).receiveExit(exit.status());
+                    onStream(frame, s -> s.receiveExit(exit.status()));
                 }
                 case STREAM_ERR -> {
                     Messages.StreamErr err = (Messages.StreamErr) Messages.decode(frame.type(), frame.payload());
-                    requireStream(frame).receiveStreamError(new AcornStream.StreamException(err.code(), err.message()));
+                    onStream(frame, s -> s.receiveStreamError(new AcornStream.StreamException(err.code(), err.message())));
                 }
                 case CLOSE_WRITE -> {
                     requireEmpty(frame);
-                    requireStream(frame).receiveCloseWrite();
+                    onStream(frame, AcornStream::receiveCloseWrite);
                 }
                 case CLOSE_READ -> {
                     requireEmpty(frame);
-                    requireStream(frame).receiveCloseRead();
+                    onStream(frame, AcornStream::receiveCloseRead);
                 }
                 case CLOSE -> {
                     requireEmpty(frame);
-                    requireStream(frame).receiveClose();
+                    onStream(frame, AcornStream::receiveClose);
                 }
                 case OPEN_SHELL, OPEN_EXEC, OPEN_SFTP, OPEN_TCP, WINCH, SIGNAL ->
                         violate(frame, "agent must not send " + frame.type());
@@ -228,7 +248,7 @@ public final class AcornConnection {
             log.warn("acorn grove {} stream {} handler failed", groveId, frame.streamId(), e);
             AcornStream stream = streams.get(frame.streamId());
             if (stream != null) {
-                stream.failAll(e);
+                stream.abort(e);
             }
         }
     }
@@ -269,16 +289,19 @@ public final class AcornConnection {
         close();
     }
 
-    private AcornStream requireStream(Frame frame) {
+    /**
+     * Runs {@code action} on the frame's stream. A frame for a stream that was opened and
+     * has since closed or failed is late, not wrong, and is ignored.
+     */
+    private void onStream(Frame frame, Consumer<AcornStream> action) {
         int id = frame.streamId();
-        if (id == 0 || (id & 1) == 0) {
-            throw new ProtocolException("bad_stream_id", frame.type() + " on stream " + id);
-        }
-        AcornStream stream = streams.get(id);
-        if (stream == null) {
+        if ((id & 1) == 0 || Integer.compareUnsigned(id, nextStreamId) >= 0) {
             throw new ProtocolException("unknown_stream", frame.type() + " on stream " + id);
         }
-        return stream;
+        AcornStream stream = streams.get(id);
+        if (stream != null) {
+            action.accept(stream);
+        }
     }
 
     private void requireEmpty(Frame frame) {

@@ -27,3 +27,10 @@ tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
+
+// AcornAgentInteropTest builds and runs the Go agent, so its sources are test inputs.
+tasks.named<Test>("test") {
+    inputs.files(fileTree("../acorn") { include("cmd/**", "internal/**", "protocol/**", "go.mod", "go.sum") })
+        .withPropertyName("acornAgentSources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}

@@ -75,7 +75,7 @@ public record Frame(FrameType type, int streamId, byte[] payload, int flags) {
         }
         int streamId = u32(header, 8);
         int payloadLen = u32(header, 12);
-        if (payloadLen > MAX_PAYLOAD) {
+        if (payloadLen < 0 || payloadLen > MAX_PAYLOAD) {
             throw new ProtocolException("payload_too_large", "payload_len " + payloadLen);
         }
         byte[] payload = reader.read(payloadLen);

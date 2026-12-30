@@ -8,6 +8,10 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeoutException;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -131,8 +135,7 @@ class AcornConnectionTest {
         assertThat((Messages.OpenExec) Messages.decode(open.type(), open.payload()))
                 .satisfies(o -> assertThat(o.command()).isEqualTo("echo hi"));
 
-        // Agent grants its receive window, then accepts the stream.
-        agentSends(new Frame(FrameType.WINDOW, 1, new Messages.Window(Frame.INITIAL_WINDOW).encode()));
+        // Each direction starts with an implicit window; the agent just accepts.
         agentSends(new Frame(FrameType.OPEN_OK, 1, new byte[0]));
         AcornStream stream = future.get(5, TimeUnit.SECONDS);
 
@@ -304,5 +307,162 @@ class AcornConnectionTest {
         assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS))
                 .isInstanceOf(ExecutionException.class)
                 .hasCauseInstanceOf(IOException.class);
+    }
+
+    private AcornStream accepted(int id) throws Exception {
+        var future = connection.openStream(new Messages.OpenExec("cat", Map.of(), ""));
+        agentSends(new Frame(FrameType.OPEN_OK, id, new byte[0]));
+        return future.get(5, TimeUnit.SECONDS);
+    }
+
+    /** Everything the contract lets arrive for a stream that is already gone. */
+    private void agentSendsLateFrames(int id) {
+        agentSends(new Frame(FrameType.WINDOW, id, new Messages.Window(5).encode()));
+        agentSends(new Frame(FrameType.DATA, id, "late".getBytes(StandardCharsets.UTF_8)));
+        agentSends(new Frame(FrameType.STDERR, id, "late".getBytes(StandardCharsets.UTF_8)));
+        agentSends(new Frame(FrameType.CLOSE_WRITE, id, new byte[0]));
+        agentSends(new Frame(FrameType.CLOSE_READ, id, new byte[0]));
+        agentSends(new Frame(FrameType.EXIT, id, new Messages.Exit(0).encode()));
+        agentSends(new Frame(FrameType.STREAM_ERR, id, new Messages.StreamErr(3, "late").encode()));
+        agentSends(new Frame(FrameType.OPEN_OK, id, new byte[0]));
+        agentSends(new Frame(FrameType.OPEN_ERR, id, new Messages.OpenErr(3, "late").encode()));
+        agentSends(new Frame(FrameType.CLOSE, id, new byte[0]));
+    }
+
+    private long sentOn(FrameType type, int id) {
+        return transport.framesOf(type).stream().filter(f -> f.streamId() == id).count();
+    }
+
+    @Test
+    void closingAStream_ignoresTheAgentsReplyAndLateFrames() throws Exception {
+        newConnection();
+        handshake();
+        AcornStream first = accepted(1);
+        AcornStream second = accepted(3);
+
+        first.close();
+        agentSendsLateFrames(1);
+
+        assertThat(connection.isClosed()).isFalse();
+        assertThat(second.isClosed()).isFalse();
+        assertThat(transport.framesOf(FrameType.ERROR)).isEmpty();
+        assertThat(sentOn(FrameType.CLOSE, 1)).isEqualTo(1);
+    }
+
+    @Test
+    void anAgentClose_isAnsweredOnce_andDeliveredAfterTheOutput() throws Exception {
+        newConnection();
+        handshake();
+        AcornStream stream = accepted(1);
+
+        agentSends(new Frame(FrameType.DATA, 1, "out".getBytes(StandardCharsets.UTF_8)));
+        agentSends(new Frame(FrameType.EXIT, 1, new Messages.Exit(0).encode()));
+        agentSends(new Frame(FrameType.CLOSE, 1, new byte[0]));
+        List<String> events = new ArrayList<>();
+        stream.onClose(() -> events.add("close"));
+        stream.onExit(status -> events.add("exit"));
+        stream.onData((bytes, stderr) -> events.add("data"));
+        stream.close();
+
+        assertThat(events).containsExactly("data", "exit", "close");
+        assertThat(sentOn(FrameType.CLOSE, 1)).isEqualTo(1);
+        assertThat(connection.isClosed()).isFalse();
+    }
+
+    @Test
+    void anAgentStreamError_getsNoReply_andLaterFramesAreIgnored() throws Exception {
+        newConnection();
+        handshake();
+        accepted(1);
+
+        agentSends(new Frame(FrameType.STREAM_ERR, 1, new Messages.StreamErr(3, "boom").encode()));
+        agentSendsLateFrames(1);
+
+        assertThat(sentOn(FrameType.CLOSE, 1)).isZero();
+        assertThat(connection.isClosed()).isFalse();
+    }
+
+    @Test
+    void framesForEvenOrNeverOpenedIds_areStillViolations() throws Exception {
+        for (int id : new int[]{2, 5}) {
+            newConnection();
+            handshake();
+            accepted(1);
+            agentSends(new Frame(FrameType.DATA, id, new byte[1]));
+            assertThat(connection.isClosed()).as("stream " + id).isTrue();
+        }
+    }
+
+    @Test
+    void concurrentOpens_reachTheWireInIdOrder() throws Exception {
+        newConnection();
+        handshake();
+        var start = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (int t = 0; t < 32; t++) {
+            threads.add(Thread.ofPlatform().start(() -> {
+                try {
+                    start.await();
+                } catch (InterruptedException e) {
+                    return;
+                }
+                for (int i = 0; i < 200; i++) {
+                    connection.openStream(new Messages.OpenTcp("h", 1));
+                }
+            }));
+        }
+        start.countDown();
+        for (Thread thread : threads) {
+            thread.join();
+        }
+
+        List<Integer> ids = transport.framesOf(FrameType.OPEN_TCP).stream().map(Frame::streamId).toList();
+        assertThat(ids).hasSize(6400).isSorted();
+    }
+
+    @Test
+    void abandoningAPendingOpen_closesItOnTheAgent() throws Exception {
+        newConnection();
+        handshake();
+        var future = connection.openStream(new Messages.OpenExec("sleep 9", Map.of(), ""));
+
+        future.orTimeout(10, TimeUnit.MILLISECONDS);
+        assertThatThrownBy(() -> future.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(TimeoutException.class);
+        for (long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+             sentOn(FrameType.CLOSE, 1) == 0 && System.nanoTime() < end; ) {
+            Thread.sleep(5);
+        }
+        agentSendsLateFrames(1);
+
+        assertThat(sentOn(FrameType.CLOSE, 1)).isEqualTo(1);
+        assertThat(connection.isClosed()).isFalse();
+    }
+
+    @Test
+    void nothingFollowsCloseOnAStream() throws Exception {
+        newConnection();
+        handshake();
+        for (int i = 0; i < 300; i++) {
+            int id = 1 + 2 * i;
+            AcornStream stream = accepted(id);
+            stream.onData((bytes, stderr) -> {
+            });
+            agentSends(new Frame(FrameType.DATA, id, new byte[64]));
+            Thread consumer = Thread.ofPlatform().start(() -> {
+                for (int n = 0; n < 64; n++) {
+                    stream.consumed(1);
+                }
+            });
+            stream.close();
+            consumer.join();
+        }
+
+        Set<Integer> closed = new HashSet<>();
+        for (Frame frame : transport.frames()) {
+            assertThat(closed).as("%s after CLOSE", frame).doesNotContain(frame.streamId());
+            if (frame.type() == FrameType.CLOSE) {
+                closed.add(frame.streamId());
+            }
+        }
     }
 }

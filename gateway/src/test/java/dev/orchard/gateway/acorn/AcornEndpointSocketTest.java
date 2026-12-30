@@ -182,7 +182,6 @@ class AcornEndpointSocketTest {
         Frame open = daemon.await(f -> f.type() == FrameType.OPEN_EXEC);
         assertThat(open.streamId()).isEqualTo(1);
 
-        daemon.send(new Frame(FrameType.WINDOW, 1, new Messages.Window(Frame.INITIAL_WINDOW).encode()));
         daemon.send(new Frame(FrameType.OPEN_OK, 1, new byte[0]));
         AcornStream stream = openFuture.get(10, TimeUnit.SECONDS);
 
