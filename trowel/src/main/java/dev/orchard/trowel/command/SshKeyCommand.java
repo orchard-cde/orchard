@@ -112,7 +112,7 @@ public class SshKeyCommand implements Callable<Integer> {
         OrchardConfig.Target existing = config.targets() == null ? null : config.targets().get(targetName);
         if (existing == null) {
             throw new TargetNotFoundException("could not record SSH key '" + keyName + "': target '" + targetName
-                + "' not found in config; run: trowel config target add " + targetName + " --server <url> --cultivator <id>");
+                + "' not found in config; run: trowel config target add " + targetName + " --server <url>");
         }
         var targets = new LinkedHashMap<>(config.targets());
         targets.put(targetName, new OrchardConfig.Target(

@@ -1,5 +1,6 @@
 package dev.orchard.nursery.kubernetes;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import com.google.gson.JsonParser;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.DevcontainerSeed;
@@ -218,18 +219,18 @@ class KubernetesGroveProviderTest {
 
     private KubernetesGroveProvider provider(String storageClass) {
         return provider(new KubernetesConfig(NS, IMAGE, null, null, storageClass, null,
-            null, null, null, null, null, null, null, null, null, null));
+            null, null, null, null, null, null, null, null));
     }
 
     private KubernetesGroveProvider provider(KubernetesConfig config) {
         return new KubernetesGroveProvider(providerId, "k8s", config,
-            new DevcontainerCliConfig(CLI_VERSION, 0, 0), new FruitGrower(), client);
+            new DevcontainerCliConfig(CLI_VERSION, 0, 0), new FruitGrower(), client, new WoodshedSettings(null, null));
     }
 
     /** The defaults, but for the given timeouts in seconds. */
     private KubernetesGroveProvider withTimeouts(Integer ready, Integer setup, Integer build, Integer delete) {
         return provider(new KubernetesConfig(NS, IMAGE, null, null, null, null,
-            ready, setup, build, delete, null, null, null, null, null, null));
+            ready, setup, build, delete, null, null, null, null));
     }
 
     private KubernetesGroveProvider provider() {

@@ -67,15 +67,9 @@ public final class ProviderConfigurations {
     public static ProviderConfiguration<?> bind(ProviderType type, Map<String, Object> config) {
         Class<? extends ProviderConfiguration<?>> configClass = configClass(type);
         requireStringLeaves(type, "", config);
-        Map<String, Object> complete = new LinkedHashMap<>(config);
-        if (type == ProviderType.QEMU_LOCAL || type == ProviderType.AWS_EC2) {
-            // Rows stored before these settings existed lack the keys; absent means unset.
-            complete.putIfAbsent("woodshedUrl", null);
-            complete.putIfAbsent("woodshedRegistries", null);
-        }
         try {
             JsonMapper mapper = type == ProviderType.KUBERNETES ? OPTIONAL_KEYS_MAPPER : MAPPER;
-            return mapper.convertValue(complete, configClass);
+            return mapper.convertValue(config, configClass);
         } catch (DatabindException e) {
             String path = e.getPath().stream()
                 .map(ref -> ref.getPropertyName() != null ? ref.getPropertyName() : "[" + ref.getIndex() + "]")

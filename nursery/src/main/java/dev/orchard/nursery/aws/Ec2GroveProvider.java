@@ -1,5 +1,6 @@
 package dev.orchard.nursery.aws;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.PlotState;
@@ -47,19 +48,21 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     private final Ec2Operations operations;
     private final Ec2InstanceWaiter waiter;
     private final DevcontainerCliConfig devcontainerCliConfig;
+    private final WoodshedSettings woodshed;
 
     public Ec2GroveProvider(UUID id, String name, Ec2Config config, Ec2Operations operations,
                             Ec2InstanceWaiter waiter, DevcontainerCliConfig devcontainerCliConfig,
-                            FruitGrower fruitGrower) {
+                            FruitGrower fruitGrower, WoodshedSettings woodshed) {
         super(id, name, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.operations = operations;
         this.waiter = waiter;
         this.devcontainerCliConfig = devcontainerCliConfig;
+        this.woodshed = woodshed;
     }
 
-    Ec2Config config() {
-        return config;
+    WoodshedSettings woodshed() {
+        return woodshed;
     }
 
     @Override
@@ -78,7 +81,7 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
 
         String userDataBase64 = Ec2UserData.encode(Ec2UserData.render(
             publicKey, plot.authorizedKeys(), devcontainerCliConfig.version(),
-            config.woodshedUrl(), config.woodshedRegistriesOrDefault()));
+            woodshed.url(), woodshed.registriesOrDefault()));
         String instanceType = config.machineType(plot.spec().cpuCores());
 
         Map<String, String> tags = Map.of(

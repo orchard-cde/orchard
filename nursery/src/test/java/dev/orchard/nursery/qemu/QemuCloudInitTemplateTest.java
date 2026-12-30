@@ -2,6 +2,7 @@ package dev.orchard.nursery.qemu;
 
 import dev.orchard.nursery.CloudInitTemplate;
 import dev.orchard.nursery.DevcontainerCliConfig;
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import org.junit.jupiter.api.Test;
 import org.yaml.snakeyaml.Yaml;
 
@@ -91,8 +92,8 @@ class QemuCloudInitTemplateTest {
     }
 
     private static String userData(String woodshedUrl, String sshBlock) {
-        QemuConfig config = QemuConfig.builder().woodshedUrl(woodshedUrl).build();
-        return new DefaultQemuCommands(config, new DevcontainerCliConfig(CLI_VERSION, 0, 0)).userData(sshBlock);
+        return new DefaultQemuCommands(QemuConfig.builder().build(), new DevcontainerCliConfig(CLI_VERSION, 0, 0),
+            new WoodshedSettings(woodshedUrl, null)).userData(sshBlock);
     }
 
     private static String expectedWithoutWoodshed(String sshBlock) {

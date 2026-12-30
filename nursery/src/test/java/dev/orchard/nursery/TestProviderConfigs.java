@@ -29,8 +29,6 @@ final class TestProviderConfigs {
                 config.put("serialOutput", "stdio");
                 config.put("autoProvision", "true");
                 config.put("sshKeyPath", "/home/orchard/.ssh/id_ed25519");
-                config.put("woodshedUrl", "http://10.0.2.2:5050");
-                config.put("woodshedRegistries", "docker.io,ghcr.io");
             }
             case AWS_EC2 -> {
                 config.put("region", "us-east-1");
@@ -41,8 +39,6 @@ final class TestProviderConfigs {
                 config.put("machineTypeMapping", new LinkedHashMap<>(Map.of("2", "t3.small", "4", "t3.medium")));
                 config.put("ipMode", "AUTO");
                 config.put("sshKeyPath", "/home/orchard/.ssh/orchard");
-                config.put("woodshedUrl", "http://cache.internal:5050");
-                config.put("woodshedRegistries", "docker.io,ghcr.io");
             }
             case AZURE_VM -> {
                 config.put("subscriptionId", "00000000-0000-0000-0000-000000000000");
@@ -76,8 +72,6 @@ final class TestProviderConfigs {
                 config.put("buildTimeoutSeconds", "1800");
                 config.put("deleteTimeoutSeconds", "30");
                 config.put("closeDrainTimeoutSeconds", "90");
-                config.put("woodshedUrl", "http://woodshed.woodshed.svc:5050");
-                config.put("woodshedRegistries", "docker.io,ghcr.io");
             }
         }
         return config;

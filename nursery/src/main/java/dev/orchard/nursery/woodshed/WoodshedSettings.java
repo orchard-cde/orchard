@@ -1,28 +1,39 @@
 package dev.orchard.nursery.woodshed;
 
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** The values that point a grove provider at the Woodshed image cache. */
-public final class Woodshed {
+/**
+ * The deployment's Woodshed image cache. It is part of the platform, so it is set once on the server and
+ * no provider instance configures it. A blank value is unset; a bad one fails startup.
+ *
+ * @param url        base URL of Woodshed as the groves' image pulls reach it; unset turns it off
+ * @param registries comma-separated registry hosts to pull through Woodshed; unset for the built-in list
+ */
+@ConfigurationProperties("orchard.woodshed")
+public record WoodshedSettings(String url, String registries) {
 
     private static final String DEFAULT_REGISTRIES = "docker.io,mcr.microsoft.com,ghcr.io";
 
-    // Both values end up in cloud-init YAML, TOML, shell arguments and path segments, so matching is
-    // strict: no registry label may be empty, "..", or start with a hyphen.
+    // Both values end up in cloud-init YAML, shell arguments and path segments, so matching is strict:
+    // no registry label may be empty, "..", or start with a hyphen.
     private static final String LABEL = "[a-z0-9]++(?:-++[a-z0-9]++)*+";
     private static final String PORT = "(?::(?<port>[0-9]{1,5}))?";
     private static final Pattern URL = Pattern.compile("https?://[A-Za-z0-9.\\-]+" + PORT + "/?");
     private static final Pattern REGISTRY = Pattern.compile(LABEL + "(?:\\." + LABEL + ")*+" + PORT);
 
-    private Woodshed() {}
+    public WoodshedSettings {
+        url = normalizeUrl("orchard.woodshed.url", url);
+        registries = validateRegistries("orchard.woodshed.registries", registries);
+    }
 
-    /**
-     * The base URL without a trailing slash, or null when {@code url} is null or blank.
-     *
-     * @param name what the error message calls the value
-     */
-    public static String normalizeUrl(String name, String url) {
+    public String registriesOrDefault() {
+        return registries != null ? registries : DEFAULT_REGISTRIES;
+    }
+
+    private static String normalizeUrl(String name, String url) {
         if (url == null || url.isBlank()) {
             return null;
         }
@@ -32,13 +43,8 @@ public final class Woodshed {
         return url.endsWith("/") ? url.substring(0, url.length() - 1) : url;
     }
 
-    /**
-     * {@code registries} unchanged; null is unset.
-     *
-     * @param name what the error message calls the value
-     */
-    public static String validateRegistries(String name, String registries) {
-        if (registries == null) {
+    private static String validateRegistries(String name, String registries) {
+        if (registries == null || registries.isBlank()) {
             return null;
         }
         for (String registry : registries.split(",", -1)) {
@@ -48,10 +54,6 @@ public final class Woodshed {
             }
         }
         return registries;
-    }
-
-    public static String registriesOrDefault(String registries) {
-        return registries != null ? registries : DEFAULT_REGISTRIES;
     }
 
     private static boolean matchesWithValidPort(Pattern pattern, String value) {

@@ -1,5 +1,6 @@
 package dev.orchard.nursery.aws;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.ContainerPlot;
 import dev.orchard.core.model.EngineContainerPlot;
 import dev.orchard.core.model.ContainerRuntime;
@@ -86,12 +87,12 @@ class Ec2GroveProviderTest {
             "us-east-1", "ami-1", "key-1", "sg-1", "subnet-1",
             Map.of(2, "t3.small"),
             mode,
-            keyPath, null, null
+            keyPath
         );
     }
 
     private Ec2GroveProvider providerWith(Ec2Config config) {
-        return new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower());
+        return new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower(), new WoodshedSettings(null, null));
     }
 
     @Test
@@ -101,7 +102,7 @@ class Ec2GroveProviderTest {
         CountDownLatch release = new CountDownLatch(1);
         blockTerminate(closeable, started, release);
         Ec2GroveProvider provider =
-            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
+            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower(), new WoodshedSettings(null, null));
         CompletableFuture<Void> uprooting = provider.uproot(planted());
         assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
 
@@ -120,7 +121,7 @@ class Ec2GroveProviderTest {
         CountDownLatch release = new CountDownLatch(1);
         blockTerminate(closeable, started, release);
         Ec2GroveProvider provider =
-            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower()) {
+            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower(), new WoodshedSettings(null, null)) {
                 @Override
                 public void close() {
                     closeAfterDrain((AutoCloseable) closeable, Duration.ofMillis(100));
@@ -155,7 +156,7 @@ class Ec2GroveProviderTest {
         Ec2Operations closeable = mock(Ec2Operations.class, withSettings().extraInterfaces(AutoCloseable.class));
         doThrow(new RuntimeException("boom")).when((AutoCloseable) closeable).close();
         Ec2GroveProvider provider =
-            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower());
+            new Ec2GroveProvider(UUID.randomUUID(), "test", configWith(Ec2Config.IpMode.AUTO), closeable, waiter, CLI_CONFIG, new FruitGrower(), new WoodshedSettings(null, null));
         BlockingQueue<Throwable> uncaught = new LinkedBlockingQueue<>();
         Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((thread, e) -> uncaught.add(e));
@@ -497,10 +498,10 @@ class Ec2GroveProviderTest {
             "us-east-1", "ami-1", "key-1", "sg-1", "subnet-1",
             Map.of(2, "t3.small"),
             Ec2Config.IpMode.AUTO,
-            tempDir.resolve("nonexistent-key"), null, null
+            tempDir.resolve("nonexistent-key")
         );
 
-        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())
+        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower(), new WoodshedSettings(null, null))
             .isAvailable()).isFalse();
         verifyNoInteractions(ops);
     }
@@ -511,11 +512,10 @@ class Ec2GroveProviderTest {
             "us-east-1", "ami-1", "key-1", "sg-1", "subnet-1",
             Map.of(2, "t3.small"),
             Ec2Config.IpMode.AUTO,
-            (Path) null,  // explicitly null sshKeyPath
-            null, null
+            (Path) null  // explicitly null sshKeyPath
         );
 
-        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())
+        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower(), new WoodshedSettings(null, null))
             .isAvailable()).isFalse();
         verifyNoInteractions(ops);
     }
@@ -526,10 +526,10 @@ class Ec2GroveProviderTest {
             "us-east-1", "", "key-1", "sg-1", "subnet-1",
             Map.of(2, "t3.small"),
             Ec2Config.IpMode.AUTO,
-            keyPath, null, null
+            keyPath
         );
 
-        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower())
+        assertThat(new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter, CLI_CONFIG, new FruitGrower(), new WoodshedSettings(null, null))
             .isAvailable()).isFalse();
         verifyNoInteractions(ops);
     }

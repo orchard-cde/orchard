@@ -1,5 +1,6 @@
 package dev.orchard.nursery.kubernetes;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.ContainerRuntime;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.DevcontainerSeed;
@@ -82,14 +83,17 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final long FILE_TIMEOUT_SECONDS = 60;
 
     private final KubernetesConfig config;
+    private final WoodshedSettings woodshed;
     private final DevcontainerCliConfig devcontainerCli;
     private final KubernetesCluster cluster;
 
     /** The provider owns {@code client} and closes it. */
     public KubernetesGroveProvider(UUID id, String name, KubernetesConfig config,
-                                   DevcontainerCliConfig devcontainerCli, FruitGrower fruitGrower, ApiClient client) {
+                                   DevcontainerCliConfig devcontainerCli, FruitGrower fruitGrower, ApiClient client,
+                                   WoodshedSettings woodshed) {
         super(id, name, PodPlot.class, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
+        this.woodshed = woodshed;
         this.devcontainerCli = devcontainerCli;
         this.cluster = new KubernetesCluster(config, client);
     }
@@ -107,8 +111,8 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private record Unpacked(List<String> rootDirs) {
     }
 
-    KubernetesConfig config() {
-        return config;
+    WoodshedSettings woodshed() {
+        return woodshed;
     }
 
     @Override
@@ -140,7 +144,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
                     + " and label the namespace orchard.org/groves=true");
             }
             cluster.createClaim(plot, GrovePodSpec.claim(plot, config.storageClass()));
-            cluster.startPod(plot, GrovePodSpec.plantPod(plot, config));
+            cluster.startPod(plot, GrovePodSpec.plantPod(plot, config, woodshed));
             CommandRunner builder = cluster.runner(plantRef(plot));
             runScript(builder, "setup-builder.sh", config.setupTimeoutSeconds(), devcontainerCli.version());
             builder.execute("mkdir -p " + ShellQuote.quote(workspacePathFor(plot)));

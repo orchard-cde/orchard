@@ -1,8 +1,5 @@
 package dev.orchard.trowel.command;
 
-import java.util.ArrayList;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.junit.jupiter.params.ParameterizedTest;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import dev.orchard.trowel.Trowel;
@@ -17,7 +14,6 @@ import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -107,7 +103,7 @@ class ProviderCommandTest {
 
     private int run(String... args) {
         String[] base = {"-s", "http://127.0.0.1:" + server.getAddress().getPort(),
-            "--cultivator", UUID.randomUUID().toString(), "provider"};
+            "provider"};
         String[] all = new String[base.length + args.length];
         System.arraycopy(base, 0, all, 0, base.length);
         System.arraycopy(args, 0, all, base.length, args.length);
@@ -205,7 +201,7 @@ class ProviderCommandTest {
             + "\"region\":\"us-east-1\",\"amiId\":\"ami-0abc\",\"keyPairName\":\"orchard\","
             + "\"securityGroupId\":\"sg-0abc\",\"subnetId\":\"subnet-0abc\","
             + "\"machineTypeMapping\":{\"2\":\"t3.small\",\"4\":\"t3.medium\"},"
-            + "\"ipMode\":\"PRIVATE\",\"sshKeyPath\":\"/home/me/.ssh/k\",\"woodshedUrl\":null,\"woodshedRegistries\":null}}");
+            + "\"ipMode\":\"PRIVATE\",\"sshKeyPath\":\"/home/me/.ssh/k\"}}");
         assertThat(stdout()).isEqualTo("Created provider instance " + CREATED_ID + System.lineSeparator());
     }
 
@@ -238,75 +234,7 @@ class ProviderCommandTest {
             + "\"sshPortRangeStart\":\"10022\",\"sshPortRangeEnd\":\"10099\",\"vncPortRangeStart\":\"5900\","
             + "\"machineTypeMapping\":{\"2\":{\"memoryMb\":\"4096\",\"diskGb\":\"50\"}},"
             + "\"enableKvm\":\"false\",\"sshPublicKey\":\"ssh-ed25519 AAAA\",\"serialOutput\":\"file\","
-            + "\"autoProvision\":\"true\",\"sshKeyPath\":null,"
-            + "\"woodshedUrl\":null,\"woodshedRegistries\":null}}");
-    }
-
-    @Test
-    void add_qemu_woodshedOptionsSent() {
-        int exit = run("add", "qemu-local", "--name", "lab",
-            "--qemu-binary", "q", "--qemu-img-binary", "i", "--base-image-path", "b", "--vm-storage-path", "v",
-            "--cloud-init-template-path", "c", "--ssh-port-range-start", "1", "--ssh-port-range-end", "2",
-            "--vnc-port-range-start", "3", "--ssh-public-key", "k", "--serial-output", "s", "--enable-kvm",
-            "--auto-provision", "--woodshed-url", "http://10.0.2.2:5050", "--woodshed-registries", "docker.io");
-
-        assertThat(exit).isZero();
-        assertThat(body.get()).contains(
-            "\"woodshedUrl\":\"http://10.0.2.2:5050\",\"woodshedRegistries\":\"docker.io\"");
-    }
-
-    @Test
-    void edit_qemu_unrelatedOption_keepsWoodshedSettings() {
-        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"qemu-local\",\"name\":\"lab\",\"isDefault\":false,"
-            + "\"config\":{\"sshKeyPath\":\"/k\",\"serialOutput\":\"file\","
-            + "\"woodshedUrl\":\"http://10.0.2.2:5050\",\"woodshedRegistries\":\"docker.io\"}," + STAMPS + "}]";
-
-        int exit = run("edit", "qemu-local", "lab", "--serial-output", "x");
-
-        assertThat(exit).isZero();
-        assertThat(body.get()).isEqualTo("{\"name\":\"lab\",\"type\":\"qemu-local\",\"config\":"
-            + "{\"sshKeyPath\":\"/k\",\"serialOutput\":\"x\","
-            + "\"woodshedUrl\":\"http://10.0.2.2:5050\",\"woodshedRegistries\":\"docker.io\"}}");
-    }
-
-    @Test
-    void edit_qemu_woodshedUrlWithClearFlag_exit2_noRequest() {
-        int exit = run("edit", "qemu-local", "lab", "--woodshed-url", "http://10.0.2.2:5050",
-            "--clear-woodshed-url");
-
-        assertThat(exit).isEqualTo(2);
-        assertThat(requests).isEmpty();
-        assertThat(stderr()).startsWith("--woodshed-url and --clear-woodshed-url are mutually exclusive");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"aws-ec2", "kubernetes"})
-    void add_woodshedOptionsSent(String type) {
-        List<String> args = new ArrayList<>(List.of("add", type, "--name", "lab",
-            "--woodshed-url", "http://cache:5050", "--woodshed-registries", "docker.io"));
-        args.addAll(type.equals("aws-ec2")
-            ? List.of("--region", "r", "--ami-id", "a", "--key-pair-name", "k", "--security-group-id", "s",
-                "--subnet-id", "n", "--ip-mode", "AUTO")
-            : List.of("--namespace", "groves"));
-
-        int exit = run(args.toArray(String[]::new));
-
-        assertThat(exit).isZero();
-        assertThat(body.get()).contains(
-            "\"woodshedUrl\":\"http://cache:5050\",\"woodshedRegistries\":\"docker.io\"");
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"aws-ec2", "kubernetes"})
-    void edit_clearsWoodshedSettings(String type) {
-        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"" + type + "\",\"name\":\"lab\",\"isDefault\":false,"
-            + "\"config\":{\"woodshedUrl\":\"http://cache:5050\",\"woodshedRegistries\":\"docker.io\"},"
-            + STAMPS + "}]";
-
-        int exit = run("edit", type, "lab", "--clear-woodshed-url", "--clear-woodshed-registries");
-
-        assertThat(exit).isZero();
-        assertThat(body.get()).contains("\"config\":{\"woodshedUrl\":null,\"woodshedRegistries\":null}");
+            + "\"autoProvision\":\"true\",\"sshKeyPath\":null}}");
     }
 
     @Test
@@ -319,8 +247,7 @@ class ProviderCommandTest {
             + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
             + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
             + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null,\"apiRetries\":null,"
-            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null,"
-            + "\"woodshedUrl\":null,\"woodshedRegistries\":null}}");
+            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null}}");
     }
 
     @Test
@@ -366,8 +293,7 @@ class ProviderCommandTest {
             + "\"buildkitImage\":null,\"pauseImage\":null,\"storageClass\":null,\"kubeconfig\":null,"
             + "\"readyTimeoutSeconds\":null,\"setupTimeoutSeconds\":null,\"buildTimeoutSeconds\":null,"
             + "\"deleteTimeoutSeconds\":null,\"closeDrainTimeoutSeconds\":null,\"apiRetries\":null,"
-            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null,"
-            + "\"woodshedUrl\":null,\"woodshedRegistries\":null}}");
+            + "\"apiRetryDelayMillis\":null,\"apiRetryTimeoutSeconds\":null}}");
     }
 
     private void storedKubernetes() {
@@ -629,18 +555,6 @@ class ProviderCommandTest {
         assertThat(requests).containsExactly("GET " + BASE, "PUT " + BASE + "/" + AWS_ID);
         assertThat(body.get()).isEqualTo("{\"name\":\"local\",\"type\":\"container\","
             + "\"config\":{\"workspaceRoot\":\"/tmp/plots\",\"engineUrl\":null}}");
-    }
-
-    @Test
-    void edit_clearWoodshedOptions_sendsNull() {
-        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"qemu-local\",\"name\":\"lab\",\"isDefault\":false,"
-            + "\"config\":{\"woodshedUrl\":\"http://10.0.2.2:5050\",\"woodshedRegistries\":\"docker.io\"},"
-            + STAMPS + "}]";
-
-        int exit = run("edit", "qemu-local", "lab", "--clear-woodshed-url", "--clear-woodshed-registries");
-
-        assertThat(exit).isZero();
-        assertThat(body.get()).contains("\"config\":{\"woodshedUrl\":null,\"woodshedRegistries\":null}");
     }
 
     @Test

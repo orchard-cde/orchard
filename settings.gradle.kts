@@ -21,5 +21,6 @@ include(
     "fence",
     "gateway",
     "woodshed",
+    "acorn",
     "integration-tests"
 )

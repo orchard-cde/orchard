@@ -34,6 +34,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.http.HttpStatus;
 
 /**
  * Pull-through blobs. A miss is downloaded once, on its own thread, into a temp file that every waiting client
@@ -51,7 +52,6 @@ public class BlobService {
     private static final Duration ABORT_WINDOW = Duration.ofSeconds(60);
     private static final int MAX_WRITE_FAILURES = 1024;
     private static final Duration WRITE_FAILURE_WINDOW = Duration.ofHours(1);
-    private static final int BAD_GATEWAY = 502;
     /** One range only: several would be answered as multipart, and anything else is not worth forwarding. */
     private static final Pattern RANGE = Pattern.compile("bytes=(\\d{0,18})-(\\d{0,18})");
     private static final Pattern CONTENT_RANGE = Pattern.compile("bytes (\\d{1,18})-(\\d{1,18})/(\\d{1,18}|\\*)");
@@ -138,7 +138,7 @@ public class BlobService {
             throws IOException, InterruptedException {
         Instant until = abortedUntil.get(digest);
         if (until != null && clock.instant().isBefore(until)) {
-            return new Result.Failed(500, null);
+            return new Result.Failed(HttpStatus.INTERNAL_SERVER_ERROR.value(), null);
         }
         ByteRange wanted = head ? null : ByteRange.parse(range);
         BlobDownload.Source source = new BlobDownload.Source(upstream, repository);
@@ -197,7 +197,7 @@ public class BlobService {
                 return leader ? relay(source, digest, download.handover(), false, null)
                         : forward(source, digest, false, null);
             }
-            return new Result.Content(200, download.length(), null, tail(source.upstream(), digest, download));
+            return new Result.Content(HttpStatus.OK.value(), download.length(), null, tail(source.upstream(), digest, download));
         }
     }
 
@@ -234,7 +234,7 @@ public class BlobService {
 
     private void download(Digest digest, BlobDownload download) throws IOException, InterruptedException {
         UpstreamResponse response = exchange(download.source(), digest, "GET", null);
-        if (response.status() != 200) {
+        if (response.status() != HttpStatus.OK.value()) {
             response.close();
             downloads.remove(digest, download);
             download.refused(failure(response));
@@ -389,7 +389,7 @@ public class BlobService {
             throws IOException {
         long size = Files.size(file);
         if (head) {
-            return new Result.Content(200, OptionalLong.of(size), null, client -> {
+            return new Result.Content(HttpStatus.OK.value(), OptionalLong.of(size), null, client -> {
             });
         }
         long first = 0;
@@ -398,7 +398,7 @@ public class BlobService {
             first = range.first() != null ? range.first() : Math.max(0, size - range.last());
             end = range.first() != null && range.last() != null ? Math.min(size, range.last() + 1) : size;
             if (first >= size) {
-                return new Result.Content(416, OptionalLong.of(0), "bytes */" + size, client -> {
+                return new Result.Content(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE.value(), OptionalLong.of(0), "bytes */" + size, client -> {
                 });
             }
         }
@@ -412,7 +412,7 @@ public class BlobService {
         long length = end - first;
         // A response holding the whole blob is verified again: the file may have changed on disk.
         boolean whole = length == size;
-        return new Result.Content(range == null ? 200 : 206, OptionalLong.of(length),
+        return new Result.Content(range == null ? HttpStatus.OK.value() : HttpStatus.PARTIAL_CONTENT.value(), OptionalLong.of(length),
                 range == null ? null : "bytes " + first + "-" + (end - 1) + "/" + size,
                 copy(upstream, digest, in, length, true, whole, whole ? file : null));
     }
@@ -425,16 +425,16 @@ public class BlobService {
             response = exchange(source, digest, head ? "HEAD" : "GET", range);
         } catch (IOException e) {
             log.warn("Upstream {} failed for {}: {}", source.upstream(), digest, e.toString());
-            return new Result.Failed(BAD_GATEWAY, null);
+            return new Result.Failed(HttpStatus.BAD_GATEWAY.value(), null);
         }
         return relay(source, digest, response, head, range);
     }
 
     private Result relay(BlobDownload.Source source, Digest digest, UpstreamResponse response, boolean head,
             ByteRange range) {
-        String contentRange = response.status() == 206 && range != null
+        String contentRange = response.status() == HttpStatus.PARTIAL_CONTENT.value() && range != null
                 ? response.headers().firstValue("Content-Range").orElse(null) : null;
-        if (response.status() != 200 && contentRange == null) {
+        if (response.status() != HttpStatus.OK.value() && contentRange == null) {
             close(response.body());
             return failure(response);
         }
@@ -444,7 +444,7 @@ public class BlobService {
         // What may or may not be the whole blob is only of use to a client that asked for the whole.
         if (contentRange != null && verify && (sent == null || !sent.isWhole()) && !range.isEverything()) {
             close(response.body());
-            return new Result.Failed(BAD_GATEWAY, null);
+            return new Result.Failed(HttpStatus.BAD_GATEWAY.value(), null);
         }
         OptionalLong length = contentLength(response);
         Body body = copy(source.upstream(), digest, timed(response, length), Long.MAX_VALUE, false, verify, null);

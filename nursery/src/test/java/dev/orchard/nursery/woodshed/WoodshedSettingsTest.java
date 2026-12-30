@@ -1,0 +1,66 @@
+package dev.orchard.nursery.woodshed;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class WoodshedSettingsTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   "})
+    void blankValuesAreUnset(String blank) {
+        assertThat(new WoodshedSettings(blank, blank)).isEqualTo(new WoodshedSettings(null, null));
+    }
+
+    @Test
+    void unsetIsOffWithTheBuiltInRegistries() {
+        WoodshedSettings settings = new WoodshedSettings(null, null);
+
+        assertThat(settings.url()).isNull();
+        assertThat(settings.registriesOrDefault()).isEqualTo("docker.io,mcr.microsoft.com,ghcr.io");
+    }
+
+    @Test
+    void valuesAreKeptWithoutATrailingSlash() {
+        WoodshedSettings settings = new WoodshedSettings("http://10.0.2.2:5050/", "quay.io,localhost:5000");
+
+        assertThat(settings.url()).isEqualTo("http://10.0.2.2:5050");
+        assertThat(settings.registriesOrDefault()).isEqualTo("quay.io,localhost:5000");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://cache.example-1.com", "http://x:1", "http://x:65535"})
+    void validUrlsAreAccepted(String url) {
+        assertThat(new WoodshedSettings(url, null).url()).isEqualTo(url);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"a", "1", "a--b.c-1", "host:1", "host:65535", "10.0.2.2:5050"})
+    void validRegistriesAreAccepted(String registry) {
+        assertThat(new WoodshedSettings(null, registry).registries()).isEqualTo(registry);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "ftp://x", "http://x\"\n", "http://x\n", "http://x/path", "http://u@x", "http://x:port",
+        "http://x//", "http://$(id)", "10.0.2.2:5050",
+        "http://x:0", "http://x:65536", "http://x:999999", "http://x:99999999999999999999"})
+    void invalidUrlsAreRejected(String url) {
+        assertThatThrownBy(() -> new WoodshedSettings(url, null))
+            .hasMessageContaining("orchard.woodshed.url");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "docker.io,../etc", "docker.io,", ",docker.io", "docker.io, ghcr.io", "docker.io\n",
+        "Docker.io", "docker.io;id", "host:port",
+        ".", "..", "-x", "x-", "a..b", "a.-b", "a-.b", ".a", "a.", "docker.io,..",
+        "host:0", "host:65536", "host:999999", "host:"})
+    void invalidRegistriesAreRejected(String registries) {
+        assertThatThrownBy(() -> new WoodshedSettings(null, registries))
+            .hasMessageContaining("orchard.woodshed.registries");
+    }
+}

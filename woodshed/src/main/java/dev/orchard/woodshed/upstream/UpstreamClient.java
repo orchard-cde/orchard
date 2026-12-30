@@ -35,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.springframework.http.HttpStatus;
 
 /**
  * Anonymous client for the configured upstream registries: answers bearer challenges, follows redirects
@@ -223,7 +224,7 @@ public class UpstreamClient implements AutoCloseable {
 
     /** The parameters of a bearer challenge from the upstream itself, or null if there is none to answer. */
     private static Map<String, String> bearerChallenge(URI uri, Answer answer) {
-        if (answer.response().status() != 401 || !sameOrigin(uri, answer.from())) {
+        if (answer.response().status() != HttpStatus.UNAUTHORIZED.value() || !sameOrigin(uri, answer.from())) {
             return null;
         }
         for (String header : answer.response().headers().allValues("WWW-Authenticate")) {
@@ -254,13 +255,14 @@ public class UpstreamClient implements AutoCloseable {
         Instant requested = clock.instant();
         UpstreamResponse response = send("GET", uri, Map.of(), null).response();
         int status = response.status();
-        if (status == 401 || status == 403 || status == 429 || status >= 500) {
+        if (status == HttpStatus.UNAUTHORIZED.value() || status == HttpStatus.FORBIDDEN.value()
+                || status == HttpStatus.TOO_MANY_REQUESTS.value() || status >= HttpStatus.INTERNAL_SERVER_ERROR.value()) {
             response.close();
             return new TokenAnswer(null, refusal(response));
         }
         try (response) {
             // Any other failure is not the content's status: a 404 here must not read as a missing manifest.
-            if (status != 200) {
+            if (status != HttpStatus.OK.value()) {
                 throw new UnusableResponseException("Token request to " + uri.getHost() + " returned " + status);
             }
             // One window for the whole body, so that a trickling token endpoint cannot hold the request.

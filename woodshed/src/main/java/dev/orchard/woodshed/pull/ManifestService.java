@@ -20,6 +20,7 @@ import java.time.Clock;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
+import org.springframework.http.HttpStatus;
 
 /**
  * Pull-through manifests. A digest is served from the store without asking upstream; a tag is revalidated
@@ -28,8 +29,6 @@ import java.util.function.Supplier;
 @Service
 public class ManifestService {
 
-    private static final int BAD_GATEWAY = 502;
-    private static final int TOO_MANY_REQUESTS = 429;
     private static final Logger log = LoggerFactory.getLogger(ManifestService.class);
 
     private final UpstreamClient upstreams;
@@ -83,7 +82,7 @@ public class ManifestService {
         try {
             Digest announced;
             try (UpstreamResponse head = exchange(request, "HEAD")) {
-                if (head.status() != 200) {
+                if (head.status() != HttpStatus.OK.value()) {
                     return fallBack(request, failure(head));
                 }
                 announced = contentDigest(head).orElse(null);
@@ -110,7 +109,7 @@ public class ManifestService {
     private Result fetch(Request request, Digest requested, Digest announced)
             throws IOException, InterruptedException {
         try (UpstreamResponse response = exchange(request, "GET")) {
-            if (response.status() != 200) {
+            if (response.status() != HttpStatus.OK.value()) {
                 return failure(response);
             }
             Digest expected = requested != null ? requested : contentDigest(response).orElse(announced);
@@ -122,7 +121,7 @@ public class ManifestService {
                     || !expected.equals(Digest.of(body))) {
                 log.warn("Unusable manifest for {}/{}:{}", request.upstream(), request.repository(),
                         request.reference());
-                return new Result.Failed(BAD_GATEWAY, null, false);
+                return new Result.Failed(HttpStatus.BAD_GATEWAY.value(), null, false);
             }
             Manifest manifest = new Manifest(expected, mediaType, body);
             if (save(manifest) && requested == null) {
@@ -146,7 +145,7 @@ public class ManifestService {
 
     private static Result.Failed unreachable(Request request, IOException e) {
         log.warn("Upstream {} failed for {}: {}", request.upstream(), request.repository(), e.toString());
-        return new Result.Failed(BAD_GATEWAY, null, !(e instanceof UnusableResponseException));
+        return new Result.Failed(HttpStatus.BAD_GATEWAY.value(), null, !(e instanceof UnusableResponseException));
     }
 
     private UpstreamResponse exchange(Request request, String method) throws IOException, InterruptedException {
@@ -156,7 +155,8 @@ public class ManifestService {
     }
 
     private static Result.Failed failure(UpstreamResponse response) {
-        boolean unavailable = response.status() == TOO_MANY_REQUESTS || response.status() >= 500;
+        boolean unavailable = response.status() == HttpStatus.TOO_MANY_REQUESTS.value()
+                || response.status() >= HttpStatus.INTERNAL_SERVER_ERROR.value();
         return new Result.Failed(response.failureStatus(), response.retryAfter(), unavailable);
     }
 

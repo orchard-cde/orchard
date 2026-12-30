@@ -10,7 +10,7 @@ import dev.orchard.nursery.DevcontainerCliConfig;
 import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.ProviderConfigurations;
 import dev.orchard.nursery.ProviderFactory;
-import dev.orchard.nursery.woodshed.WoodshedDefaults;
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import io.kubernetes.client.openapi.models.V1Container;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1Pod;
@@ -45,13 +45,15 @@ class WoodshedBuildKitTest {
     @TempDir
     Path directory;
 
-    private static KubernetesConfig config(String url, String registries) {
-        return new KubernetesConfig("groves", null, null, null, null, null, null, null, null, null, null, null,
-            null, null, url, registries);
+    private static final KubernetesConfig CONFIG = new KubernetesConfig("groves", null, null, null, null, null,
+        null, null, null, null, null, null, null, null);
+
+    private static V1Pod plantPod(String url, String registries) {
+        return GrovePodSpec.plantPod(PLOT, CONFIG, new WoodshedSettings(url, registries));
     }
 
     private static V1Container buildkitd(String url, String registries) {
-        return GrovePodSpec.plantPod(PLOT, config(url, registries)).getSpec().getInitContainers().getFirst();
+        return plantPod(url, registries).getSpec().getInitContainers().getFirst();
     }
 
     private static Map<String, String> env(V1Container container) {
@@ -95,11 +97,11 @@ class WoodshedBuildKitTest {
 
     @Test
     void theRestOfThePlantPodIsUnchanged() {
-        V1Pod with = GrovePodSpec.plantPod(PLOT, config("http://woodshed:5050", null));
+        V1Pod with = plantPod("http://woodshed:5050", null);
         V1Container buildkit = with.getSpec().getInitContainers().getFirst();
         buildkit.command(new V1Container().getCommand()).env(new V1Container().getEnv());
 
-        assertThat(with).isEqualTo(GrovePodSpec.plantPod(PLOT, config(null, null)));
+        assertThat(with).isEqualTo(plantPod(null, null));
     }
 
     @Test
@@ -148,14 +150,7 @@ class WoodshedBuildKitTest {
     }
 
     @Test
-    void theFactoryFillsUnsetValuesFromTheDeployments() throws Exception {
-        assertThat(built(null, null).woodshedUrl()).isEqualTo("http://deployed:5050");
-        assertThat(built(null, null).woodshedRegistries()).isEqualTo("quay.io");
-        assertThat(built("http://own:6000", "ghcr.io").woodshedUrl()).isEqualTo("http://own:6000");
-        assertThat(built("http://own:6000", "ghcr.io").woodshedRegistries()).isEqualTo("ghcr.io");
-    }
-
-    private KubernetesConfig built(String url, String registries) throws Exception {
+    void theFactoryHandsItsProvidersTheServersSetting() throws Exception {
         Path kubeconfig = Files.writeString(directory.resolve("kubeconfig"), """
             apiVersion: v1
             kind: Config
@@ -167,13 +162,11 @@ class WoodshedBuildKitTest {
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("namespace", "groves");
         config.put("kubeconfig", kubeconfig.toString());
-        config.put("woodshedUrl", url);
-        config.put("woodshedRegistries", registries);
-        var factory = new ProviderFactory(new FruitGrower(), new DevcontainerCliConfig("0.87.0", 0, 0),
-            new WoodshedDefaults("http://deployed:5050", "quay.io"));
-        try (var provider = (KubernetesGroveProvider) factory.build(
-                ProviderInstance.create("k", ProviderType.KUBERNETES, config))) {
-            return provider.config();
+        WoodshedSettings setting = new WoodshedSettings("http://deployed:5050", "quay.io");
+        try (var provider = (KubernetesGroveProvider) new ProviderFactory(new FruitGrower(),
+                new DevcontainerCliConfig("0.87.0", 0, 0), setting)
+                .build(ProviderInstance.create("k", ProviderType.KUBERNETES, config))) {
+            assertThat(provider.woodshed()).isEqualTo(setting);
         }
     }
 }

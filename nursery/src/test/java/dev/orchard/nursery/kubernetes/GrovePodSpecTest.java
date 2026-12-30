@@ -1,5 +1,6 @@
 package dev.orchard.nursery.kubernetes;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.ContainerSpec;
 import dev.orchard.core.model.DevcontainerSeed;
 import dev.orchard.core.model.PlotState;
@@ -36,7 +37,7 @@ class GrovePodSpecTest {
         PlotState.GERMINATING, Instant.now(), null, Path.of(WORKSPACE), new ContainerSpec(2, 2048), null,
         "groves", "grove-" + PLOT_ID, 20);
     private static final KubernetesConfig CONFIG = new KubernetesConfig("groves", "builder:1", "buildkit:1",
-        "pause:1", null, null, null, null, 1234, null, null, null, null, null, null, null);
+        "pause:1", null, null, null, null, 1234, null, null, null, null, null);
 
     private static PodDevcontainer devcontainer(String label, ImageConfig image, DevcontainerSeed seed) {
         return PodDevcontainer.resolve(label, image, seed, PLOT_ID.toString(), "/workspaces/" + PLOT_ID);
@@ -58,7 +59,7 @@ class GrovePodSpecTest {
     }
 
     private static List<V1Pod> allPods() {
-        return List.of(GrovePodSpec.plantPod(PLOT, CONFIG),
+        return List.of(GrovePodSpec.plantPod(PLOT, CONFIG, new WoodshedSettings(null, null)),
             GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[]"), List.of("usr")));
     }
 
@@ -77,7 +78,7 @@ class GrovePodSpecTest {
      */
     @Test
     void thePlantPodAsksForAtLeastWhatTheGrovePodWill() {
-        V1Pod pod = GrovePodSpec.plantPod(PLOT, CONFIG);
+        V1Pod pod = GrovePodSpec.plantPod(PLOT, CONFIG, new WoodshedSettings(null, null));
         var size = only(GrovePodSpec.grovePod(PLOT, CONFIG, devcontainer("[]"), List.of("usr"))).getResources();
         var buildkit = pod.getSpec().getInitContainers().getFirst().getResources();
         var builder = only(pod).getResources();
@@ -95,7 +96,7 @@ class GrovePodSpecTest {
     /** A repository's build writes to the node's disk, which the volume's size does not limit. */
     @Test
     void thePlantPodsUseOfTheNodesDiskIsBoundedByThePlotsDisk() {
-        V1Pod pod = GrovePodSpec.plantPod(PLOT, CONFIG);
+        V1Pod pod = GrovePodSpec.plantPod(PLOT, CONFIG, new WoodshedSettings(null, null));
 
         assertThat(pod.getSpec().getVolumes().stream().filter(v -> v.getEmptyDir() != null))
             .extracting(V1Volume::getName, v -> v.getEmptyDir().getSizeLimit())
@@ -117,7 +118,7 @@ class GrovePodSpecTest {
         PodPlot small = new PodPlot(PLOT_ID, PLOT.groveId(), PLOT.providerId(), null, PlotState.GERMINATING,
             Instant.now(), null, Path.of(WORKSPACE), new ContainerSpec(1, 128), null, "groves",
             PLOT.podName(), 20);
-        V1Pod pod = GrovePodSpec.plantPod(small, CONFIG);
+        V1Pod pod = GrovePodSpec.plantPod(small, CONFIG, new WoodshedSettings(null, null));
 
         assertThat(only(pod).getResources().getRequests()).contains(
             Map.entry("cpu", new Quantity("100m")), Map.entry("memory", new Quantity("128Mi")));
@@ -129,7 +130,7 @@ class GrovePodSpecTest {
      */
     @Test
     void theBuilderKeepsTheRuntimesDefaultCapabilities() {
-        V1SecurityContext security = only(GrovePodSpec.plantPod(PLOT, CONFIG)).getSecurityContext();
+        V1SecurityContext security = only(GrovePodSpec.plantPod(PLOT, CONFIG, new WoodshedSettings(null, null))).getSecurityContext();
 
         assertThat(security).isEqualTo(new V1SecurityContext().runAsUser(0L).runAsGroup(0L)
             .seccompProfile(new V1SeccompProfile().type("RuntimeDefault")));
@@ -145,7 +146,7 @@ class GrovePodSpecTest {
 
     @Test
     void thePlantPodRunsRootlessBuildKitBesideTheBuilder() {
-        V1Pod pod = GrovePodSpec.plantPod(PLOT, CONFIG);
+        V1Pod pod = GrovePodSpec.plantPod(PLOT, CONFIG, new WoodshedSettings(null, null));
 
         assertThat(pod.getMetadata().getName()).isEqualTo("grove-" + PLOT_ID + "-plant");
         assertThat(pod.getMetadata().getNamespace()).isEqualTo("groves");

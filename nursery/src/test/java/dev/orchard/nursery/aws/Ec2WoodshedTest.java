@@ -10,7 +10,7 @@ import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.ProviderConfigurations;
 import dev.orchard.nursery.ProviderFactory;
 import dev.orchard.nursery.woodshed.WoodshedCloudInit;
-import dev.orchard.nursery.woodshed.WoodshedDefaults;
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
@@ -21,7 +21,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,7 +35,6 @@ class Ec2WoodshedTest {
 
     private static final String KEY = "ssh-ed25519 AAAA testkey orchard@test";
     private static final String URL = "http://cache.internal:5050";
-    private static final String DEFAULT_REGISTRIES = "docker.io,mcr.microsoft.com,ghcr.io";
     private static final DevcontainerCliConfig CLI = new DevcontainerCliConfig("0.87.0", 0, 0);
 
     /** The user data as it was before Woodshed existed. */
@@ -83,55 +81,38 @@ class Ec2WoodshedTest {
     }
 
     @Test
-    void aLaunchedInstanceGetsItsInstancesSettings() throws IOException {
-        assertThat(launchedUserData(config(URL, "quay.io"))).contains(URL, "certs.d/quay.io/hosts.toml")
+    void aLaunchedInstanceGetsTheServersSetting() throws IOException {
+        assertThat(launchedUserData(new WoodshedSettings(URL, "quay.io"))).contains(URL, "certs.d/quay.io/hosts.toml")
             .doesNotContain("certs.d/docker.io");
-        assertThat(launchedUserData(config(URL, null))).contains("certs.d/docker.io", "certs.d/ghcr.io");
-        assertThat(launchedUserData(config(null, "quay.io"))).doesNotContain("write_files", "quay.io");
+        assertThat(launchedUserData(new WoodshedSettings(URL, null))).contains("certs.d/docker.io", "certs.d/ghcr.io");
+        assertThat(launchedUserData(new WoodshedSettings(null, "quay.io"))).doesNotContain("write_files", "quay.io");
     }
 
     @Test
-    void theFactoryFillsUnsetValuesFromTheDeployments() {
-        Ec2Config fallback = built(null, null, URL, "quay.io");
-        assertThat(fallback.woodshedUrl()).isEqualTo(URL);
-        assertThat(fallback.woodshedRegistries()).isEqualTo("quay.io");
-
-        Ec2Config own = built("http://own:6000", "ghcr.io", URL, "quay.io");
-        assertThat(own.woodshedUrl()).isEqualTo("http://own:6000");
-        assertThat(own.woodshedRegistries()).isEqualTo("ghcr.io");
-
-        Ec2Config off = built(null, null, null, null);
-        assertThat(off.woodshedUrl()).isNull();
-        assertThat(off.woodshedRegistriesOrDefault()).isEqualTo(DEFAULT_REGISTRIES);
-    }
-
-    private static Ec2Config built(String url, String registries, String deployedUrl, String deployedRegistries) {
-        Map<String, Object> config = new LinkedHashMap<>(ProviderConfigurations.toConfig(config(url, registries, null)));
-        ProviderFactory factory = new ProviderFactory(new FruitGrower(), CLI,
-            new WoodshedDefaults(deployedUrl, deployedRegistries));
-        try (var provider = (Ec2GroveProvider) factory.build(
-                ProviderInstance.create("aws", ProviderType.AWS_EC2, config))) {
-            return provider.config();
-        } catch (Exception e) {
-            throw new AssertionError(e);
+    void theFactoryHandsItsProvidersTheServersSetting() throws Exception {
+        WoodshedSettings setting = new WoodshedSettings(URL, "quay.io");
+        try (var provider = (Ec2GroveProvider) new ProviderFactory(new FruitGrower(), CLI, setting)
+                .build(ProviderInstance.create("aws", ProviderType.AWS_EC2,
+                    ProviderConfigurations.toConfig(config(null))))) {
+            assertThat(provider.woodshed()).isEqualTo(setting);
         }
     }
 
-    private Ec2Config config(String url, String registries) throws IOException {
+    private Ec2Config config() throws IOException {
         Path key = directory.resolve("key");
         Files.writeString(Path.of(key + ".pub"), KEY);
-        return config(url, registries, key);
+        return config(key);
     }
 
-    private static Ec2Config config(String url, String registries, Path key) {
+    private static Ec2Config config(Path key) {
         return new Ec2Config("us-east-1", "ami-1", "key-1", "sg-1", "subnet-1", Map.of(2, "t3.small"),
-            Ec2Config.IpMode.AUTO, key, url, registries);
+            Ec2Config.IpMode.AUTO, key);
     }
 
-    private String launchedUserData(Ec2Config config) {
+    private String launchedUserData(WoodshedSettings woodshed) throws IOException {
         Ec2Operations operations = mock(Ec2Operations.class);
-        var provider = new Ec2GroveProvider(UUID.randomUUID(), "test", config, operations,
-            mock(Ec2InstanceWaiter.class), CLI, new FruitGrower());
+        var provider = new Ec2GroveProvider(UUID.randomUUID(), "test", config(), operations,
+            mock(Ec2InstanceWaiter.class), CLI, new FruitGrower(), woodshed);
         provider.plantSubstrate(
             VmPlot.germinate(UUID.randomUUID(), UUID.randomUUID(), SeedlingSpec.from(VmSpec.small()))).join();
         var params = ArgumentCaptor.forClass(Ec2Operations.RunInstanceParams.class);

@@ -1,5 +1,6 @@
 package dev.orchard.nursery.kubernetes;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.PodPlot;
 import io.kubernetes.client.custom.Quantity;
 import io.kubernetes.client.openapi.models.V1AppArmorProfile;
@@ -79,7 +80,7 @@ final class GrovePodSpec {
      * to fit: three for BuildKit's layers and cache, two for the exported image and the workspace archive,
      * and one for the clone.
      */
-    static V1Pod plantPod(PodPlot plot, KubernetesConfig config) {
+    static V1Pod plantPod(PodPlot plot, KubernetesConfig config, WoodshedSettings woodshed) {
         int buildkitGb = 3 * plot.diskGb();
         int outGb = 2 * plot.diskGb();
         V1Container buildkit = new V1Container()
@@ -104,8 +105,8 @@ final class GrovePodSpec {
             .volumeMounts(List.of(
                 new V1VolumeMount().name("shared").mountPath("/shared"),
                 new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));
-        if (config.woodshedUrl() != null) {
-            WoodshedBuildKit.mirror(buildkit, config.woodshedUrl(), config.woodshedRegistriesOrDefault());
+        if (woodshed.url() != null) {
+            WoodshedBuildKit.mirror(buildkit, woodshed.url(), woodshed.registriesOrDefault());
         }
         V1ResourceRequirements little = resources(plot).requests(Map.of(
             "cpu", new Quantity(Math.min(100, plot.spec().cpuCores() * 1000) + "m"),

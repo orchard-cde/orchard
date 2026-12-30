@@ -6,7 +6,7 @@ import java.util.stream.Stream;
 
 /**
  * Cloud-init fragments that point a VM's Docker at the Woodshed image cache. Both arguments must
- * already be validated by {@link Woodshed}: they are placed into YAML, TOML and shell unescaped.
+ * already be validated by {@link WoodshedSettings}: they are placed into YAML, TOML and shell unescaped.
  */
 public final class WoodshedCloudInit {
 

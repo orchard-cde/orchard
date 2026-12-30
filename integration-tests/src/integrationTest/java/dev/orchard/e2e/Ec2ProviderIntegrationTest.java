@@ -1,5 +1,6 @@
 package dev.orchard.e2e;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.SeedlingSpec;
 import dev.orchard.core.model.VmSpec;
@@ -117,12 +118,11 @@ class Ec2ProviderIntegrationTest {
             subnetId,
             Map.of(2, "t3.small"),
             Ec2Config.IpMode.AUTO,
-            keyPath,
-            null, null
+            keyPath
         );
 
         provider = new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter,
-            new DevcontainerCliConfig("0.87.0", 0, 0), new FruitGrower());
+            new DevcontainerCliConfig("0.87.0", 0, 0), new FruitGrower(), new WoodshedSettings(null, null));
     }
 
     @AfterAll

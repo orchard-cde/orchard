@@ -17,6 +17,8 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.util.FileSystemUtils;
 
 import java.io.IOException;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.DynamicPropertyRegistry;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -37,10 +39,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * QEMU groves with the default seed and a real Woodshed on the host, which the guest reaches at
  * {@code 10.0.2.2}. The guest is the only container engine that talks to it.
  */
-// No code reads this property. It gives the class an application context of its own: in the shared one, groves
-// left behind by earlier classes stop the provider from being moved to this class's VM storage.
-@SpringBootTest(classes = OrchardApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = "orchard.e2e.context=woodshed")
+@SpringBootTest(classes = OrchardApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles({"devserver", "e2etest"})
 @ExtendWith(QemuPrerequisiteExtension.class)
 class WoodshedGroveE2ETest {
@@ -57,6 +56,9 @@ class WoodshedGroveE2ETest {
     // Its own directory: /tmp/orchard-e2e is shared with any other suite running on this machine.
     private static Path vmStorage;
 
+    // The URL has to be known when the context starts, so Woodshed gets a port chosen beforehand.
+    private static final int WOODSHED_PORT = freePort();
+
     @LocalServerPort
     private int port;
 
@@ -65,6 +67,19 @@ class WoodshedGroveE2ETest {
 
     private GroveClient groves;
     private ProviderInstanceResponse original;
+
+    @DynamicPropertySource
+    static void woodshed(DynamicPropertyRegistry registry) {
+        registry.add("orchard.woodshed.url", () -> "http://10.0.2.2:" + WOODSHED_PORT);
+    }
+
+    private static int freePort() {
+        try (var socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            return socket.getLocalPort();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
 
     @BeforeAll
     static void createVmStorage() throws IOException {
@@ -92,8 +107,8 @@ class WoodshedGroveE2ETest {
     @Test
     @Timeout(value = 45, unit = TimeUnit.MINUTES)
     void grovePullsThroughWoodshedAndTheNextOneIsServedFromItsCache() throws Exception {
-        try (var woodshed = WoodshedServer.start(directory)) {
-            useWoodshed(guestUrl(woodshed.port()));
+        try (var woodshed = WoodshedServer.start(directory, WOODSHED_PORT)) {
+            useStorage();
 
             inGrove("cold cache", sshPort -> {
                 assertThat(hostsToml(sshPort)).as("cold: hosts.toml after boot").isEqualTo(HOSTS_TOML);
@@ -114,31 +129,11 @@ class WoodshedGroveE2ETest {
         }
     }
 
-    /** The control for the test above: the same Woodshed is up, and only {@code woodshedUrl} is missing. */
-    @Test
-    @Timeout(value = 25, unit = TimeUnit.MINUTES)
-    void withoutWoodshedUrlTheGuestNeverAsksWoodshed() throws Exception {
-        try (var woodshed = WoodshedServer.start(directory)) {
-            useWoodshed(null);
-
-            inGrove("no woodshedUrl", sshPort -> {
-                assertThat(hostsToml(sshPort)).as("control: hosts.toml").isEmpty();
-                report("control", woodshed);
-            });
-
-            assertThat(woodshed.bytesServed()).as("control: bytes served").isZero();
-            assertThat(woodshed.accessLog()).as("control: requests").isEmpty();
-        }
-    }
-
     @Test
     @Timeout(value = 25, unit = TimeUnit.MINUTES)
     void groveFlourishesWhenWoodshedIsStopped() throws Exception {
-        String url;
-        try (var woodshed = WoodshedServer.start(directory)) {
-            url = guestUrl(woodshed.port());
-        }
-        useWoodshed(url);
+        // Nothing is started, so the server's setting points at a closed port.
+        useStorage();
 
         inGrove("woodshed stopped", this::assertMirrorDropped);
     }
@@ -146,8 +141,8 @@ class WoodshedGroveE2ETest {
     @Test
     @Timeout(value = 25, unit = TimeUnit.MINUTES)
     void groveFlourishesWhenWoodshedNeverAnswers() throws Exception {
-        try (var hung = new HungServer()) {
-            useWoodshed(guestUrl(hung.port()));
+        try (var hung = new HungServer(WOODSHED_PORT)) {
+            useStorage();
 
             inGrove("woodshed hung", this::assertMirrorDropped);
 
@@ -165,12 +160,11 @@ class WoodshedGroveE2ETest {
         assertThat(hostsToml(sshPort)).as("hosts.toml after the boot check").isEmpty();
     }
 
-    private void useWoodshed(String url) {
+    private void useStorage() {
         Map<String, Object> config = QemuInstanceConfig.e2e(original.config());
         config.put("vmStoragePath", vmStorage.toString());
         config.put("sshPortRangeStart", String.valueOf(SSH_PORT_RANGE_START));
         config.put("sshPortRangeEnd", String.valueOf(SSH_PORT_RANGE_END));
-        config.put("woodshedUrl", url);
         groves.updateProvider(original, config);
     }
 
@@ -219,10 +213,6 @@ class WoodshedGroveE2ETest {
         return runOnSeedling(sshPort, "find /etc/docker/certs.d -name hosts.toml 2>/dev/null | sort; true");
     }
 
-    private static String guestUrl(int hostPort) {
-        return "http://10.0.2.2:" + hostPort;
-    }
-
     private static void report(String label, WoodshedServer woodshed) {
         List<String> requests = woodshed.accessLog();
         log("%s: woodshed.bytes.served upstream=%d cache=%d, %d requests", label,
@@ -238,10 +228,11 @@ class WoodshedGroveE2ETest {
     /** Accepts connections, and never reads or writes. */
     private static final class HungServer implements AutoCloseable {
 
-        private final ServerSocket server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+        private final ServerSocket server;
         final List<Socket> connections = new CopyOnWriteArrayList<>();
 
-        HungServer() throws IOException {
+        HungServer(int port) throws IOException {
+            server = new ServerSocket(port, 50, InetAddress.getLoopbackAddress());
             Thread.ofVirtual().start(() -> {
                 while (!server.isClosed()) {
                     try {

@@ -1,5 +1,6 @@
 package dev.orchard.nursery.qemu;
 
+import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.Plot;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.core.model.PlotState;
@@ -59,9 +60,10 @@ public class QemuGroveProvider extends AbstractVmGroveProvider<QemuGroveProvider
     public record QemuLaunch(int sshPort) {}
 
     public QemuGroveProvider(UUID id, String name, QemuConfig config,
-                             DevcontainerCliConfig devcontainerCliConfig, FruitGrower fruitGrower) {
+                             DevcontainerCliConfig devcontainerCliConfig, FruitGrower fruitGrower,
+                             WoodshedSettings woodshed) {
         this(id, name, config, devcontainerCliConfig, fruitGrower,
-            new DefaultQemuCommands(config, devcontainerCliConfig), Duration.ofSeconds(60),
+            new DefaultQemuCommands(config, devcontainerCliConfig, woodshed), Duration.ofSeconds(60),
             new QemuEnvironmentInitializer());
     }
 

@@ -73,28 +73,20 @@ A tag value such as `source:cache`, like the metric itself, does not exist until
 
 ## Pointing Orchard at it
 
-Woodshed is normally one service for the whole deployment, so set it once on the Orchard server:
+Woodshed is part of the Orchard platform, not of any provider: set it once on the server.
 
 | Server property | Environment variable | Default | Meaning |
 |-----------------|----------------------|---------|---------|
 | `orchard.woodshed.url` | `ORCHARD_WOODSHED_URL` | unset (off) | `http(s)://host[:port]` of Woodshed as the groves' image pulls reach it (see [setup](#setup-by-provider)). |
-| `orchard.woodshed.registries` | `ORCHARD_WOODSHED_REGISTRIES` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries pulled through Woodshed. Comma-separated, no spaces. Empty or blank counts as unset. |
+| `orchard.woodshed.registries` | `ORCHARD_WOODSHED_REGISTRIES` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries pulled through Woodshed. Comma-separated, no spaces. |
 
 ```bash
 ORCHARD_WOODSHED_URL=http://10.0.2.2:5050 ./gradlew :trellis:bootRun
 ```
 
-An empty or blank value of either counts as unset. The server does not start with any other value that a provider instance would refuse.
+An empty or blank value of either counts as unset. The server does not start with a malformed one.
 
-[Provider instances](using-orchard.md#providers) with `woodshedUrl` and `woodshedRegistries` settings fall back to these. An instance's own value overrides the server's, each on its own. An instance cannot turn Woodshed off while the server sets `orchard.woodshed.url`: an unset or blank `woodshedUrl` means the server's. The fallback is not written into the instance, so `trowel provider show` prints only its own values.
-
-The address differs by where the groves are, so a server with several kinds of provider instance may need it on each instead:
-
-```bash
-trowel provider edit qemu-local qemu-local --woodshed-url http://10.0.2.2:5050
-```
-
-`trowel provider add` takes `--woodshed-url` and `--woodshed-registries` too. `--clear-woodshed-url` and `--clear-woodshed-registries` return the instance to the server's setting. A change applies to groves planted afterwards; an existing VM keeps what it was given at first boot.
+A change applies to groves planted after the server restarts; an existing VM keeps what it was given at first boot. There is one URL for the server, so it has to reach Woodshed from everywhere images are pulled: every provider's VMs and pods.
 
 ## Setup by provider
 
@@ -106,11 +98,11 @@ A guest reaches the host's loopback at `10.0.2.2`, so with Woodshed on the same 
 
 ### AWS EC2
 
-Run Woodshed on a host the instances reach, such as one in the same VPC, with `SERVER_ADDRESS=0.0.0.0` (or that host's private address), and give its private name: `--woodshed-url http://woodshed.internal.example:5050`. Allow inbound TCP 5050 from the grove instances' security group only, and do not give the host a public route to the port.
+Run Woodshed on a host the instances reach, such as one in the same VPC, with `SERVER_ADDRESS=0.0.0.0` (or that host's private address), and give its private name: `ORCHARD_WOODSHED_URL=http://woodshed.internal.example:5050`. Allow inbound TCP 5050 from the grove instances' security group only, and do not give the host a public route to the port.
 
 ### Kubernetes
 
-Run Woodshed in the cluster behind a Service, or anywhere the plant pods can reach, bound with `SERVER_ADDRESS=0.0.0.0`, and give the address as a pod resolves it: `--woodshed-url http://woodshed.woodshed.svc.cluster.local:5050`. The plant pod's BuildKit uses it as a registry mirror. The pull is from the plant pod, not the node, so node-level mirror settings are not involved. If the check finds no answer, the `buildkitd` container's log says so while the plant pod runs.
+Run Woodshed in the cluster behind a Service, or anywhere the plant pods can reach, bound with `SERVER_ADDRESS=0.0.0.0`, and give the address as a pod resolves it: `ORCHARD_WOODSHED_URL=http://woodshed.woodshed.svc.cluster.local:5050`. The plant pod's BuildKit uses it as a registry mirror. The pull is from the plant pod, not the node, so node-level mirror settings are not involved. If the check finds no answer, the `buildkitd` container's log says so while the plant pod runs.
 
 Only plant pods need to reach it. For a Woodshed in namespace `woodshed` with the label `app: woodshed`:
 

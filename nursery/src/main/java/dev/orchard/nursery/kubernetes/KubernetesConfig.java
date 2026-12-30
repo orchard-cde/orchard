@@ -3,8 +3,6 @@ package dev.orchard.nursery.kubernetes;
 import dev.orchard.core.model.ProviderType;
 import dev.orchard.nursery.ProviderConfiguration;
 import dev.orchard.nursery.ProviderConfigurationException;
-import dev.orchard.nursery.woodshed.Woodshed;
-import dev.orchard.nursery.woodshed.WoodshedDefaults;
 import dev.orchard.vine.KubernetesRetry;
 
 import java.nio.file.Path;
@@ -34,17 +32,12 @@ import java.util.Map;
  * @param apiRetries               how many times an API call that may be made again is repeated; null for 5, 0 for never
  * @param apiRetryDelayMillis      the wait before the first repeat, which each later one doubles; null for 100
  * @param apiRetryTimeoutSeconds   no repeat's wait starts that would take a call past this; null for 8
- * @param woodshedUrl              base URL of the Woodshed image cache as a plant pod reaches it; null leaves
- *                                 it to {@link WoodshedDefaults}, and it is off when that is null too
- * @param woodshedRegistries       comma-separated registry hosts to pull through Woodshed; null leaves it to
- *                                 {@link WoodshedDefaults}, then to {@link #woodshedRegistriesOrDefault()}
  */
 public record KubernetesConfig(String namespace, String builderImage, String buildkitImage, String pauseImage,
                                String storageClass, Path kubeconfig, Integer readyTimeoutSeconds,
                                Integer setupTimeoutSeconds, Integer buildTimeoutSeconds,
                                Integer deleteTimeoutSeconds, Integer closeDrainTimeoutSeconds, Integer apiRetries,
-                               Integer apiRetryDelayMillis, Integer apiRetryTimeoutSeconds,
-                               String woodshedUrl, String woodshedRegistries)
+                               Integer apiRetryDelayMillis, Integer apiRetryTimeoutSeconds)
     implements ProviderConfiguration<KubernetesGroveProvider> {
 
     static final String DEFAULT_BUILDER_IMAGE = "ubuntu:latest";
@@ -81,21 +74,6 @@ public record KubernetesConfig(String namespace, String builderImage, String bui
             (int) KubernetesRetry.DEFAULT.firstDelay().toMillis(), "milliseconds");
         apiRetryTimeoutSeconds = seconds("apiRetryTimeoutSeconds", apiRetryTimeoutSeconds,
             (int) KubernetesRetry.DEFAULT.timeout().toSeconds());
-        woodshedUrl = Woodshed.normalizeUrl("woodshedUrl", woodshedUrl);
-        woodshedRegistries = Woodshed.validateRegistries("woodshedRegistries", woodshedRegistries);
-    }
-
-    /** This configuration with each unset Woodshed value taken from the deployment; not for storing. */
-    public KubernetesConfig withWoodshedDefaults(WoodshedDefaults defaults) {
-        return new KubernetesConfig(namespace, builderImage, buildkitImage, pauseImage, storageClass, kubeconfig,
-            readyTimeoutSeconds, setupTimeoutSeconds, buildTimeoutSeconds, deleteTimeoutSeconds,
-            closeDrainTimeoutSeconds, apiRetries, apiRetryDelayMillis, apiRetryTimeoutSeconds,
-            woodshedUrl != null ? woodshedUrl : defaults.url(),
-            woodshedRegistries != null ? woodshedRegistries : defaults.registries());
-    }
-
-    public String woodshedRegistriesOrDefault() {
-        return Woodshed.registriesOrDefault(woodshedRegistries);
     }
 
     KubernetesRetry retry() {
