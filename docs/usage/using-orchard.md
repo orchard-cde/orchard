@@ -252,13 +252,13 @@ Acorn needs the fence auth server, the gateway, and a linux/amd64 or linux/arm64
 
 ### Enabling it
 
-`trowel dev-server start` [does this for you](using-dev-server.md#container-grove-ssh). When running the components yourself:
+Acorn is on by default, and a container grove fails to plant if trellis cannot reach fence with acorn's client secret. Without fence and the gateway, set `ORCHARD_ACORN_ENABLED=false`. The `devserver` profile leaves it off; `trowel dev-server start` turns it on when it runs the gateway and [does the rest for you](using-dev-server.md#container-grove-ssh). When running the components yourself:
 
 | Component | Setting (environment variable) | Value |
 |-----------|--------------------------------|-------|
 | fence | `FENCE_TRELLIS_CLIENT_SECRET` | A secret you generate. `FENCE_TRELLIS_CLIENT_ID` defaults to `orchard-trellis`. |
 | fence | `FENCE_AGENT_SECRETS_PATH` | File holding the hashes of the per-grove secrets; default `~/.orchard/acorn-secrets`. Run a single fence instance. |
-| trellis | `ORCHARD_ACORN_ENABLED` | `true`; default `false`. |
+| trellis | `ORCHARD_ACORN_ENABLED` | Nothing to set: default `true`. |
 | trellis | `ORCHARD_ACORN_FENCE_CLIENT_SECRET` | The same secret as fence's. `ORCHARD_ACORN_FENCE_CLIENT_ID` defaults to `orchard-trellis`. |
 | trellis | `ORCHARD_ACORN_FENCE_BASE_URL` | Fence's URL; default `http://localhost:7779`. |
 | trellis | `ORCHARD_ACORN_CA_FILE` | Extra CA for acorn to trust, delivered into each grove; readable by trellis. Blank: acorn trusts the image's root certificates, or the public roots it carries when the image has none. |

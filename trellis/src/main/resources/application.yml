@@ -50,11 +50,12 @@ orchard:
     ssh-host: localhost
     ssh-port: 2222
 
-  # Acorn daemon in container groves: off unless a gateway will accept its connections.
+  # Acorn daemon in container groves: on by default. It needs fence and the gateway; turn it
+  # off where they do not run, or container groves fail to plant.
   # The CA file is the gateway's generated CA (or the operator's TLS CA), delivered into
   # each grove alongside the daemon config; blank falls back to acorn's embedded roots.
   acorn:
-    enabled: ${ORCHARD_ACORN_ENABLED:false}
+    enabled: ${ORCHARD_ACORN_ENABLED:true}
     ca-file: ${ORCHARD_ACORN_CA_FILE:}
     fence:
       base-url: ${ORCHARD_ACORN_FENCE_BASE_URL:http://localhost:7779}

@@ -15,7 +15,7 @@ public class ProviderInstanceConfig {
 
     @Bean
     public ProviderFactory providerFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig,
-                                           @Value("${orchard.acorn.enabled:false}") boolean acornEnabled) {
+                                           @Value("${orchard.acorn.enabled:true}") boolean acornEnabled) {
         return new ProviderFactory(fruitGrower, devcontainerCliConfig, acornEnabled);
     }
 

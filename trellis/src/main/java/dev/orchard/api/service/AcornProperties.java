@@ -6,14 +6,14 @@ import java.time.Duration;
 
 /**
  * {@code orchard.acorn.*}: whether trellis installs and starts the acorn daemon in container
- * groves at all (default false — a gateway-less setup never runs it), the CA file delivered
+ * groves at all (default true; turn it off where no gateway runs), the CA file delivered
  * into the grove for the gateway's TLS (blank: acorn falls back to its embedded roots), and
  * how trellis authenticates to fence as its own client to issue and revoke per-grove secrets.
  */
 @ConfigurationProperties("orchard.acorn")
 public class AcornProperties {
 
-    private boolean enabled;
+    private boolean enabled = true;
     private String caFile = "";
     private final Fence fence = new Fence();
 
