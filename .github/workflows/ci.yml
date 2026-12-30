@@ -83,6 +83,7 @@ jobs:
   # which a hosted runner has. The QEMU suites need nested virtualisation and stay local.
   container-e2e:
     name: Container e2e
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -135,6 +136,7 @@ jobs:
         run: >
           ./gradlew :integration-tests:integrationTest
           --tests 'dev.orchard.e2e.ContainerGroveE2ETest'
+          --tests 'dev.orchard.integration.AcornE2ETest'
           -Porchard.e2e.require-container=true
           -Porchard.e2e.branch=${{ github.head_ref || github.ref_name }}
 
