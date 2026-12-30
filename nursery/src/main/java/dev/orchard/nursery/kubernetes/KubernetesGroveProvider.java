@@ -60,7 +60,7 @@ import java.util.concurrent.Executors;
  * the volume there, and starts the grove pod on it; the pod's manifest is kept on the volume's claim, so
  * starting a stopped grove needs nothing else. A pod is a {@link PodPlot}; commands reach it over the
  * Kubernetes exec API. All of a grove's pods are in one namespace, whose admission must hold them to the
- * policy of {@value #ADMISSION_POLICY}: nothing is planted where it would admit a privileged pod.
+ * {@value #ADMISSION_POLICY_NAME} admission policy: nothing is planted where it would admit a privileged pod.
  */
 public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodRef> {
 
@@ -70,7 +70,6 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
     private static final String PLANT_SUFFIX = "-plant";
     private static final String SCRIPTS = "/tmp/orchard";
     private static final String INSTALLED = "/v/rootfs/.orchard/";
-    private static final String ADMISSION_POLICY = "deploy/kubernetes/grove-admission-policy.yaml";
     private static final String ADMISSION_POLICY_NAME = "orchard-grove-baseline";
     /** The largest devcontainer.json that is parsed. */
     private static final int MAX_CONFIG_BYTES = 1 << 20;
@@ -132,7 +131,7 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
             if (!cluster.rejects(GrovePodSpec.privilegedPod(plot, config), ADMISSION_POLICY_NAME)) {
                 throw new IllegalStateException("Admission policy " + ADMISSION_POLICY_NAME + " does not guard "
                     + "namespace '" + plot.namespace() + "', so nothing is planted in it: have a cluster admin apply "
-                    + ADMISSION_POLICY
+                    + "it (the Orchard Helm chart installs it)"
                     + " and label the namespace orchard.org/groves=true");
             }
             cluster.createClaim(plot, GrovePodSpec.claim(plot, config.storageClass()));
