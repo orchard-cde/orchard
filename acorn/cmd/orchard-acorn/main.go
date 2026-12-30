@@ -24,7 +24,7 @@ func main() {
 
 func run(args []string, in io.Reader, out io.Writer, logger *slog.Logger) int {
 	if len(args) == 0 {
-		fmt.Fprintln(out, "usage: orchard-acorn <version|serve>")
+		fmt.Fprintln(out, "usage: orchard-acorn <version|serve|daemon>")
 		return 2
 	}
 	switch args[0] {
