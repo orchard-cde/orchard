@@ -1,7 +1,12 @@
 package dev.orchard.gateway.acorn;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import dev.orchard.gateway.api.TrellisApiClient;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -57,6 +62,27 @@ class AcornEndpointTest {
         when(fenceVerify.verify(groveId, "s3cret")).thenThrow(new IllegalStateException("fence down"));
 
         assertThat(statusOf(() -> endpoint.authorize(basic(groveId, "s3cret")))).isEqualTo(503);
+    }
+
+    @Test
+    void rejectedGatewayToken_is503_andLoggedAsAnError() {
+        when(fenceVerify.verify(groveId, "s3cret"))
+                .thenThrow(new FenceAgentVerifyClient.GatewayTokenRejected(401));
+        Logger logger = (Logger) LoggerFactory.getLogger(AcornEndpoint.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            assertThat(statusOf(() -> endpoint.authorize(basic(groveId, "s3cret")))).isEqualTo(503);
+
+            assertThat(appender.list).singleElement().satisfies(event -> {
+                assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+                assertThat(event.getFormattedMessage()).contains("gateway token").doesNotContain("s3cret");
+            });
+        } finally {
+            logger.detachAppender(appender);
+        }
+        verifyNoInteractions(trellis);
     }
 
     @Test

@@ -12,6 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.springframework.http.HttpStatus.FORBIDDEN;
 import static org.springframework.http.HttpMethod.POST;
 import static org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR;
 import static org.springframework.http.HttpStatus.NO_CONTENT;
@@ -56,6 +57,31 @@ class FenceAgentVerifyClientTest {
                 .andRespond(withStatus(UNAUTHORIZED));
 
         assertThat(client.verify(UUID.randomUUID(), "wrong")).isFalse();
+        server.verify();
+    }
+
+    /** Fence's resource server challenges a token it will not take; the verify endpoint itself never does. */
+    @Test
+    void verify_rejectedGatewayTokenIsNotABadSecret() {
+        setUp("http://fence:7779");
+        server.expect(requestTo("http://fence:7779/acorn/verify"))
+                .andRespond(withStatus(UNAUTHORIZED).header("WWW-Authenticate", "Bearer error=\"invalid_token\""));
+
+        assertThatThrownBy(() -> client.verify(UUID.randomUUID(), "s3cret"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("gateway token");
+        server.verify();
+    }
+
+    @Test
+    void verify_gatewayTokenWithoutTheScopeIsRejectedToo() {
+        setUp("http://fence:7779");
+        server.expect(requestTo("http://fence:7779/acorn/verify"))
+                .andRespond(withStatus(FORBIDDEN));
+
+        assertThatThrownBy(() -> client.verify(UUID.randomUUID(), "s3cret"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("gateway token");
         server.verify();
     }
 

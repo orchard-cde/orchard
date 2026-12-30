@@ -182,6 +182,10 @@ public final class AcornEndpoint {
         boolean verified;
         try {
             verified = fenceVerify.verify(groveId, secret);
+        } catch (FenceAgentVerifyClient.GatewayTokenRejected e) {
+            log.error("acorn verify for grove {} failed: {}; no grove can connect until the gateway's "
+                    + "fence credentials are accepted", groveId, e.getMessage());
+            throw new AccessDenied(503, "fence cannot verify acorn secrets right now");
         } catch (RuntimeException e) {
             log.warn("acorn verify for grove {} could not reach fence: {}", groveId, e.getMessage());
             throw new AccessDenied(503, "fence cannot verify acorn secrets right now");

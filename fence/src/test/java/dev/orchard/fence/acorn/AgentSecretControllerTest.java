@@ -25,9 +25,11 @@ import java.util.Date;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -119,6 +121,27 @@ class AgentSecretControllerTest {
         // The file contains only the hash, never the plaintext secret.
         String file = Files.readString(tempDir.resolve("acorn-secrets"));
         assertThat(file).doesNotContain(first).doesNotContain(second);
+    }
+
+    /** The gateway tells a refused token from a refused secret by the bearer challenge. */
+    @Test
+    void onlyARejectedTokenIsChallenged() throws Exception {
+        String body = """
+                {"groveId":"%s","secret":"wrong"}
+                """.formatted(UUID.randomUUID());
+
+        mockMvc.perform(post("/acorn/verify")
+                        .header("Authorization", "Bearer " + token("gateway"))
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().doesNotExist("WWW-Authenticate"));
+        mockMvc.perform(post("/acorn/verify")
+                        .header("Authorization", "Bearer not-a-token")
+                        .contentType("application/json")
+                        .content(body))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", startsWith("Bearer")));
     }
 
     @Test
