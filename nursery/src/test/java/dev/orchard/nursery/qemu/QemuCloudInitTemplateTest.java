@@ -93,7 +93,7 @@ class QemuCloudInitTemplateTest {
 
     private static String userData(String woodshedUrl, String sshBlock) {
         return new DefaultQemuCommands(QemuConfig.builder().build(), new DevcontainerCliConfig(CLI_VERSION, 0, 0),
-            new WoodshedSettings(woodshedUrl, null)).userData(sshBlock);
+            new WoodshedSettings(woodshedUrl, null, null, null)).userData(sshBlock);
     }
 
     private static String expectedWithoutWoodshed(String sshBlock) {

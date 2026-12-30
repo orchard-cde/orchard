@@ -31,14 +31,14 @@ class WoodshedSettingsBindingTest {
     @Test
     void unsetIsOff() {
         runner(Map.of()).run(context -> assertThat(context.getBean(WoodshedSettings.class))
-            .isEqualTo(new WoodshedSettings(null, null)));
+            .isEqualTo(new WoodshedSettings(null, null, null, null)));
     }
 
     @Test
     void environmentVariablesSetThem() {
         runner(Map.of("ORCHARD_WOODSHED_URL", "http://10.0.2.2:5050/", "ORCHARD_WOODSHED_REGISTRIES", "quay.io"))
             .run(context -> assertThat(context.getBean(WoodshedSettings.class))
-                .isEqualTo(new WoodshedSettings("http://10.0.2.2:5050", "quay.io")));
+                .isEqualTo(new WoodshedSettings("http://10.0.2.2:5050", "quay.io", null, null)));
     }
 
     @Test
@@ -52,7 +52,7 @@ class WoodshedSettingsBindingTest {
     void blankRegistriesAreUnset(String registries) {
         runner(Map.of("ORCHARD_WOODSHED_REGISTRIES", registries))
             .run(context -> assertThat(context.getBean(WoodshedSettings.class))
-                .isEqualTo(new WoodshedSettings(null, null)));
+                .isEqualTo(new WoodshedSettings(null, null, null, null)));
     }
 
     private static ApplicationContextRunner runner(Map<String, Object> environment) {

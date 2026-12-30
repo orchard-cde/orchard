@@ -82,15 +82,15 @@ class Ec2WoodshedTest {
 
     @Test
     void aLaunchedInstanceGetsTheServersSetting() throws IOException {
-        assertThat(launchedUserData(new WoodshedSettings(URL, "quay.io"))).contains(URL, "certs.d/quay.io/hosts.toml")
+        assertThat(launchedUserData(new WoodshedSettings(URL, "quay.io", null, null))).contains(URL, "certs.d/quay.io/hosts.toml")
             .doesNotContain("certs.d/docker.io");
-        assertThat(launchedUserData(new WoodshedSettings(URL, null))).contains("certs.d/docker.io", "certs.d/ghcr.io");
-        assertThat(launchedUserData(new WoodshedSettings(null, "quay.io"))).doesNotContain("write_files", "quay.io");
+        assertThat(launchedUserData(new WoodshedSettings(URL, null, null, null))).contains("certs.d/docker.io", "certs.d/ghcr.io");
+        assertThat(launchedUserData(new WoodshedSettings(null, "quay.io", null, null))).doesNotContain("write_files", "quay.io");
     }
 
     @Test
     void theFactoryHandsItsProvidersTheServersSetting() throws Exception {
-        WoodshedSettings setting = new WoodshedSettings(URL, "quay.io");
+        WoodshedSettings setting = new WoodshedSettings(URL, "quay.io", null, null);
         try (var provider = (Ec2GroveProvider) new ProviderFactory(new FruitGrower(), CLI, setting)
                 .build(ProviderInstance.create("aws", ProviderType.AWS_EC2,
                     ProviderConfigurations.toConfig(config(null))))) {

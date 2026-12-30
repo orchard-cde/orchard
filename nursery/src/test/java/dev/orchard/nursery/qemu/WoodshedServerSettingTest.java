@@ -18,14 +18,14 @@ class WoodshedServerSettingTest {
 
     @Test
     void theSettingReachesTheGuest() {
-        assertThat(userData(new WoodshedSettings("http://10.0.2.2:5050", "quay.io")))
+        assertThat(userData(new WoodshedSettings("http://10.0.2.2:5050", "quay.io", null, null)))
             .contains("http://10.0.2.2:5050", "/etc/docker/certs.d/quay.io/hosts.toml")
             .doesNotContain("certs.d/docker.io");
     }
 
     @Test
     void withoutAUrlTheGuestKnowsNothingOfWoodshed() {
-        assertThat(userData(new WoodshedSettings(null, "quay.io")))
+        assertThat(userData(new WoodshedSettings(null, "quay.io", null, null)))
             .doesNotContain("write_files", "hosts.toml", "quay.io");
     }
 

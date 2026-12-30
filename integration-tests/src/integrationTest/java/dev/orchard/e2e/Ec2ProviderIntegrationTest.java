@@ -122,7 +122,7 @@ class Ec2ProviderIntegrationTest {
         );
 
         provider = new Ec2GroveProvider(UUID.randomUUID(), "test", config, ops, waiter,
-            new DevcontainerCliConfig("0.87.0", 0, 0), new FruitGrower(), new WoodshedSettings(null, null));
+            new DevcontainerCliConfig("0.87.0", 0, 0), new FruitGrower(), new WoodshedSettings(null, null, null, null));
     }
 
     @AfterAll

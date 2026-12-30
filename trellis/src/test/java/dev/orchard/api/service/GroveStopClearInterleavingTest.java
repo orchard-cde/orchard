@@ -86,7 +86,7 @@ class GroveStopClearInterleavingTest {
         @Primary
         ProviderFactory gateProviderFactory(GateProvider gate, FruitGrower fruitGrower,
                                             DevcontainerCliConfig devcontainerCliConfig) {
-            return new ProviderFactory(fruitGrower, devcontainerCliConfig, new WoodshedSettings(null, null)) {
+            return new ProviderFactory(fruitGrower, devcontainerCliConfig, new WoodshedSettings(null, null, null, null)) {
                 @Override
                 public GroveProvider build(ProviderInstance instance) {
                     return instance.id().equals(PROVIDER_ID) ? gate : super.build(instance);

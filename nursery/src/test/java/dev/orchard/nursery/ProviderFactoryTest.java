@@ -12,7 +12,7 @@ class ProviderFactoryTest {
 
     private final ProviderFactory factory =
         new ProviderFactory(new FruitGrower(), new DevcontainerCliConfig("0.87.0", 0, 0),
-            new WoodshedSettings(null, null));
+            new WoodshedSettings(null, null, null, null));
 
     @ParameterizedTest
     @EnumSource(ProviderType.class)

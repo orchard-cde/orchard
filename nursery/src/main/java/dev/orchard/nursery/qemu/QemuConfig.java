@@ -13,7 +13,6 @@ import java.util.stream.Stream;
 
 /**
  * Configuration for the QEMU seedling provider.
- *
  */
 public record QemuConfig(
     Path qemuBinary,
