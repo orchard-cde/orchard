@@ -18,6 +18,7 @@ fun registerBuild(os: String, arch: String) = tasks.register<Exec>("buildAgent${
     inputs.dir("cmd")
     inputs.dir("internal")
     inputs.file("go.mod")
+    inputs.file("go.sum")
     outputs.file(out)
     environment("CGO_ENABLED", "0")
     environment("GOOS", os)

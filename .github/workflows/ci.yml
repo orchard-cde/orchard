@@ -67,6 +67,18 @@ jobs:
         if: steps.changes.outputs.code == 'true'
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb  # v6.5.0
 
+      - name: Check acorn
+        if: steps.changes.outputs.code == 'true'
+        working-directory: acorn
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf 'gofmt needed:\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
+          go vet ./...
+          go test -race ./...
+
       - name: Build
         if: steps.changes.outputs.code == 'true'
         run: ./gradlew build compileIntegrationTestJava
