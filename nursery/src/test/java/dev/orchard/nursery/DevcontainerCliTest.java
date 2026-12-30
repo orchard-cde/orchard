@@ -5,8 +5,12 @@ import dev.orchard.vine.CommandRunner;
 import dev.orchard.vine.ContainerLabels;
 import dev.orchard.vine.ExecTarget;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -501,6 +505,41 @@ class DevcontainerCliTest {
 
         assertThat(runner.upCommand()).doesNotContain("--override-config");
         assertThat(runner.written).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "\"--network=container:db\"",
+        "\"--net=container:db\"",
+        "\"--network\", \"container:db\"",
+        "\"--net\", \"container:db\""})
+    void up_withGatewayAlias_joiningAContainersNetwork_leavesTheAliasOutAndWarns(String network) throws Exception {
+        var runner = new ConfigRunner("{\"image\": \"ubuntu\", \"runArgs\": [" + network + "]}");
+        var log = new ByteArrayOutputStream();
+        PrintStream stderr = System.err;
+        System.setErr(new PrintStream(log, true, StandardCharsets.UTF_8));
+        try {
+            up(runner, ContainerRuntime.DOCKER, true);
+        } finally {
+            System.setErr(stderr);
+        }
+
+        // slf4j-simple, the nursery tests' binding, writes to whatever System.err is now.
+        assertThat(log.toString(StandardCharsets.UTF_8)).contains("WARN").contains("not adding the gateway host");
+        assertThat(runner.upCommand()).doesNotContain("--override-config");
+        assertThat(runner.written).isEmpty();
+        assertThat(runner.calls).contains("rm -rf '/tmp/orchard-x'");
+    }
+
+    @Test
+    void up_withGatewayAlias_onAnOrdinaryNetwork_stillAddsTheAlias() throws Exception {
+        var runner = new ConfigRunner("""
+            {"image": "ubuntu", "runArgs": ["--network", "host", "--label", "container:x"]}
+            """);
+
+        up(runner, ContainerRuntime.DOCKER, true);
+
+        assertThat(runner.upCommand()).contains("--override-config");
     }
 
     @Test

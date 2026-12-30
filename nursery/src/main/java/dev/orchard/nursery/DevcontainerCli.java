@@ -181,6 +181,12 @@ public class DevcontainerCli {
             return false;
         }
         ArrayNode runArgs = existing == null ? root.putArray("runArgs") : (ArrayNode) existing;
+        if (joinsContainerNetwork(runArgs)) {
+            // docker refuses --add-host together with another container's network.
+            log.warn("devcontainer.json at {} joins another container's network; not adding the gateway host",
+                original);
+            return false;
+        }
         for (var node : runArgs) {
             if (node.isString() && node.stringValue().contains(GATEWAY_HOST_ENTRY)) {
                 return true;
@@ -189,6 +195,20 @@ public class DevcontainerCli {
         runArgs.add("--add-host");
         runArgs.add(GATEWAY_HOST_ENTRY);
         return true;
+    }
+
+    /** {@code --network} or {@code --net}, as one argument or two, naming {@code container:...}. */
+    private static boolean joinsContainerNetwork(ArrayNode runArgs) {
+        String previous = "";
+        for (var node : runArgs) {
+            String arg = node.asString("");
+            if (arg.startsWith("--network=container:") || arg.startsWith("--net=container:")
+                    || (previous.equals("--network") || previous.equals("--net")) && arg.startsWith("container:")) {
+                return true;
+            }
+            previous = arg;
+        }
+        return false;
     }
 
     private boolean addComposeExtraHosts(CommandRunner runner, String original, ObjectNode root, String directory)
