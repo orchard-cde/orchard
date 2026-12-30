@@ -14,7 +14,6 @@ import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -104,7 +103,7 @@ class ProviderCommandTest {
 
     private int run(String... args) {
         String[] base = {"-s", "http://127.0.0.1:" + server.getAddress().getPort(),
-            "--cultivator", UUID.randomUUID().toString(), "provider"};
+            "provider"};
         String[] all = new String[base.length + args.length];
         System.arraycopy(base, 0, all, 0, base.length);
         System.arraycopy(args, 0, all, base.length, args.length);

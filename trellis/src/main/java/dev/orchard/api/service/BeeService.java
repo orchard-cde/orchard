@@ -126,6 +126,10 @@ public class BeeService {
                 log.warn("No BeeKeeper registered for bee type {}", bee.type());
                 return bee;
             }
+            if (keeper.launchedByCultivator()) {
+                log.info("Bee {} is launched by the cultivator; wake does nothing", beeId);
+                return bee;
+            }
 
             GroveEntity groveEntity = groveRepository.findById(bee.groveId()).orElse(null);
             if (groveEntity == null) {
@@ -262,7 +266,9 @@ public class BeeService {
                 CommandRunner runner = commandRunnerFor(p);
                 String workspaceRoot = workspaceRootFor(p, containerWorkspace);
                 return installBee(bee, keeper, bee.spec(), runner, workspaceRoot)
-                    .thenCompose(installedBee -> releaseBee(installedBee, keeper, runner, workspaceRoot));
+                    .thenCompose(installedBee -> keeper.launchedByCultivator()
+                        ? CompletableFuture.completedFuture(installedBee)
+                        : releaseBee(installedBee, keeper, runner, workspaceRoot));
             })
             .exceptionally(ex -> {
                 log.error("Bee provisioning failed for bee {}", bee.id(), ex);

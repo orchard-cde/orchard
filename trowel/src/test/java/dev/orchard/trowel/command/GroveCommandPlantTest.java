@@ -11,7 +11,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -53,7 +52,7 @@ class GroveCommandPlantTest {
 
     private int plant(String... extra) {
         String[] base = {"-s", "http://127.0.0.1:" + server.getAddress().getPort(),
-            "--cultivator", UUID.randomUUID().toString(), "grove", "plant", "https://github.com/test/repo"};
+            "grove", "plant", "https://github.com/test/repo"};
         String[] all = new String[base.length + extra.length];
         System.arraycopy(base, 0, all, 0, base.length);
         System.arraycopy(extra, 0, all, base.length, extra.length);

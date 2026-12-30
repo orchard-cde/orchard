@@ -23,7 +23,7 @@ Orchard is a cloud development environment (CDE) platform that provisions ready-
 - **VS Code Remote SSH**: Connect directly from your local VS Code to a VM grove
 - **Web UI (Canopy)**: Manage workspaces from your browser — [separate repo](https://github.com/orchard-cde/orchard-ui)
 - **CLI (Trowel)**: Plant and manage groves from the command line
-- **AI Coding Assistants**: Attach AI-powered Bees to any grove — OpenCode today; Claude Code ([#41](https://github.com/orchard-cde/orchard/issues/41)), Gemini ([#42](https://github.com/orchard-cde/orchard/issues/42)) and Codex ([#43](https://github.com/orchard-cde/orchard/issues/43)) are planned
+- **AI Coding Assistants**: Attach AI-powered Bees to any grove — OpenCode and Claude Code today; Gemini ([#42](https://github.com/orchard-cde/orchard/issues/42)) and Codex ([#43](https://github.com/orchard-cde/orchard/issues/43)) are planned
 
 ## Quick Start
 
@@ -66,8 +66,8 @@ trowel dev-server start --provider container  # make the seeded container instan
 - **orchard-ui-backend** (Canopy UI BFF) on port **17777** — serves the Canopy UI and
   reverse-proxies `/api/**` to core. Open **http://localhost:17777** in your browser.
 
-In dev mode, the UI auto-authenticates as the cultivator configured in your trowel config
-(`~/.orchard/config.toml`), so no localStorage setup is needed.
+With `--no-auth`, the server treats every request as its built-in development cultivator,
+so no sign-in or localStorage setup is needed.
 
 The BFF binary (`orchard-ui-backend`) is downloaded automatically from orchard-ui GitHub
 releases (linux-amd64, linux-arm64, macos-arm64) and cached at
@@ -289,7 +289,7 @@ cultivator = "<your-uuid>"
 - [x] VS Code extension for direct integration — [orchard-vscode-extension](https://github.com/orchard-cde/orchard-vscode-extension)
 - [ ] Multi-container workspace support
 - [x] AI coding assistant integration — OpenCode BeeKeeper adapter
-- [ ] Claude Code, Gemini and Codex BeeKeeper adapters ([#41](https://github.com/orchard-cde/orchard/issues/41), [#42](https://github.com/orchard-cde/orchard/issues/42), [#43](https://github.com/orchard-cde/orchard/issues/43))
+- [ ] Gemini and Codex BeeKeeper adapters ([#42](https://github.com/orchard-cde/orchard/issues/42), [#43](https://github.com/orchard-cde/orchard/issues/43))
 
 ## License
 

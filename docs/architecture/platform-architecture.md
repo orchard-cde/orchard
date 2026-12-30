@@ -72,11 +72,11 @@ Trowel communicates with the Trellis backend over **HTTP/1.1 REST with JSON** pa
 - 10-second connect timeout
 - JSON serialization via Jackson with `JavaTimeModule`
 
-**Authentication**: Every request includes an `X-Cultivator-Id` header containing the cultivator's UUID. This is the dev-mode authentication mechanism.
+**Authentication**: After `trowel login`, requests carry a bearer token, and the server derives the cultivator from it. Trowel sends no identity header of its own.
 
 **Configuration resolution** (highest priority first):
-1. CLI flags (`--server`, `--cultivator`)
-2. Environment variables (`ORCHARD_SERVER_URL`, `ORCHARD_CULTIVATOR_ID`)
+1. CLI flags (`--server`)
+2. Environment variables (`ORCHARD_SERVER_URL`)
 3. Config file (`~/.orchard/config.properties`)
 4. Defaults (`http://localhost:8080`)
 

@@ -1,0 +1,328 @@
+{
+  "format": "acorn-messages-v1",
+  "error_codes": {
+    "UNSUPPORTED_VERSION": 1,
+    "PROTOCOL": 2,
+    "UNSUPPORTED": 3
+  },
+  "vectors": [
+    {
+      "name": "hello",
+      "description": "HELLO: version u32, gateway_build string",
+      "type": "HELLO",
+      "type_code": 1,
+      "payload_hex": "000000010000000867772d312e322e33",
+      "fields": {
+        "version": 1,
+        "gateway_build": "gw-1.2.3"
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "hello_ok",
+      "description": "HELLO_OK: version, agent_version, os, arch, capabilities u32",
+      "type": "HELLO_OK",
+      "type_code": 2,
+      "payload_hex": "0000000100000005302e312e30000000056c696e75780000000561726d363400000005",
+      "fields": {
+        "version": 1,
+        "agent_version": "0.1.0",
+        "os": "linux",
+        "arch": "arm64",
+        "capabilities": 5
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "error_unsupported_version",
+      "description": "ERROR: code u32, message string",
+      "type": "ERROR",
+      "type_code": 3,
+      "payload_hex": "000000010000001e756e737570706f727465642070726f746f636f6c2076657273696f6e2032",
+      "fields": {
+        "code": 1,
+        "message": "unsupported protocol version 2"
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "open_shell",
+      "description": "OPEN_SHELL: cols, rows, term, env, cwd, user_hint, pty_modes bytes",
+      "type": "OPEN_SHELL",
+      "type_code": 4,
+      "payload_hex": "00000078000000280000000e787465726d2d323536636f6c6f720000000200000005454d50545900000000000000044c414e4700000007432e5554462d380000000f2f776f726b7370616365732f617070000000067673636f646500000006350000000100",
+      "fields": {
+        "cols": 120,
+        "rows": 40,
+        "term": "xterm-256color",
+        "env": {
+          "LANG": "C.UTF-8",
+          "EMPTY": ""
+        },
+        "cwd": "/workspaces/app",
+        "user_hint": "vscode",
+        "pty_modes_hex": "350000000100"
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "open_shell_empty",
+      "description": "OPEN_SHELL with every field zero or empty",
+      "type": "OPEN_SHELL",
+      "type_code": 4,
+      "payload_hex": "00000000000000000000000000000000000000000000000000000000",
+      "fields": {
+        "cols": 0,
+        "rows": 0,
+        "term": "",
+        "env": {},
+        "cwd": "",
+        "user_hint": "",
+        "pty_modes_hex": ""
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "open_exec_env_order",
+      "description": "Map keys sort by unsigned UTF-8 bytes, which differs from UTF-16 code unit order",
+      "type": "OPEN_EXEC",
+      "type_code": 5,
+      "payload_hex": "000000076563686f20686900000004000000014200000001320000000161000000013100000003efbca1000000047769646500000004f09f8cb30000000474726565000000042f746d70",
+      "fields": {
+        "command": "echo hi",
+        "env": {
+          "a": "1",
+          "B": "2",
+          "\ud83c\udf33": "tree",
+          "\uff21": "wide"
+        },
+        "cwd": "/tmp"
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "open_sftp",
+      "description": "OPEN_SFTP has an empty payload",
+      "type": "OPEN_SFTP",
+      "type_code": 6,
+      "payload_hex": "",
+      "fields": {},
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "open_tcp",
+      "description": "OPEN_TCP: host string, port u32",
+      "type": "OPEN_TCP",
+      "type_code": 7,
+      "payload_hex": "000000096c6f63616c686f73740000ffff",
+      "fields": {
+        "host": "localhost",
+        "port": 65535
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "open_ok",
+      "description": "OPEN_OK has an empty payload",
+      "type": "OPEN_OK",
+      "type_code": 8,
+      "payload_hex": "",
+      "fields": {},
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "open_err",
+      "description": "OPEN_ERR: code u32, message string",
+      "type": "OPEN_ERR",
+      "type_code": 9,
+      "payload_hex": "000000030000000f6e6f7420696d706c656d656e746564",
+      "fields": {
+        "code": 3,
+        "message": "not implemented"
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "winch",
+      "description": "WINCH: cols, rows",
+      "type": "WINCH",
+      "type_code": 12,
+      "payload_hex": "0000005000000018",
+      "fields": {
+        "cols": 80,
+        "rows": 24
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "signal",
+      "description": "SIGNAL: SSH signal name",
+      "type": "SIGNAL",
+      "type_code": 13,
+      "payload_hex": "00000003494e54",
+      "fields": {
+        "name": "INT"
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "exit",
+      "description": "EXIT: status u32",
+      "type": "EXIT",
+      "type_code": 14,
+      "payload_hex": "00000082",
+      "fields": {
+        "status": 130
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "stream_err",
+      "description": "STREAM_ERR: code u32, message string",
+      "type": "STREAM_ERR",
+      "type_code": 18,
+      "payload_hex": "0000000200000004626f6f6d",
+      "fields": {
+        "code": 2,
+        "message": "boom"
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "window",
+      "description": "WINDOW: budget u32",
+      "type": "WINDOW",
+      "type_code": 19,
+      "payload_hex": "00040000",
+      "fields": {
+        "budget": 262144
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "truncated_u32",
+      "description": "EXIT with only 3 of 4 bytes",
+      "type": "EXIT",
+      "type_code": 14,
+      "payload_hex": "000000",
+      "fields": null,
+      "valid": false,
+      "error": "truncated_message"
+    },
+    {
+      "name": "truncated_string",
+      "description": "String length exceeds the remaining bytes",
+      "type": "SIGNAL",
+      "type_code": 13,
+      "payload_hex": "00000004494e54",
+      "fields": null,
+      "valid": false,
+      "error": "truncated_message"
+    },
+    {
+      "name": "missing_field",
+      "description": "OPEN_TCP without port",
+      "type": "OPEN_TCP",
+      "type_code": 7,
+      "payload_hex": "000000096c6f63616c686f7374",
+      "fields": null,
+      "valid": false,
+      "error": "truncated_message"
+    },
+    {
+      "name": "trailing_data",
+      "description": "Extra byte after the last field",
+      "type": "EXIT",
+      "type_code": 14,
+      "payload_hex": "0000000000",
+      "fields": null,
+      "valid": false,
+      "error": "trailing_data"
+    },
+    {
+      "name": "trailing_data_empty_message",
+      "description": "OPEN_SFTP must have no payload",
+      "type": "OPEN_SFTP",
+      "type_code": 6,
+      "payload_hex": "00",
+      "fields": null,
+      "valid": false,
+      "error": "trailing_data"
+    },
+    {
+      "name": "string_over_limit",
+      "description": "String length 64 KiB + 1",
+      "type": "SIGNAL",
+      "type_code": 13,
+      "payload_hex": "00010001",
+      "fields": null,
+      "valid": false,
+      "error": "field_too_large"
+    },
+    {
+      "name": "bytes_over_limit",
+      "description": "pty_modes length 64 KiB + 1",
+      "type": "OPEN_SHELL",
+      "type_code": 4,
+      "payload_hex": "00000000000000000000000000000000000000000000000000010001",
+      "fields": null,
+      "valid": false,
+      "error": "field_too_large"
+    },
+    {
+      "name": "map_over_limit",
+      "description": "Map declares 1025 entries",
+      "type": "OPEN_EXEC",
+      "type_code": 5,
+      "payload_hex": "000000017800000401",
+      "fields": null,
+      "valid": false,
+      "error": "too_many_entries"
+    },
+    {
+      "name": "map_unsorted",
+      "description": "Map keys out of order",
+      "type": "OPEN_EXEC",
+      "type_code": 5,
+      "payload_hex": "00000001780000000200000001620000000000000001610000000000000000",
+      "fields": null,
+      "valid": false,
+      "error": "unsorted_map"
+    },
+    {
+      "name": "map_duplicate_key",
+      "description": "Map repeats a key",
+      "type": "OPEN_EXEC",
+      "type_code": 5,
+      "payload_hex": "00000001780000000200000001610000000000000001610000000000000000",
+      "fields": null,
+      "valid": false,
+      "error": "unsorted_map"
+    },
+    {
+      "name": "invalid_utf8",
+      "description": "String is not valid UTF-8",
+      "type": "SIGNAL",
+      "type_code": 13,
+      "payload_hex": "00000002fffe",
+      "fields": null,
+      "valid": false,
+      "error": "invalid_utf8"
+    }
+  ]
+}

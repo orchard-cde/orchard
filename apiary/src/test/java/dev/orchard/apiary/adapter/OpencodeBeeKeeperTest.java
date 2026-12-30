@@ -46,6 +46,11 @@ class OpencodeBeeKeeperTest {
     }
 
     @Test
+    void launchedByCultivator_defaultsToFalse() {
+        assertThat(keeper.launchedByCultivator()).isFalse();
+    }
+
+    @Test
     void getBeeType_returnsOpencode() {
         assertThat(keeper.getBeeType()).isEqualTo(BeeType.OPENCODE);
     }

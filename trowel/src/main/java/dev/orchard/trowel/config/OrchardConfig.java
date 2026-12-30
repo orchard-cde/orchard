@@ -2,7 +2,6 @@ package dev.orchard.trowel.config;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.UUID;
 
 public record OrchardConfig(String active, Map<String, Target> targets) {
 
@@ -29,7 +28,7 @@ public record OrchardConfig(String active, Map<String, Target> targets) {
 
     public static OrchardConfig withDefault() {
         var targets = new LinkedHashMap<String, Target>();
-        targets.put("local", new Target("http://localhost:17778", UUID.randomUUID().toString()));
+        targets.put("local", new Target("http://localhost:17778", null));
         return new OrchardConfig("local", targets);
     }
 }

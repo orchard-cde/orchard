@@ -82,7 +82,6 @@ class TrowelConfigIntegrationTest {
         String output = outContent.toString();
         assertThat(output).contains("Active target:");
         assertThat(output).contains("server");
-        assertThat(output).contains("cultivator");
     }
 
     @Test
@@ -121,8 +120,7 @@ class TrowelConfigIntegrationTest {
         given("config", "init");
 
         int exitCode = execute("config", "target", "add", "staging",
-                "--server", "https://staging.example.com",
-                "--cultivator", "staging-uuid");
+                "--server", "https://staging.example.com");
 
         assertThat(exitCode).isZero();
         assertThat(outContent.toString()).contains("Added target 'staging'");
@@ -239,7 +237,6 @@ class TrowelConfigIntegrationTest {
 
     private void givenStagingTarget() {
         given("config", "target", "add", "staging",
-                "--server", "https://staging.example.com",
-                "--cultivator", "staging-uuid");
+                "--server", "https://staging.example.com");
     }
 }
