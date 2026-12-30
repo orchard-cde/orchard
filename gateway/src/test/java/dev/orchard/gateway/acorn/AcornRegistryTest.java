@@ -113,8 +113,8 @@ class AcornRegistryTest {
         AcornRegistry registry = registry();
         AtomicBoolean transportClosed = new AtomicBoolean();
         AcornConnection connection = connection(transportClosed);
-        registry.register(connection);
         when(trellis.agentStatus(groveId)).thenReturn(TrellisApiClient.AgentStatus.CLEARED);
+        registry.register(connection);
 
         // Not yet due: the 60s interval has not elapsed.
         registry.recheck();
@@ -133,8 +133,8 @@ class AcornRegistryTest {
     void recheckKeepsTheConnectionWhenTrellisCannotAnswer() {
         AcornRegistry registry = registry();
         AtomicBoolean transportClosed = new AtomicBoolean();
-        registry.register(connection(transportClosed));
         when(trellis.agentStatus(groveId)).thenThrow(new IllegalStateException("trellis down"));
+        registry.register(connection(transportClosed));
 
         clock.advance(Duration.ofSeconds(61));
         registry.recheck();
@@ -147,8 +147,8 @@ class AcornRegistryTest {
     void recheckKeepsAnAllowedGrove() {
         AcornRegistry registry = registry();
         AtomicBoolean transportClosed = new AtomicBoolean();
-        registry.register(connection(transportClosed));
         when(trellis.agentStatus(groveId)).thenReturn(TrellisApiClient.AgentStatus.ALLOWED);
+        registry.register(connection(transportClosed));
 
         clock.advance(Duration.ofSeconds(61));
         registry.recheck();
