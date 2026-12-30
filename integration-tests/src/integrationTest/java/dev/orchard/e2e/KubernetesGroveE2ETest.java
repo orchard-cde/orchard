@@ -118,6 +118,7 @@ class KubernetesGroveE2ETest {
 
     private static final String FIXTURE_NAMESPACE = "orchard-e2e-git";
     private static final String FIXTURE_URL = "http://git." + FIXTURE_NAMESPACE + ".svc.cluster.local:8080/fixture.git";
+    private static final String MIRROR_CONFIG_MAP = "woodshed-mirror";
 
     /** Each test makes its own instance. */
     private final String providerName = "kind-" + UUID.randomUUID();
@@ -149,6 +150,7 @@ class KubernetesGroveE2ETest {
         registry.add("orchard.gateway.ssh-port", () -> GATEWAY_SSH_PORT);
         // Only one test starts it. For the others it does not resolve, and plants go on without it.
         registry.add("orchard.woodshed.url", () -> WoodshedPod.URL);
+        registry.add("orchard.woodshed.buildkit-config-map", () -> MIRROR_CONFIG_MAP);
     }
 
     @BeforeAll
@@ -159,6 +161,7 @@ class KubernetesGroveE2ETest {
             cluster.namespace(KubernetesPrerequisiteExtension.NAMESPACE, Map.of(
                 "pod-security.kubernetes.io/enforce", "privileged", "orchard.org/groves", "true"));
             cluster.serveFixture();
+            cluster.mirrorConfig(MIRROR_CONFIG_MAP, WoodshedPod.URL);
         }
     }
 
@@ -675,6 +678,29 @@ class KubernetesGroveE2ETest {
                     .name(container)
                     .image("registry.k8s.io/pause:3.10.1")
                     .securityContext(security)))).dryRun("All").execute();
+        }
+
+        /**
+         * The mirror config a deployment renders for Woodshed: every registry goes through it, and its own
+         * plain-HTTP table is marked so.
+         */
+        void mirrorConfig(String name, String url) throws ApiException {
+            try {
+                api.deleteNamespacedConfigMap(name, KubernetesPrerequisiteExtension.NAMESPACE).execute();
+            } catch (ApiException e) {
+                if (e.getCode() != 404) {
+                    throw e;
+                }
+            }
+            String mirror = java.net.URI.create(url).getRawAuthority();
+            StringBuilder toml = new StringBuilder();
+            for (String registry : List.of("docker.io", "mcr.microsoft.com", "ghcr.io")) {
+                toml.append("[registry.\"").append(registry).append("\"]\n  mirrors = [\"").append(mirror).append("\"]\n");
+            }
+            toml.append("[registry.\"").append(mirror).append("\"]\n  http = true\n");
+            api.createNamespacedConfigMap(KubernetesPrerequisiteExtension.NAMESPACE, new V1ConfigMap()
+                .metadata(new V1ObjectMeta().name(name))
+                .data(Map.of("buildkitd.toml", toml.toString()))).execute();
         }
 
         void namespace(String name, Map<String, String> labels) throws ApiException {

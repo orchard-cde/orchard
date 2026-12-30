@@ -1,50 +1,44 @@
 package dev.orchard.nursery.kubernetes;
 
-import io.kubernetes.client.openapi.models.V1Container;
-import io.kubernetes.client.openapi.models.V1EnvVar;
+import io.kubernetes.client.openapi.models.V1ConfigMapVolumeSource;
+import io.kubernetes.client.openapi.models.V1Volume;
+import io.kubernetes.client.openapi.models.V1VolumeMount;
 
-import java.net.URI;
-import java.util.Arrays;
 import java.util.List;
-import java.util.stream.Collectors;
 
-/** Points the plant pod's BuildKit at the Woodshed image cache, as a registry mirror. */
+/**
+ * Points a plant pod's BuildKit at the Woodshed image cache. The mirror config is a ConfigMap that the
+ * deployment renders from the same Woodshed settings, so Orchard only mounts it and passes its path.
+ */
 final class WoodshedBuildKit {
 
+    static final String VOLUME = "buildkit-mirror";
+    static final String MOUNT = "/etc/buildkit-mirror";
+
+    /** The ConfigMap a plant pod mounts, and the key that holds its buildkitd config. */
+    record Mirror(String configMap, String key) {
+
+        /** The argument that makes BuildKit read the mounted config. */
+        List<String> arguments() {
+            return List.of("--config", MOUNT + "/" + key);
+        }
+
+        V1VolumeMount mount() {
+            return new V1VolumeMount().name(VOLUME).mountPath(MOUNT).readOnly(true);
+        }
+
+        V1Volume volume() {
+            return new V1Volume().name(VOLUME).configMap(new V1ConfigMapVolumeSource().name(configMap));
+        }
+    }
+
     /**
-     * Starts BuildKit as the image's entrypoint does, with the mirror only if Woodshed answers within 5 s:
-     * BuildKit does not give up on a mirror that never answers. Kubernetes would expand {@code $(name)}
-     * here, so there is none.
+     * Checks that Woodshed answers {@code /v2/} within 5 s. The exit status is the answer: zero when it did.
+     * No shell, so the URL is one argument.
      */
-    private static final String START = """
-        if timeout 5 wget -q -O /dev/null "$WOODSHED_URL/v2/"; then
-            printf %s "$BUILDKITD_TOML" >/tmp/buildkitd.toml
-            set -- "$@" --config /tmp/buildkitd.toml
-        else
-            echo "Woodshed did not answer at $WOODSHED_URL; building without it" >&2
-        fi
-        exec rootlesskit buildkitd "$@"
-        """;
+    static List<String> probe(String url) {
+        return List.of("wget", "-q", "-O", "/dev/null", "-T", "5", url + "/v2/");
+    }
 
     private WoodshedBuildKit() {}
-
-    /** Both values are already validated: they are placed into TOML unescaped. */
-    static void mirror(V1Container buildkitd, String url, String registries) {
-        buildkitd
-            .command(List.of("sh", "-c", START, "sh"))
-            .env(List.of(
-                new V1EnvVar().name("WOODSHED_URL").value(url),
-                new V1EnvVar().name("BUILDKITD_TOML").value(toml(URI.create(url), registries))));
-    }
-
-    private static String toml(URI url, String registries) {
-        String mirror = url.getRawAuthority();
-        String toml = Arrays.stream(registries.split(","))
-            .distinct()
-            // The mirror has its own table, and a table given twice stops buildkitd.
-            .filter(registry -> !registry.equals(mirror))
-            .map(registry -> "[registry.\"" + registry + "\"]\n  mirrors = [\"" + mirror + "\"]\n")
-            .collect(Collectors.joining());
-        return url.getScheme().equals("http") ? toml + "[registry.\"" + mirror + "\"]\n  http = true\n" : toml;
-    }
 }

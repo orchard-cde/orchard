@@ -149,6 +149,44 @@ class KubernetesCluster implements AutoCloseable {
         }
     }
 
+    /**
+     * Runs a pod to its end, reports whether it succeeded, and deletes it either way. A pod that has not
+     * finished by the deadline, such as one whose image never pulled, is an error, not an answer.
+     */
+    boolean runToCompletion(V1Pod manifest) throws ApiException, InterruptedException {
+        PodRef ref = new PodRef(manifest.getMetadata().getNamespace(), manifest.getMetadata().getName());
+        config.retry().send(() -> api.createNamespacedPod(ref.namespace(), manifest).execute(), false);
+        try {
+            long deadline = System.nanoTime() + Duration.ofSeconds(config.readyTimeoutSeconds()).toNanos();
+            while (true) {
+                V1Pod pod = read(ref);
+                if (pod == null) {
+                    throw new IllegalStateException("Pod " + ref.namespace() + "/" + ref.name() + " was removed "
+                        + "before it finished");
+                }
+                String phase = pod.getStatus() == null ? null : pod.getStatus().getPhase();
+                if ("Succeeded".equals(phase)) {
+                    return true;
+                }
+                if ("Failed".equals(phase)) {
+                    return false;
+                }
+                if (System.nanoTime() >= deadline) {
+                    throw new IllegalStateException("Pod " + ref.namespace() + "/" + ref.name() + " did not finish "
+                        + "within " + config.readyTimeoutSeconds() + " s; it is " + (phase == null ? "not started" : phase));
+                }
+                Thread.sleep(POLL_INTERVAL);
+            }
+        } finally {
+            deleteQuietly(ref);
+        }
+    }
+
+    /** Whether the ConfigMap exists in the namespace. */
+    boolean hasConfigMap(String namespace, String name) throws ApiException {
+        return orNull(() -> api.readNamespacedConfigMap(name, namespace).execute()) != null;
+    }
+
     static boolean isReady(V1Pod pod) {
         return pod.getMetadata().getDeletionTimestamp() == null
             && pod.getStatus() != null

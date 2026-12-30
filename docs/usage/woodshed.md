@@ -11,7 +11,7 @@ Woodshed is Orchard's pull-through OCI image cache: a layer that one grove has p
 - **Devcontainer features are not cached.** `@devcontainers/cli` downloads them itself, not through Docker.
 - **Reachability is checked once per boot or plant.** A VM asks Woodshed for `/v2/` at its first boot, not again on stop and start; a Kubernetes plant pod asks before it starts BuildKit. Each waits 5 seconds and goes without the mirror if there is no answer. After the check, a stopped Woodshed refuses the connection and pulls fall back to the real registry, but neither Docker nor BuildKit gives up on a mirror that accepts a request and never answers: a Woodshed that wedges then holds the grove until its build times out (`devcontainer up` in a VM, `buildTimeoutSeconds` in a plant pod).
 - **An unreachable Woodshed on another host slows pulls.** If packets to it are dropped, not refused, after the check, Docker and BuildKit wait on the mirror before falling back to the real registry: about 150 s was measured for a small image with each.
-- **Configuration in the image is replaced.** With Woodshed on, a VM image's `/etc/docker/daemon.json` is overwritten, and a `buildkitImage`'s own `buildkitd.toml` is not read.
+- **Configuration in the image is replaced.** With Woodshed on, a VM image's `/etc/docker/daemon.json` is overwritten. A plant pod whose BuildKit mirror is set up reads the ConfigMap's `buildkitd.toml` instead of the `buildkitImage`'s own.
 
 ## Running it
 
@@ -79,6 +79,8 @@ Woodshed is part of the Orchard platform, not of any provider: set it once on th
 |-----------------|----------------------|---------|---------|
 | `orchard.woodshed.url` | `ORCHARD_WOODSHED_URL` | unset (off) | `http(s)://host[:port]` of Woodshed as the groves' image pulls reach it (see [setup](#setup-by-provider)). |
 | `orchard.woodshed.registries` | `ORCHARD_WOODSHED_REGISTRIES` | `docker.io,mcr.microsoft.com,ghcr.io` | Registries pulled through Woodshed. Comma-separated, no spaces. |
+| `orchard.woodshed.buildkit-config-map` | `ORCHARD_WOODSHED_BUILDKIT_CONFIG_MAP` | unset (no mirror for plant pods) | Name of the ConfigMap, in each grove namespace, that holds the plant pod's BuildKit mirror config (see [Kubernetes](#kubernetes)). |
+| `orchard.woodshed.buildkit-config-key` | `ORCHARD_WOODSHED_BUILDKIT_CONFIG_KEY` | `buildkitd.toml` | Key of that config in the ConfigMap. Needs `buildkit-config-map`. |
 
 ```bash
 ORCHARD_WOODSHED_URL=http://10.0.2.2:5050 ./gradlew :trellis:bootRun
@@ -102,7 +104,28 @@ Run Woodshed on a host the instances reach, such as one in the same VPC, with `S
 
 ### Kubernetes
 
-Run Woodshed in the cluster behind a Service, or anywhere the plant pods can reach, bound with `SERVER_ADDRESS=0.0.0.0`, and give the address as a pod resolves it: `ORCHARD_WOODSHED_URL=http://woodshed.woodshed.svc.cluster.local:5050`. The plant pod's BuildKit uses it as a registry mirror. The pull is from the plant pod, not the node, so node-level mirror settings are not involved. If the check finds no answer, the `buildkitd` container's log says so while the plant pod runs.
+Run Woodshed in the cluster behind a Service, or anywhere the plant pods can reach, bound with `SERVER_ADDRESS=0.0.0.0`, and give the address as a pod resolves it: `ORCHARD_WOODSHED_URL=http://woodshed.woodshed.svc.cluster.local:5050`. The plant pod's BuildKit uses it as a registry mirror. The pull is from the plant pod, not the node, so node-level mirror settings are not involved.
+
+The mirror config is a ConfigMap that the deployment creates in each grove namespace. Orchard does not render it; set `ORCHARD_WOODSHED_BUILDKIT_CONFIG_MAP` to its name, and `ORCHARD_WOODSHED_BUILDKIT_CONFIG_KEY` to its key if that is not `buildkitd.toml`. Set the name, or plant pods build without the mirror even with Woodshed on. The config routes every registry in `ORCHARD_WOODSHED_REGISTRIES` through the Woodshed host, and marks a plain-HTTP host with `http = true`:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: woodshed-mirror
+data:
+  buildkitd.toml: |
+    [registry."docker.io"]
+      mirrors = ["woodshed.woodshed.svc.cluster.local:5050"]
+    [registry."mcr.microsoft.com"]
+      mirrors = ["woodshed.woodshed.svc.cluster.local:5050"]
+    [registry."ghcr.io"]
+      mirrors = ["woodshed.woodshed.svc.cluster.local:5050"]
+    [registry."woodshed.woodshed.svc.cluster.local:5050"]
+      http = true
+```
+
+Before each plant, Orchard runs a probe pod that asks Woodshed for `/v2/` with a 5 s limit. If Woodshed does not answer, the plant builds without the mirror and the server logs a warning. A ConfigMap that is named but missing fails the plant with a message that names it.
 
 Only plant pods need to reach it. For a Woodshed in namespace `woodshed` with the label `app: woodshed`:
 

@@ -223,8 +223,12 @@ class KubernetesGroveProviderTest {
     }
 
     private KubernetesGroveProvider provider(KubernetesConfig config) {
+        return provider(config, new WoodshedSettings(null, null, null, null));
+    }
+
+    private KubernetesGroveProvider provider(KubernetesConfig config, WoodshedSettings woodshed) {
         return new KubernetesGroveProvider(providerId, "k8s", config,
-            new DevcontainerCliConfig(CLI_VERSION, 0, 0), new FruitGrower(), client, new WoodshedSettings(null, null));
+            new DevcontainerCliConfig(CLI_VERSION, 0, 0), new FruitGrower(), client, woodshed);
     }
 
     /** The defaults, but for the given timeouts in seconds. */
@@ -483,6 +487,17 @@ class KubernetesGroveProviderTest {
         assertThat(pvc(plot).getSpec().getStorageClassName()).isEqualTo("fast");
         assertThat(pod(plot)).isNull();
         assertThat(plot.providerHandle()).isEqualTo(plot.podName());
+    }
+
+    @Test
+    void aPlantFailsWhenTheBuildKitMirrorConfigMapIsNotInTheNamespace() {
+        KubernetesGroveProvider provider = provider(
+            new KubernetesConfig(NS, IMAGE, null, null, null, null, null, null, null, null, null, null, null, null),
+            new WoodshedSettings("http://woodshed:5050", null, "woodshed-mirror", null));
+
+        assertThatThrownBy(() -> provider.launch(draft(provider, groveId)))
+            .hasMessageContaining("ConfigMap 'woodshed-mirror' does not exist in namespace '" + NS + "'");
+        assertThat(server.created("pods")).as("no plant pod").isNull();
     }
 
     @Test

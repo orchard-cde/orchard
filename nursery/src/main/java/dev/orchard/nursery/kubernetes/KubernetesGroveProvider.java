@@ -144,12 +144,40 @@ public class KubernetesGroveProvider extends AbstractGroveProvider<PodPlot, PodR
                     + " and label the namespace orchard.org/groves=true");
             }
             cluster.createClaim(plot, GrovePodSpec.claim(plot, config.storageClass()));
-            cluster.startPod(plot, GrovePodSpec.plantPod(plot, config, woodshed));
+            cluster.startPod(plot, GrovePodSpec.plantPod(plot, config, mirror(plot)));
             CommandRunner builder = cluster.runner(plantRef(plot));
             runScript(builder, "setup-builder.sh", config.setupTimeoutSeconds(), devcontainerCli.version());
             builder.execute("mkdir -p " + ShellQuote.quote(workspacePathFor(plot)));
             return refOf(plot);
         });
+    }
+
+    /**
+     * The mirror the plant's BuildKit reads, or null for none: Woodshed is off, or it did not answer the
+     * probe. A ConfigMap that the setting names but the namespace lacks fails the plant, since a plant
+     * that cannot use the mirror it was asked for should say so.
+     */
+    private WoodshedBuildKit.Mirror mirror(PodPlot plot) throws ApiException, InterruptedException {
+        String url = woodshed.url();
+        if (url == null) {
+            return null;
+        }
+        String configMap = woodshed.buildkitConfigMap();
+        if (configMap == null) {
+            log.warn("Woodshed is configured, but orchard.woodshed.buildkit-config-map is unset, so plant pods "
+                + "build without it");
+            return null;
+        }
+        if (!cluster.hasConfigMap(plot.namespace(), configMap)) {
+            throw new IllegalStateException("ConfigMap '" + configMap + "' does not exist in namespace '"
+                + plot.namespace() + "': create it with a buildkitd config that mirrors the registries through "
+                + url + ", or unset orchard.woodshed.buildkit-config-map");
+        }
+        if (!cluster.runToCompletion(GrovePodSpec.probePod(plot, config, url))) {
+            log.warn("Woodshed did not answer at {}; plant {} builds without it", url, plot.podName());
+            return null;
+        }
+        return new WoodshedBuildKit.Mirror(configMap, woodshed.buildkitConfigKey());
     }
 
     @Override

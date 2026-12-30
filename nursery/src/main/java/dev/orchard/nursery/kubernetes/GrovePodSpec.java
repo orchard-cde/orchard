@@ -1,6 +1,5 @@
 package dev.orchard.nursery.kubernetes;
 
-import dev.orchard.nursery.woodshed.WoodshedSettings;
 import dev.orchard.core.model.PodPlot;
 import io.kubernetes.client.custom.Quantity;
 import io.kubernetes.client.openapi.models.V1AppArmorProfile;
@@ -42,6 +41,7 @@ final class GrovePodSpec {
     private static final String ENTER = "/.orchard/enter";
     /** A sleeper ignores SIGTERM. Not zero, which would let the volume's next pod start beside it. */
     private static final long SLEEPER_GRACE_SECONDS = 1;
+    private static final long PROBE_DEADLINE_SECONDS = 60;
     /**
      * Nothing: a node that does not isolate local storage offers no {@code ephemeral-storage}, so a pod
      * asking for any is never scheduled there.
@@ -80,14 +80,30 @@ final class GrovePodSpec {
      * to fit: three for BuildKit's layers and cache, two for the exported image and the workspace archive,
      * and one for the clone.
      */
-    static V1Pod plantPod(PodPlot plot, KubernetesConfig config, WoodshedSettings woodshed) {
+    static V1Pod plantPod(PodPlot plot, KubernetesConfig config, WoodshedBuildKit.Mirror mirror) {
         int buildkitGb = 3 * plot.diskGb();
         int outGb = 2 * plot.diskGb();
+        List<String> buildkitArguments = new ArrayList<>(
+            List.of("--addr", BUILDKIT_SOCKET, "--oci-worker-no-process-sandbox"));
+        List<V1VolumeMount> buildkitMounts = new ArrayList<>(List.of(
+            new V1VolumeMount().name("shared").mountPath("/shared"),
+            new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));
+        List<V1Volume> volumes = new ArrayList<>(List.of(
+            // BuildKit's socket.
+            diskVolume("shared", new Quantity("64Mi")),
+            diskVolume("buildkit-state", gib(buildkitGb)),
+            diskVolume("out", gib(outGb)),
+            groveVolume(plot)));
+        if (mirror != null) {
+            buildkitArguments.addAll(mirror.arguments());
+            buildkitMounts.add(mirror.mount());
+            volumes.add(mirror.volume());
+        }
         V1Container buildkit = new V1Container()
             .name("buildkitd")
             .image(config.buildkitImage())
             .restartPolicy("Always")
-            .args(List.of("--addr", BUILDKIT_SOCKET, "--oci-worker-no-process-sandbox"))
+            .args(buildkitArguments)
             .securityContext(new V1SecurityContext()
                 .runAsUser(1000L)
                 .runAsGroup(1000L)
@@ -102,12 +118,7 @@ final class GrovePodSpec {
                 .timeoutSeconds(10)
                 .failureThreshold(60))
             .resources(diskBounded(resources(plot), buildkitGb))
-            .volumeMounts(List.of(
-                new V1VolumeMount().name("shared").mountPath("/shared"),
-                new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));
-        if (woodshed.url() != null) {
-            WoodshedBuildKit.mirror(buildkit, woodshed.url(), woodshed.registriesOrDefault());
-        }
+            .volumeMounts(buildkitMounts);
         V1ResourceRequirements little = resources(plot).requests(Map.of(
             "cpu", new Quantity(Math.min(100, plot.spec().cpuCores() * 1000) + "m"),
             "memory", new Quantity(Math.min(256, plot.spec().memoryMb()) + "Mi")));
@@ -134,12 +145,31 @@ final class GrovePodSpec {
             .terminationGracePeriodSeconds(SLEEPER_GRACE_SECONDS)
             .initContainers(List.of(buildkit))
             .containers(List.of(builder))
-            .volumes(List.of(
-                // BuildKit's socket.
-                diskVolume("shared", new Quantity("64Mi")),
-                diskVolume("buildkit-state", gib(buildkitGb)),
-                diskVolume("out", gib(outGb)),
-                groveVolume(plot))));
+            .volumes(volumes));
+    }
+
+    /**
+     * The pod that answers whether Woodshed is reachable from the cluster, before a plant pod is told to
+     * use it. It runs to completion, and its exit status is the answer.
+     */
+    static V1Pod probePod(PodPlot plot, KubernetesConfig config, String woodshedUrl) {
+        V1Container probe = new V1Container()
+            .name("probe")
+            .image(config.buildkitImage())
+            .command(WoodshedBuildKit.probe(woodshedUrl))
+            .securityContext(new V1SecurityContext()
+                // The rootless BuildKit's UID, so that runAsNonRoot can be checked against a number.
+                .runAsUser(1000L)
+                .runAsNonRoot(true)
+                .allowPrivilegeEscalation(false)
+                .capabilities(new V1Capabilities().drop(List.of("ALL")))
+                .seccompProfile(new V1SeccompProfile().type("RuntimeDefault")))
+            .resources(new V1ResourceRequirements()
+                .requests(Map.of("cpu", new Quantity("50m"), "memory", new Quantity("32Mi")))
+                .limits(Map.of("memory", new Quantity("64Mi"))));
+        return pod(plot, "-probe", "probe", new V1PodSpec()
+            .activeDeadlineSeconds(PROBE_DEADLINE_SECONDS)
+            .containers(List.of(probe)));
     }
 
     /** What a grove's namespace must refuse, and is only ever asked about. */
