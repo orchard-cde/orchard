@@ -24,6 +24,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -220,5 +221,18 @@ class GatewayGroveControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"groveId\":\"" + groveId + "\",\"email\":\"\"}"))
             .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void agentConnection_isRecorded_forAKnownGroveOnly() throws Exception {
+        UUID groveId = UUID.randomUUID();
+        when(service.reportAgentConnection(groveId, true)).thenReturn(true);
+
+        mockMvc.perform(put("/api/gateway/groves/{groveId}/agent/connection", groveId)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"connected\":true}"))
+            .andExpect(status().isNoContent());
+        mockMvc.perform(put("/api/gateway/groves/{groveId}/agent/connection", UUID.randomUUID())
+                .contentType(MediaType.APPLICATION_JSON).content("{\"connected\":true}"))
+            .andExpect(status().isNotFound());
     }
 }

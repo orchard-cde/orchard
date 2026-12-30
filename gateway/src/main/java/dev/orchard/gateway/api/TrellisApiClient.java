@@ -128,6 +128,22 @@ public class TrellisApiClient {
                 });
     }
 
+    /** Tells trellis whether the grove's acorn daemon is connected here. */
+    public void reportAcorn(UUID groveId, boolean connected) {
+        restClient.put()
+                .uri("/api/gateway/groves/{id}/agent/connection", groveId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(Map.of("connected", connected))
+                .exchange((request, response) -> {
+                    int status = response.getStatusCode().value();
+                    // 404: the grove is gone, so there is nothing left to tell.
+                    if (status == 204 || status == 404) {
+                        return null;
+                    }
+                    throw new IllegalStateException("Unexpected status " + status + " from trellis");
+                });
+    }
+
     public List<GatewayKey> listKeys(UUID cultivatorId) {
         return restClient.get()
                 .uri("/api/gateway/cultivators/{id}/keys", cultivatorId)

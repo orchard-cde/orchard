@@ -152,7 +152,7 @@ class GroveResponseTest {
         GroveResponse response = new GroveResponse(
             UUID.randomUUID(), "test", "url", "main", null,
             GroveState.FLOURISHING, null, null, List.of(fruit1, fruit2),
-            Instant.now(), Instant.now(), List.of(), null
+            Instant.now(), Instant.now(), List.of(), null, null
         );
 
         assertThat(response.primaryFruit()).isEqualTo(fruit1);
@@ -163,7 +163,7 @@ class GroveResponseTest {
         GroveResponse response = new GroveResponse(
             UUID.randomUUID(), "test", "url", "main", null,
             GroveState.PREPARING, null, null, List.of(),
-            Instant.now(), Instant.now(), List.of(), null
+            Instant.now(), Instant.now(), List.of(), null, null
         );
 
         assertThat(response.primaryFruit()).isNull();
@@ -174,7 +174,7 @@ class GroveResponseTest {
         GroveResponse response = new GroveResponse(
             UUID.randomUUID(), "test", "url", "main", null,
             GroveState.PREPARING, null, null, null,
-            Instant.now(), Instant.now(), List.of(), null
+            Instant.now(), Instant.now(), List.of(), null, null
         );
 
         assertThat(response.primaryFruit()).isNull();

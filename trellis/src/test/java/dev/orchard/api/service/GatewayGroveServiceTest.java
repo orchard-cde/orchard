@@ -65,7 +65,7 @@ class GatewayGroveServiceTest {
         ContainerGroveProvider container = containerProvider("unix:///run/podman/podman.sock");
         lenient().when(registry.provider(CONTAINER_ID)).thenReturn(container);
         service = new GatewayGroveService(groveService, sshPublicKeyService, cultivatorService,
-            new GatewayAddress("localhost", 2222), registry);
+            new GatewayAddress("localhost", 2222), registry, new AcornHealthService(new AcornProperties()));
     }
 
     private static ContainerGroveProvider containerProvider(String engineUrl) {
@@ -280,7 +280,7 @@ class GatewayGroveServiceTest {
     @Test
     void connectionString_followsConfiguredGatewayAddress() {
         var custom = new GatewayGroveService(groveService, sshPublicKeyService, cultivatorService,
-            new GatewayAddress("gw.example.com", 12222), registry);
+            new GatewayAddress("gw.example.com", 12222), registry, new AcornHealthService(new AcornProperties()));
         Grove vm = groveWith(GroveState.FLOURISHING, vmPlot(PlotState.ROOTED, "127.0.0.1"));
 
         assertThat(custom.connectionString(vm)).contains("ssh -p 12222 " + vm.id() + "@gw.example.com");
@@ -521,5 +521,17 @@ class GatewayGroveServiceTest {
         when(groveService.getGrove(groveId)).thenReturn(Optional.of(grove));
 
         assertThat(service.authorizeOwner(groveId, "alice@example.com")).isEmpty();
+    }
+
+    @Test
+    void reportAgentConnection_refusesAnUnknownGrove() {
+        UUID groveId = UUID.randomUUID();
+        when(groveService.getGrove(groveId)).thenReturn(Optional.empty());
+
+        assertThat(service.reportAgentConnection(groveId, true)).isFalse();
+
+        when(groveService.getGrove(groveId)).thenReturn(Optional.of(
+            Grove.plant(UUID.randomUUID(), "demo", "https://github.com/org/demo", "main")));
+        assertThat(service.reportAgentConnection(groveId, true)).isTrue();
     }
 }

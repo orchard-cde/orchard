@@ -14,10 +14,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -26,6 +29,10 @@ import java.util.concurrent.TimeUnit;
  * older one (the old daemon is closed). Every minute each connection is
  * rechecked against trellis and closed if its grove is being cleared; a
  * trellis outage leaves connections alone rather than dropping every grove.
+ *
+ * <p>Trellis is told when a grove connects or disconnects, and every
+ * {@link #HEARTBEAT_INTERVAL} that it is still connected, so a lost report or a
+ * gateway that dies cannot leave a grove looking connected.
  */
 @Component
 public final class AcornRegistry {
@@ -33,12 +40,21 @@ public final class AcornRegistry {
     private static final Logger log = LoggerFactory.getLogger(AcornRegistry.class);
     static final Duration DEFAULT_RECHECK_INTERVAL = Duration.ofSeconds(60);
 
+    /** Trellis forgets a connection it has not heard of for three of these. */
+    static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(30);
+
     private final TrellisApiClient trellis;
     private final Clock clock;
     private final Duration recheckInterval;
 
     private final Map<UUID, AcornConnection> connections = new ConcurrentHashMap<>();
     private final Map<UUID, Instant> lastChecked = new ConcurrentHashMap<>();
+    private final Map<UUID, Instant> lastReported = new ConcurrentHashMap<>();
+    /** Groves with a report waiting, so a slow trellis cannot make the queue grow. */
+    private final Set<UUID> unreported = ConcurrentHashMap.newKeySet();
+    /** Off the caller's thread: a connection's reader must never wait for trellis. */
+    private final ExecutorService reporter = Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("acorn-report").factory());
     private ScheduledExecutorService scheduler;
 
     @Autowired
@@ -71,6 +87,7 @@ public final class AcornRegistry {
         for (AcornConnection connection : connections.values()) {
             connection.close();
         }
+        reporter.shutdownNow();
         connections.clear();
         lastChecked.clear();
     }
@@ -83,11 +100,14 @@ public final class AcornRegistry {
             log.info("acorn grove {} reconnected; closing the previous connection", connection.groveId());
             previous.close();
         }
+        report(connection.groveId());
     }
 
     public void unregister(UUID groveId, AcornConnection connection) {
         if (connections.remove(groveId, connection)) {
             lastChecked.remove(groveId);
+            lastReported.remove(groveId);
+            report(groveId);
         }
     }
 
@@ -113,6 +133,10 @@ public final class AcornRegistry {
         Instant now = clock.instant();
         for (Map.Entry<UUID, AcornConnection> entry : connections.entrySet()) {
             UUID groveId = entry.getKey();
+            Instant reported = lastReported.get(groveId);
+            if (reported == null || !now.isBefore(reported.plus(HEARTBEAT_INTERVAL))) {
+                report(groveId);
+            }
             Instant last = lastChecked.get(groveId);
             if (last != null && now.isBefore(last.plus(recheckInterval))) {
                 continue;
@@ -130,8 +154,31 @@ public final class AcornRegistry {
                 log.info("acorn grove {} is {} in trellis; closing its connection", groveId, status);
                 connections.remove(groveId, entry.getValue());
                 lastChecked.remove(groveId);
+                lastReported.remove(groveId);
                 entry.getValue().close();
+                report(groveId);
             }
+        }
+    }
+
+    /** Queues one report of the grove's state, read when it is sent, so order cannot matter. */
+    private void report(UUID groveId) {
+        lastReported.put(groveId, clock.instant());
+        if (!unreported.add(groveId)) {
+            return;
+        }
+        try {
+            reporter.execute(() -> {
+                unreported.remove(groveId);
+                AcornConnection connection = connections.get(groveId);
+                try {
+                    trellis.reportAcorn(groveId, connection != null && !connection.isClosed());
+                } catch (RuntimeException e) {
+                    log.warn("could not tell trellis about acorn grove {}: {}", groveId, e.getMessage());
+                }
+            });
+        } catch (RejectedExecutionException shuttingDown) {
+            unreported.remove(groveId);
         }
     }
 

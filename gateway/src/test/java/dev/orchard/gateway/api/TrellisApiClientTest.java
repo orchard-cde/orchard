@@ -248,4 +248,23 @@ class TrellisApiClientTest {
         assertThat(keys.get(0).name()).isEqualTo("laptop");
         assertThat(keys.get(0).fingerprint()).isEqualTo("SHA256:abc");
     }
+
+    @Test
+    void reportAcorn_putsTheConnectionState_andThrowsWhenRefused() {
+        setUp("http://trellis:8080");
+        UUID groveId = UUID.randomUUID();
+        String url = "http://trellis:8080/api/gateway/groves/" + groveId + "/agent/connection";
+        server.expect(requestTo(url))
+                .andExpect(method(org.springframework.http.HttpMethod.PUT))
+                .andExpect(header("Authorization", "Bearer svc-token"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers
+                        .content().json("{\"connected\":true}"))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.NO_CONTENT));
+        server.expect(requestTo(url))
+                .andRespond(withStatus(org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR));
+
+        client.reportAcorn(groveId, true);
+        assertThatThrownBy(() -> client.reportAcorn(groveId, false)).hasMessageContaining("500");
+        server.verify();
+    }
 }

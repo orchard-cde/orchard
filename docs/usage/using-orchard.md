@@ -242,6 +242,10 @@ The environment's kubeconfig is the first file listed in `KUBECONFIG` that exist
 
 A container grove runs no SSH server. Trellis installs `orchard-acorn`, a small daemon, in the grove after every plant and start. Acorn dials out to a TLS listener on the gateway, and the gateway carries each SSH session over that connection. The grove publishes no port. Planting does not wait for the first connection, so SSH in the first moments of a grove, or just after a gateway restart, can fail with `acorn is not connected`; acorn retries, at most about a minute apart.
 
+**Acorn health.** A grove stays `FLOURISHING` while its container runs, whether or not acorn is connected. For a flourishing container grove with acorn enabled, the grove API (`GET /api/groves/{id}`) adds `acorn`: `{"connected": true|false, "since": <timestamp>}`; elsewhere it is null. The gateway reports each change to trellis and repeats live connections every 30 seconds; trellis counts a connection it has not heard of for 90 seconds as gone. `since` is null when nothing has been reported since trellis started.
+
+**Limits.** The gateway drops a connection that sends no `HELLO_OK` within 10 seconds, allows 64 unauthenticated connections (16 per source address, which groves behind one NAT or proxy share), 4 connections per grove and 256 open streams (sessions and forwards) per grove.
+
 **Recreate existing container groves.** Clear container groves planted before acorn and plant them again. On docker, the host alias acorn dials is added only when the container is created.
 
 Acorn needs the fence auth server, the gateway, and a linux/amd64 or linux/arm64 image. Its log in the grove is `~/.orchard-acorn/daemon.log`.

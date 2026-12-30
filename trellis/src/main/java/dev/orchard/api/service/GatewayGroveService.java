@@ -1,5 +1,6 @@
 package dev.orchard.api.service;
 
+import dev.orchard.api.dto.AcornHealth;
 import dev.orchard.api.dto.GatewayKeyResponse;
 import dev.orchard.trellis.config.GatewayAddress;
 import dev.orchard.core.model.ContainerPlot;
@@ -33,10 +34,12 @@ public class GatewayGroveService {
     private final CultivatorService cultivatorService;
     private final GatewayAddress gatewayAddress;
     private final ProviderInstanceRegistry registry;
+    private final AcornHealthService acornHealth;
 
     public GatewayGroveService(GroveService groveService, SshPublicKeyService sshPublicKeyService,
                                CultivatorService cultivatorService, GatewayAddress gatewayAddress,
-                               ProviderInstanceRegistry registry) {
+                               ProviderInstanceRegistry registry, AcornHealthService acornHealth) {
+        this.acornHealth = acornHealth;
         this.gatewayAddress = gatewayAddress;
         this.registry = registry;
         this.groveService = groveService;
@@ -91,6 +94,20 @@ public class GatewayGroveService {
                 default -> AgentAccess.ALLOWED;
             })
             .orElse(AgentAccess.UNKNOWN);
+    }
+
+    /** Records what the gateway says about the grove's daemon; false for an unknown grove. */
+    public boolean reportAgentConnection(UUID groveId, boolean connected) {
+        if (!exists(groveId)) {
+            return false;
+        }
+        acornHealth.report(groveId, connected);
+        return true;
+    }
+
+    /** The grove's acorn health, or null where acorn does not apply. */
+    public AcornHealth acornHealth(Grove grove) {
+        return acornHealth.health(grove);
     }
 
     /** True when a grove with the given id exists (regardless of readiness). */
