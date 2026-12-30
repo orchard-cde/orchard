@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -40,8 +41,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * <p>The listener is reachable by anyone, so a socket that has not authenticated
  * gets a deadline for its TLS handshake and request head and counts against a
- * cap. An upgraded one is pinged, and dropped when it goes silent or stops
- * taking writes.
+ * cap, overall and per source address. An upgraded one must send {@code HELLO_OK}
+ * in time, counts against its grove's cap, is pinged, and is dropped when it goes
+ * silent or stops taking writes.
  *
  * <p>The HTTP layer is hand-rolled over the TLS socket: the JDK's
  * {@code com.sun.net.httpserver} closes the exchange streams on a 101
@@ -70,14 +72,37 @@ public final class AcornEndpoint {
         }
     }
 
+    /** How long after the upgrade a daemon has to send {@code HELLO_OK}. */
+    static final Duration HELLO_TIMEOUT = Duration.ofSeconds(10);
+    /** Connections short of authentication, from all sources together. */
+    static final int MAX_UNAUTHENTICATED = 64;
+    /**
+     * The same from one source address. Well above what one daemon needs, since every grove
+     * behind one NAT (a rootless engine, a proxy) shares an address.
+     */
+    static final int MAX_UNAUTHENTICATED_PER_SOURCE = 16;
+    /**
+     * Upgraded connections one grove may hold: the live one, its replacement, and two dead
+     * links not yet dropped by the idle timeout.
+     */
+    static final int MAX_CONNECTIONS_PER_GROVE = 4;
+
     /**
      * Socket limits: how long the handshake and request head may take, how many connections
-     * may be short of authentication at once, how often an upgraded link is pinged, and how
-     * long it may send nothing (or take nothing) before it is dropped.
+     * may be short of authentication at once (in all and per source), how often an upgraded
+     * link is pinged, how long it may send nothing (or take nothing) before it is dropped,
+     * how long it has to send {@code HELLO_OK}, and how many one grove may hold.
      */
-    record Limits(Duration headTimeout, int maxUnauthenticated, Duration pingInterval, Duration idleTimeout) {
+    record Limits(Duration headTimeout, int maxUnauthenticated, Duration pingInterval, Duration idleTimeout,
+                  Duration helloTimeout, int maxUnauthenticatedPerSource, int maxPerGrove) {
         static final Limits DEFAULT =
-                new Limits(Duration.ofSeconds(10), 64, Duration.ofSeconds(20), Duration.ofSeconds(60));
+                new Limits(Duration.ofSeconds(10), MAX_UNAUTHENTICATED, Duration.ofSeconds(20), Duration.ofSeconds(60));
+
+        /** With the fixed handshake deadline and per-source and per-grove caps. */
+        Limits(Duration headTimeout, int maxUnauthenticated, Duration pingInterval, Duration idleTimeout) {
+            this(headTimeout, maxUnauthenticated, pingInterval, idleTimeout,
+                    HELLO_TIMEOUT, MAX_UNAUTHENTICATED_PER_SOURCE, MAX_CONNECTIONS_PER_GROVE);
+        }
     }
 
     private final AcornRegistry registry;
@@ -85,6 +110,8 @@ public final class AcornEndpoint {
     private final TrellisApiClient trellis;
     private final Limits limits;
     private final Semaphore unauthenticated;
+    private final Map<String, Integer> unauthenticatedBySource = new ConcurrentHashMap<>();
+    private final Map<UUID, Integer> connectionsByGrove = new ConcurrentHashMap<>();
 
     @Autowired
     public AcornEndpoint(AcornRegistry registry, FenceAgentVerifyClient fenceVerify, TrellisApiClient trellis) {
@@ -165,7 +192,14 @@ public final class AcornEndpoint {
      * thread: under TLS, the raw socket, whose close waits for no read or write in progress.
      */
     void handle(Socket socket, Closeable abort) {
+        String source = String.valueOf(socket.getInetAddress());
+        if (!acquire(unauthenticatedBySource, source, limits.maxUnauthenticatedPerSource())) {
+            log.debug("acorn connection refused: too many unauthenticated connections from {}", source);
+            closeQuietly(abort);
+            return;
+        }
         if (!unauthenticated.tryAcquire()) {
+            release(unauthenticatedBySource, source);
             log.debug("acorn connection refused: too many unauthenticated connections");
             closeQuietly(abort);
             return;
@@ -173,6 +207,8 @@ public final class AcornEndpoint {
         AtomicBoolean pending = new AtomicBoolean(true);
         AcornConnection connection = null;
         Thread keepAlive = null;
+        UUID heldGrove = null;
+        CompletableFuture<Void> handshaken = new CompletableFuture<>();
         // An absolute deadline: a read timeout alone lets a trickle of bytes hold the socket.
         CompletableFuture<Void> headRead = new CompletableFuture<>();
         headRead.orTimeout(limits.headTimeout().toMillis(), TimeUnit.MILLISECONDS).whenComplete((done, late) -> {
@@ -223,20 +259,38 @@ public final class AcornEndpoint {
                     + "Connection: Upgrade\r\n"
                     + "Sec-WebSocket-Accept: " + accept + "\r\n"
                     + "\r\n";
+            if (!acquire(connectionsByGrove, groveId, limits.maxPerGrove())) {
+                log.warn("acorn grove {} already holds {} connections; refusing another",
+                        groveId, limits.maxPerGrove());
+                writeStatus(out, 429);
+                return;
+            }
+            heldGrove = groveId;
             socket.setSoTimeout((int) limits.idleTimeout().toMillis());
             pending.set(false);
             unauthenticated.release();
+            release(unauthenticatedBySource, source);
             out.write(response.getBytes(StandardCharsets.US_ASCII));
             out.flush();
 
             WsTransport transport = new WsTransport(out, abort);
             AtomicReference<AcornConnection> self = new AtomicReference<>();
             connection = new AcornConnection(groveId, transport,
-                    () -> registry.register(self.get()),
+                    () -> {
+                        handshaken.complete(null);
+                        registry.register(self.get());
+                    },
                     () -> registry.unregister(groveId, self.get()));
             self.set(connection);
             keepAlive = Thread.ofVirtual().name("acorn-ping").start(() -> keepAlive(transport, abort));
             connection.start();
+            // Pongs keep the link from going idle, so the handshake has its own deadline.
+            handshaken.orTimeout(limits.helloTimeout().toMillis(), TimeUnit.MILLISECONDS).whenComplete((done, late) -> {
+                if (late != null) {
+                    log.debug("acorn grove {} sent no HELLO_OK in time; dropping it", groveId);
+                    closeQuietly(abort);
+                }
+            });
             readLoop(in, transport, connection);
         } catch (IOException e) {
             log.debug("acorn socket ended: {}", e.getMessage());
@@ -244,8 +298,13 @@ public final class AcornEndpoint {
             log.warn("acorn endpoint failed", e);
         } finally {
             headRead.complete(null);
+            handshaken.complete(null);
             if (pending.get()) {
                 unauthenticated.release();
+                release(unauthenticatedBySource, source);
+            }
+            if (heldGrove != null) {
+                release(connectionsByGrove, heldGrove);
             }
             if (keepAlive != null) {
                 keepAlive.interrupt();
@@ -254,6 +313,24 @@ public final class AcornEndpoint {
                 connection.close();
             }
         }
+    }
+
+    /** Takes one of {@code key}'s slots; false when all {@code max} are held. */
+    private static <K> boolean acquire(Map<K, Integer> held, K key, int max) {
+        AtomicBoolean taken = new AtomicBoolean();
+        held.compute(key, (k, count) -> {
+            int now = count == null ? 0 : count;
+            if (now >= max) {
+                return count;
+            }
+            taken.set(true);
+            return now + 1;
+        });
+        return taken.get();
+    }
+
+    private static <K> void release(Map<K, Integer> held, K key) {
+        held.computeIfPresent(key, (k, count) -> count > 1 ? count - 1 : null);
     }
 
     /**
@@ -471,6 +548,7 @@ public final class AcornEndpoint {
             case 403 -> "Forbidden";
             case 404 -> "Not Found";
             case 405 -> "Method Not Allowed";
+            case 429 -> "Too Many Requests";
             case 503 -> "Service Unavailable";
             default -> "Error";
         };

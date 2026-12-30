@@ -413,7 +413,8 @@ class AcornConnectionTest {
                     return;
                 }
                 for (int i = 0; i < 200; i++) {
-                    connection.openStream(new Messages.OpenTcp("h", 1));
+                    // Given up at once, so the open-stream cap is never reached.
+                    connection.openStream(new Messages.OpenTcp("h", 1)).cancel(false);
                 }
             }));
         }
@@ -602,5 +603,47 @@ class AcornConnectionTest {
 
         assertThat(link.closed.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(connection.isClosed()).isTrue();
+    }
+
+    @Test
+    void emptyDataAndRepeatedStatusFramesAreNotQueued() throws Exception {
+        newConnection();
+        handshake();
+        var opening = connection.openStream(new Messages.OpenExec("cat", Map.of(), ""));
+        agentSends(new Frame(FrameType.OPEN_OK, 1, new byte[0]));
+        AcornStream stream = opening.get(5, TimeUnit.SECONDS);
+        // No handlers yet, as with a consumer that is not keeping up: whatever is kept, queues.
+        for (int i = 0; i < 1000; i++) {
+            agentSends(new Frame(FrameType.DATA, 1, new byte[0]));
+            agentSends(new Frame(FrameType.STDERR, 1, new byte[0]));
+            agentSends(new Frame(FrameType.EXIT, 1, new Messages.Exit(i).encode()));
+            agentSends(new Frame(FrameType.CLOSE_WRITE, 1, new byte[0]));
+        }
+
+        List<Object> delivered = new ArrayList<>();
+        stream.onData((bytes, stderr) -> delivered.add("data"));
+        stream.onExit(delivered::add);
+        stream.onCloseWrite(() -> delivered.add("eof"));
+
+        assertThat(delivered).containsExactly(0L, "eof");
+    }
+
+    @Test
+    void openStreamsPerConnectionAreCapped() throws Exception {
+        newConnection();
+        handshake();
+        List<CompletableFuture<AcornStream>> open = new ArrayList<>();
+        for (int i = 0; i < 256; i++) {
+            open.add(connection.openStream(new Messages.OpenExec("cat", Map.of(), "")));
+        }
+        assertThat(open).noneMatch(CompletableFuture::isDone);
+
+        var refused = connection.openStream(new Messages.OpenExec("cat", Map.of(), ""));
+
+        assertThat(refused).isCompletedExceptionally();
+        assertThatThrownBy(refused::join).hasMessageContaining("too many open acorn streams");
+        assertThat(connection.isClosed()).isFalse();
+        agentSends(new Frame(FrameType.CLOSE, 1, new byte[0]));
+        assertThat(connection.openStream(new Messages.OpenExec("cat", Map.of(), ""))).isNotDone();
     }
 }

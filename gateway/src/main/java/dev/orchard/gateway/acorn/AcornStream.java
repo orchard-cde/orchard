@@ -91,6 +91,9 @@ public final class AcornStream {
     private boolean closed;
     private boolean closeWriteSent;
     private boolean readClosed;
+    /** Only the reader thread touches these: one {@code EXIT} and one {@code CLOSE_WRITE} count. */
+    private boolean exitReceived;
+    private boolean closeWriteReceived;
 
     private final Object deliveryLock = new Object();
     private final Deque<Event> pending = new ArrayDeque<>();
@@ -394,6 +397,10 @@ public final class AcornStream {
             reset(Messages.CODE_UNSUPPORTED, overflow);
             return;
         }
+        // An empty frame costs no window, so queueing it would let a queue grow without bound.
+        if (payload.length == 0) {
+            return;
+        }
         enqueue(new Data(Arrays.copyOf(payload, payload.length), stderr));
     }
 
@@ -420,11 +427,17 @@ public final class AcornStream {
     }
 
     void receiveExit(long status) {
-        enqueue(new Exit(status));
+        if (!exitReceived) {
+            exitReceived = true;
+            enqueue(new Exit(status));
+        }
     }
 
     void receiveCloseWrite() {
-        enqueue(new RemoteCloseWrite());
+        if (!closeWriteReceived) {
+            closeWriteReceived = true;
+            enqueue(new RemoteCloseWrite());
+        }
     }
 
     void receiveCloseRead() {

@@ -268,6 +268,78 @@ class AcornEndpointFramingTest {
 
     @Test
     @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aConnectionWithoutHelloOkIsDropped_evenWhilePonging() throws Exception {
+        serve(new AcornEndpoint.Limits(LONG, 16, LONG, LONG, Duration.ofMillis(300), 16, 16));
+        Socket socket = upgrade();
+        read(socket); // HELLO
+        Thread.ofVirtual().start(() -> {
+            try {
+                while (true) {
+                    write(socket, 0x8A, new byte[0], true);
+                    Thread.sleep(50);
+                }
+            } catch (IOException | InterruptedException done) {
+                // cut off
+            }
+        });
+
+        assertThat(hangsUp(socket)).isTrue();
+        assertThat(registry.connection(groveId)).isEmpty();
+    }
+
+    @Test
+    void helloOkInTimeKeepsTheConnection() throws Exception {
+        serve(new AcornEndpoint.Limits(LONG, 16, LONG, LONG, Duration.ofMillis(300), 16, 16));
+        Socket socket = upgrade();
+        read(socket);
+        write(socket, 0x82, helloOk(), true);
+        assertThat(connected()).isTrue();
+
+        Thread.sleep(800);
+
+        assertThat(registry.connection(groveId)).isPresent();
+    }
+
+    @Test
+    void unauthenticatedConnectionsAreCappedPerSource() throws Exception {
+        serve(new AcornEndpoint.Limits(LONG, 16, LONG, LONG, LONG, 1, 16));
+        Socket idle = connect(); // the source's one permit
+        Thread.sleep(200);
+
+        assertThat(hangsUp(connect())).isTrue();
+        idle.close();
+        Thread.sleep(200);
+        upgrade(); // and it comes back
+    }
+
+    @Test
+    void connectionsPerGroveAreCapped_andFreedOnClose() throws Exception {
+        serve(new AcornEndpoint.Limits(LONG, 16, LONG, LONG, LONG, 16, 2));
+        Socket first = upgrade();
+        upgrade();
+
+        Socket third = connect();
+        third.getOutputStream().write(upgradeRequest().getBytes(StandardCharsets.US_ASCII));
+        assertThat(new String(third.getInputStream().readNBytes(12), StandardCharsets.US_ASCII))
+                .isEqualTo("HTTP/1.1 429");
+
+        first.close();
+        Thread.sleep(200);
+        upgrade();
+    }
+
+    @Test
+    void theDefaultLimitsBoundEveryResource() {
+        assertThat(AcornEndpoint.Limits.DEFAULT).satisfies(limits -> {
+            assertThat(limits.helloTimeout()).isEqualTo(Duration.ofSeconds(10));
+            assertThat(limits.maxUnauthenticated()).isEqualTo(64);
+            assertThat(limits.maxUnauthenticatedPerSource()).isEqualTo(16);
+            assertThat(limits.maxPerGrove()).isEqualTo(4);
+        });
+    }
+
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
     void anIdleLinkIsPinged_andDroppedWhenNothingComesBack() throws Exception {
         serve(new AcornEndpoint.Limits(LONG, 16, Duration.ofMillis(100), Duration.ofMillis(500)));
         Socket socket = upgrade();

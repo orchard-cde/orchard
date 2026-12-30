@@ -45,6 +45,11 @@ public final class AcornConnection {
     static final String GATEWAY_BUILD = "orchard-gateway";
     /** Queued frames nobody waits on, beyond which the daemon is not keeping up and is dropped. */
     static final int MAX_QUEUED_CONTROL_BYTES = 4 << 20;
+    /**
+     * Streams open at once on one connection. Each may buffer a window of unread data, so
+     * this bounds what one grove can make the gateway hold.
+     */
+    static final int MAX_OPEN_STREAMS = 256;
     /** How long a closing connection may take to write what is queued, such as {@code ERROR}. */
     private static final long CLOSE_GRACE_MILLIS = 1_000;
 
@@ -131,6 +136,10 @@ public final class AcornConnection {
             if (id < 0) {
                 return CompletableFuture.failedFuture(
                         new IllegalStateException("acorn stream id space exhausted for grove " + groveId));
+            }
+            if (streams.size() >= MAX_OPEN_STREAMS) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "too many open acorn streams for this grove (" + MAX_OPEN_STREAMS + ")"));
             }
             nextStreamId = id + 2;
             stream = new AcornStream(groveId, id, this);
