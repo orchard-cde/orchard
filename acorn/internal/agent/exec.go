@@ -2,239 +2,100 @@ package agent
 
 import (
 	"context"
-	"fmt"
-	"io"
+	"os"
 	"os/exec"
+	"sync"
 	"syscall"
 
 	"github.com/orchard-cde/orchard/acorn/internal/protocol"
 )
 
-// execStream runs a command and bridges it to the acorn protocol.
-type execStream struct {
-	streamID   uint32
-	ctx        context.Context
-	cancel     context.CancelFunc
-	cmd        *exec.Cmd
-	stdin      io.WriteCloser
-	stdout     io.ReadCloser
-	stderr     io.ReadCloser
-	done       chan struct{}
-	exitStatus uint32
-	sendFrame  func(protocol.Frame) error
-	flow       *flow
+// execProcess is a command in its own process group, on pipes of our own so
+// that waiting for it cannot close them under their readers.
+type execProcess struct {
+	cmd                   *exec.Cmd
+	stdin, stdout, stderr *os.File
 }
 
-// newExecStream creates an exec stream for the given command.
-func newExecStream(streamID uint32, command string, sendFrame func(protocol.Frame) error) *execStream {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &execStream{
-		streamID:  streamID,
-		ctx:       ctx,
-		cancel:    cancel,
-		done:      make(chan struct{}),
-		sendFrame: sendFrame,
-		flow:      newFlow(),
-	}
-}
-
-// StreamID returns the stream ID.
-func (e *execStream) StreamID() uint32 { return e.streamID }
-
-// Data writes payload to the command's stdin.
-func (e *execStream) Data(p []byte) error {
-	_, err := e.stdin.Write(p)
-	return err
-}
-
-// CloseWrite closes the command's stdin (EOF).
-func (e *execStream) CloseWrite() error {
-	return e.stdin.Close()
-}
-
-// Close terminates the command and sends EXIT.
-func (e *execStream) Close() error {
-	e.cancel()
-	if e.cmd.Process != nil {
-		_ = e.cmd.Process.Signal(syscall.SIGKILL)
-	}
-	e.waitAndExit()
-	return e.cmd.Wait()
-}
-
-// Control handles control frames.
-func (e *execStream) Control(f protocol.Frame) error {
-	switch f.Header.Type {
-	case protocol.TypeWindow:
-		var w protocol.Window
-		if err := protocol.Unmarshal(f.Payload, &w); err != nil {
-			return err
+// startExec starts the command. It is running when startExec returns.
+func startExec(req *protocol.OpenExec) (*execProcess, error) {
+	var pipes [6]*os.File // stdin, stdout, stderr: read end then write end
+	closeAll := func() {
+		for _, f := range pipes {
+			if f != nil {
+				_ = f.Close()
+			}
 		}
-		return e.flow.Grant(w.Budget)
-	case protocol.TypeWinch:
-		// WINCH is not applicable to exec (only shell).
-		return nil
-	case protocol.TypeSignal:
-		var sig protocol.Signal
-		if err := protocol.Unmarshal(f.Payload, &sig); err != nil {
-			return err
-		}
-		signal, ok := signalByName(sig.Name)
-		if !ok {
-			return fmt.Errorf("unknown signal: %s", sig.Name)
-		}
-		if e.cmd.Process != nil {
-			return e.cmd.Process.Signal(signal)
-		}
-		return fmt.Errorf("process not running")
-	default:
-		return nil
 	}
+	for i := 0; i < len(pipes); i += 2 {
+		var err error
+		if pipes[i], pipes[i+1], err = os.Pipe(); err != nil {
+			closeAll()
+			return nil, err
+		}
+	}
+	cmd := exec.Command("/bin/sh", "-c", req.Command)
+	cmd.Dir = processDir(req.Cwd)
+	cmd.Env = environ(cmd.Dir, req.Env)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = pipes[0], pipes[3], pipes[5]
+	if err := cmd.Start(); err != nil {
+		closeAll()
+		return nil, err
+	}
+	_ = pipes[0].Close()
+	_ = pipes[3].Close()
+	_ = pipes[5].Close()
+	return &execProcess{cmd: cmd, stdin: pipes[1], stdout: pipes[2], stderr: pipes[4]}, nil
 }
 
-// Abort cancels the context and kills the process.
-func (e *execStream) Abort() {
-	e.cancel()
-	if e.cmd.Process != nil {
-		_ = e.cmd.Process.Signal(syscall.SIGKILL)
-	}
-}
-
-func (e *execStream) start() {
-	e.cmd = exec.CommandContext(e.ctx, "/bin/sh", "-c", "")
-	e.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	var err error
-
-	e.stdin, err = e.cmd.StdinPipe()
-	if err != nil {
-		e.exitStatus = 0
-		e.done <- struct{}{}
-		return
-	}
-
-	e.stdout, err = e.cmd.StdoutPipe()
-	if err != nil {
-		_ = e.stdin.Close()
-		e.exitStatus = 0
-		e.done <- struct{}{}
-		return
-	}
-
-	e.stderr, err = e.cmd.StderrPipe()
-	if err != nil {
-		_ = e.stdin.Close()
-		_ = e.stdout.Close()
-		e.exitStatus = 0
-		e.done <- struct{}{}
-		return
-	}
-
-	err = e.cmd.Start()
-	if err != nil {
-		_ = e.stdin.Close()
-		e.exitStatus = 0
-		e.done <- struct{}{}
-		return
-	}
-
-	// Goroutines for stdout and stderr.
-	stdoutDone := make(chan struct{})
-	stderrDone := make(chan struct{})
-
+func (p *execProcess) run(st *stream) result {
+	stdinCtx, stopStdin := context.WithCancel(st.ctx)
+	var stdin sync.WaitGroup
+	stdin.Add(1)
 	go func() {
-		e.readLoop(e.stdout, protocol.TypeData, stdoutDone)
-		close(stdoutDone)
-	}()
-	go func() {
-		e.readLoop(e.stderr, protocol.TypeStderr, stderrDone)
-		close(stderrDone)
+		defer stdin.Done()
+		// CLOSE_WRITE, or a command that stopped reading: either way it is done.
+		_ = st.consume(stdinCtx, p.stdin)
+		_ = p.stdin.Close()
 	}()
 
-	// Wait for the process to exit.
-	e.cmd.Wait()
-	e.exitStatus = uint32(e.cmd.ProcessState.ExitCode())
+	var output sync.WaitGroup
+	output.Add(2)
+	go func() {
+		defer output.Done()
+		_ = st.produce(p.stdout, protocol.TypeData)
+	}()
+	go func() {
+		defer output.Done()
+		_ = st.produce(p.stderr, protocol.TypeStderr)
+	}()
+	// Drain before reaping. Until then the leader holds its pid, so the group
+	// id stays ours to signal.
+	output.Wait()
+	_ = p.cmd.Wait()
 
-	// Wait for read goroutines.
-	<-stdoutDone
-	<-stderrDone
+	stopStdin()
+	_ = p.stdin.Close() // unblocks a write nobody is reading
+	stdin.Wait()
+	_ = p.stdout.Close()
+	_ = p.stderr.Close()
 
-	// Close stdin to unblock the process (it may still be reading).
-	_ = e.stdin.Close()
-
-	// Send EXIT frame.
-	_ = e.sendFrame(protocol.NewFrame(protocol.TypeExit, e.streamID, func() []byte {
-		p, _ := protocol.Marshal(&protocol.Exit{Status: e.exitStatus})
-		return p
-	}()))
-
-	// Send CLOSE_WRITE (stdin is done).
-	_ = e.sendFrame(protocol.NewFrame(protocol.TypeCloseWrite, e.streamID, nil))
-
-	close(e.done)
+	status := exitStatus(p.cmd.ProcessState)
+	return result{exit: &status}
 }
 
-// readLoop reads from a pipe and sends DATA or STDERR frames.
-func (e *execStream) readLoop(r io.Reader, frameType protocol.FrameType, done chan struct{}) {
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			emit := func(p []byte) error {
-				return e.sendFrame(protocol.NewFrame(frameType, e.streamID, p))
-			}
-			_ = e.flow.Send(e.ctx, buf[:n], emit)
-		}
-		if err != nil {
-			if err == io.EOF {
-				return
-			}
-			return
-		}
+func (p *execProcess) signal(name string) {
+	if sig, ok := signals[name]; ok {
+		signalGroup(p.cmd.Process.Pid, sig)
 	}
 }
 
-func (e *execStream) waitAndExit() {
-	<-e.done
-}
-
-// signalByName maps SSH signal names to syscall signals.
-func signalByName(name string) (syscall.Signal, bool) {
-	switch name {
-	case "HUP":
-		return syscall.SIGHUP, true
-	case "INT":
-		return syscall.SIGINT, true
-	case "QUIT":
-		return syscall.SIGQUIT, true
-	case "TERM":
-		return syscall.SIGTERM, true
-	case "USR1":
-		return syscall.SIGUSR1, true
-	case "USR2":
-		return syscall.SIGUSR2, true
-	case "CHLD":
-		return syscall.SIGCHLD, true
-	case "CONT":
-		return syscall.SIGCONT, true
-	case "STOP":
-		return syscall.SIGSTOP, true
-	case "TSTP":
-		return syscall.SIGTSTP, true
-	default:
-		return 0, false
-	}
-}
-
-func validatePtyOpen(r *protocol.OpenShell) error {
-	if r.Cols == 0 || r.Rows == 0 {
-		return fmt.Errorf("pty: cols and rows must be non-zero")
-	}
-	return nil
-}
-
-func validateExecOpen(r *protocol.OpenExec) error {
-	if r.Command == "" {
-		return fmt.Errorf("exec: command is empty")
-	}
-	return nil
+// kill ends the group and stops waiting on pipes that a process which left the
+// group may still hold.
+func (p *execProcess) kill() {
+	signalGroup(p.cmd.Process.Pid, syscall.SIGKILL)
+	_ = p.stdin.Close()
+	_ = p.stdout.Close()
+	_ = p.stderr.Close()
 }

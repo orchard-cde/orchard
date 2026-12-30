@@ -211,6 +211,42 @@ func TestServeEndsSessionOnProtocolViolation(t *testing.T) {
 	}
 }
 
+// Frames already in flight when an open is refused are not an error.
+func TestServeIgnoresFramesAfterRefusedOpen(t *testing.T) {
+	out, err := serve(t, wire(t,
+		hello(t),
+		frame(t, 1, &protocol.OpenExec{Command: ""}),
+		protocol.NewFrame(protocol.TypeData, 1, []byte("x")),
+		frame(t, 1, &protocol.Window{Budget: 1}),
+		frame(t, 1, &protocol.Winch{Cols: 1, Rows: 1}),
+		frame(t, 1, &protocol.Signal{Name: "INT"}),
+		frame(t, 1, &protocol.StreamErr{Code: 2}),
+		frame(t, 1, &protocol.Exit{}),
+		protocol.NewFrame(protocol.TypeCloseWrite, 1, nil),
+		protocol.NewFrame(protocol.TypeCloseRead, 1, nil),
+		protocol.NewFrame(protocol.TypeClose, 1, nil),
+		frame(t, 3, &protocol.OpenExec{Command: ""}),
+	))
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	if len(out) != 3 || out[2].Header.Type != protocol.TypeOpenErr || out[2].Header.StreamID != 3 {
+		t.Fatalf("output = %+v, want HELLO_OK and two OPEN_ERR", out)
+	}
+}
+
+// An id the gateway skipped was never opened.
+func TestServeRejectsFramesForSkippedStreamID(t *testing.T) {
+	_, err := serve(t, wire(t,
+		hello(t),
+		frame(t, 5, &protocol.OpenExec{Command: ""}),
+		protocol.NewFrame(protocol.TypeData, 3, nil),
+	))
+	if !errors.Is(err, ErrProtocolViolation) {
+		t.Fatalf("Serve error = %v, want %v", err, ErrProtocolViolation)
+	}
+}
+
 func TestServeEndsSessionOnMalformedStreamFrame(t *testing.T) {
 	bad := func(ft protocol.FrameType, payload ...byte) protocol.Frame {
 		return protocol.NewFrame(ft, 1, payload)
@@ -231,17 +267,17 @@ func TestServeEndsSessionOnMalformedStreamFrame(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := serve(t, wire(t, hello(t), frame(t, 1, &protocol.OpenShell{Term: "xterm", Cols: 80, Rows: 24}), tc.frame,
-				frame(t, 3, &protocol.OpenShell{Term: "xterm", Cols: 80, Rows: 24})))
+			out, err := serve(t, wire(t, hello(t), frame(t, 1, &protocol.OpenSftp{}), tc.frame,
+				frame(t, 3, &protocol.OpenSftp{})))
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("Serve error = %v, want %v", err, tc.want)
 			}
-			// HELLO_OK, WINDOW, OPEN_OK, ERROR and nothing for the later open.
-			if len(out) != 4 || out[3].Header.StreamID != 0 {
-				t.Fatalf("output = %+v, want an ERROR on stream 0 last of four", out)
+			// HELLO_OK, OPEN_OK, ERROR and nothing for the later open.
+			if len(out) != 3 || out[2].Header.StreamID != 0 {
+				t.Fatalf("output = %+v, want an ERROR on stream 0 last of three", out)
 			}
 			var got protocol.SessionError
-			decode(t, out[3], &got)
+			decode(t, out[2], &got)
 			if got.Code != protocol.CodeProtocol {
 				t.Fatalf("ERROR code = %d, want %d", got.Code, protocol.CodeProtocol)
 			}

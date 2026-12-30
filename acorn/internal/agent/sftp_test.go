@@ -66,3 +66,38 @@ func TestSftpWriteReadStatReaddir(t *testing.T) {
 		t.Fatalf("ReadDir = %+v, want hello.txt", entries)
 	}
 }
+
+func TestSftpCompletes(t *testing.T) {
+	s := startTestSession(t)
+	defer s.stop()
+	s.send(1, &protocol.OpenSftp{})
+	s.closeWrite(1)
+	if r := s.finish(t, 1); r.exit != 0 || r.last() != protocol.TypeClose {
+		t.Fatalf("exit %d, frames %v; want EXIT 0 then CLOSE", r.exit, r.types)
+	}
+	// A packet the server cannot parse ends it with status 1.
+	s.send(3, &protocol.OpenSftp{})
+	s.data(3, []byte{0, 0, 0, 1, 0xff})
+	if r := s.finish(t, 3); r.exit != 1 || r.last() != protocol.TypeClose {
+		t.Fatalf("exit %d, frames %v; want EXIT 1 then CLOSE", r.exit, r.types)
+	}
+}
+
+func TestSftpResolvesRelativePathsAgainstHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	s := startTestSession(t)
+	defer s.stop()
+	s.send(1, &protocol.OpenSftp{})
+	s.expect(t, protocol.TypeOpenOK, 1)
+	c := &clientIO{s: s, streamID: 1}
+	client, err := sftp.NewClientPipe(c, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	wd, err := client.Getwd()
+	if err != nil || wd != home {
+		t.Fatalf("Getwd = %q, %v; want %q", wd, err, home)
+	}
+}

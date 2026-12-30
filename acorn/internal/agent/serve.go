@@ -2,12 +2,16 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/orchard-cde/orchard/acorn/internal/protocol"
 )
@@ -33,15 +37,17 @@ type Info struct {
 // reported to the gateway in a best-effort ERROR frame. Only frames are written
 // to w.
 //
-// A read of r that is in progress when Serve returns is not interrupted.
+// Every stream is torn down before Serve returns, and nothing is written to w
+// afterwards. A read of r that is in progress then is not interrupted.
 func Serve(ctx context.Context, r io.Reader, w io.Writer, info Info) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(ctx)
+	out := &frameWriter{w: w, failed: cancel}
 	s := &session{
 		in:      readFrames(ctx, r),
-		out:     &frameWriter{w: w},
-		streams: make(map[uint32]*streamEntry),
+		out:     out,
+		streams: make(map[uint32]*stream),
 		ctx:     ctx,
+		cancel:  cancel,
 	}
 
 	err := s.handshake(ctx, info)
@@ -51,20 +57,47 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, info Info) error {
 			err = s.dispatch(f)
 		}
 	}
+	s.shutdown()
 	if errors.Is(err, io.EOF) {
 		return nil
 	}
 	return err
 }
 
+// teardownTimeout bounds the wait for streams at session end. Only a system
+// call that cannot be interrupted, or a transport that stopped taking writes,
+// gets near it.
+const teardownTimeout = 5 * time.Second
+
+// shutdown tears every stream down and waits for their goroutines.
+func (s *session) shutdown() {
+	s.cancel(nil)
+	done := make(chan struct{})
+	go func() {
+		s.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(teardownTimeout):
+	}
+	s.out.seal()
+}
+
 type session struct {
 	in           <-chan readResult
 	out          *frameWriter
 	lastStreamID uint32
-	streams      map[uint32]*streamEntry
-	streamsMu    sync.Mutex
-	ctx          context.Context
+	// skipped are the odd ids below lastStreamID that were never opened.
+	skipped []idRange
+	mu      sync.Mutex
+	streams map[uint32]*stream
+	running sync.WaitGroup
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
 }
+
+type idRange struct{ from, to uint32 }
 
 type readResult struct {
 	frame protocol.Frame
@@ -95,7 +128,7 @@ func readFrames(ctx context.Context, r io.Reader) <-chan readResult {
 func (s *session) next(ctx context.Context) (protocol.Frame, error) {
 	select {
 	case <-ctx.Done():
-		return protocol.Frame{}, ctx.Err()
+		return protocol.Frame{}, context.Cause(ctx)
 	case res := <-s.in:
 		switch {
 		case res.err == nil, errors.Is(res.err, io.EOF):
@@ -110,7 +143,10 @@ func (s *session) next(ctx context.Context) (protocol.Frame, error) {
 
 // abort tells the gateway why the session is ending and returns the cause.
 func (s *session) abort(code uint32, cause error) error {
-	sendErr := s.out.send(0, &protocol.SessionError{Code: code, Message: cause.Error()})
+	// ERROR is the last frame: streams stop sending first.
+	s.cancel(nil)
+	s.out.seal()
+	sendErr := s.out.sendLast(0, &protocol.SessionError{Code: code, Message: cause.Error()})
 	return errors.Join(cause, sendErr)
 }
 
@@ -175,22 +211,15 @@ func (s *session) dispatch(f protocol.Frame) error {
 			return s.openErr(id, protocol.CodeProtocol, err.Error())
 		}
 		return s.handleOpen(f, id, &req)
-	case protocol.TypeData:
-		return s.dispatchStream(f, nil)
-	case protocol.TypeWindow:
-		return s.dispatchStream(f, nil)
-	case protocol.TypeWinch:
-		return s.dispatchStream(f, nil)
-	case protocol.TypeSignal:
-		return s.dispatchStream(f, nil)
-	case protocol.TypeStreamErr:
-		return s.dispatchStream(f, nil)
+	case protocol.TypeData, protocol.TypeWindow, protocol.TypeWinch, protocol.TypeSignal,
+		protocol.TypeStreamErr, protocol.TypeExit:
+		return s.dispatchStream(f)
 	case protocol.TypeCloseWrite, protocol.TypeCloseRead, protocol.TypeClose:
 		if len(f.Payload) != 0 {
 			return s.abort(protocol.CodeProtocol,
 				fmt.Errorf("%s: %w: %d extra bytes", f.Header.Type, protocol.ErrTrailingData, len(f.Payload)))
 		}
-		return s.dispatchStream(f, nil)
+		return s.dispatchStream(f)
 	case protocol.TypeError:
 		if id != 0 {
 			return s.violation(f)
@@ -205,166 +234,204 @@ func (s *session) dispatch(f protocol.Frame) error {
 	}
 }
 
-// handleOpen registers a new stream handler for the given stream ID and
-// sends OPEN_OK or OPEN_ERR back to the gateway.
+// handleOpen starts what the request asks for, so that it is ready for the
+// frames that follow, and hands it to a goroutine of its own.
 func (s *session) handleOpen(f protocol.Frame, id uint32, request protocol.Message) error {
 	if id%2 == 0 || id <= s.lastStreamID {
 		return s.violation(f)
 	}
+	if next := s.lastStreamID + 1 + s.lastStreamID%2; id > next {
+		s.skipped = append(s.skipped, idRange{next, id - 2})
+	}
 	s.lastStreamID = id
 
-	var st stream
+	ctx, cancel := context.WithCancelCause(s.ctx)
+	st := &stream{id: id, session: s, ctx: ctx, cancel: cancel, flow: newFlow(), in: newInbox()}
+
+	var err error
+	code := protocol.CodeUnsupported
+	answered := true // OPEN_OK is sent here rather than by the stream
 	switch r := request.(type) {
 	case *protocol.OpenShell:
-		if err := validatePtyOpen(r); err != nil {
-			return s.openErr(id, protocol.CodeProtocol, err.Error())
+		if err = validatePtyOpen(r); err != nil {
+			code = protocol.CodeProtocol
+			break
 		}
-		st = newShellStream(id, r, s.out.writeFrame)
+		st.backend, err = startShell(r)
 	case *protocol.OpenExec:
-		if err := validateExecOpen(r); err != nil {
-			return s.openErr(id, protocol.CodeProtocol, err.Error())
+		if err = validateExecOpen(r); err != nil {
+			code = protocol.CodeProtocol
+			break
 		}
-		st = newExecStream(id, r.Command, s.out.writeFrame)
+		st.backend, err = startExec(r)
 	case *protocol.OpenSftp:
-		st = newSftpStream(id, s.out.writeFrame)
+		st.backend = newSftpServer(ctx)
 	case *protocol.OpenTcp:
-		tcp, err := newTcpStream(id, r, s.out.writeFrame)
-		if err != nil {
-			return s.openErr(id, protocol.CodeUnsupported, err.Error())
-		}
-		st = tcp
+		st.backend, err = newTcpForward(ctx, r)
+		answered = false
 	default:
-		return s.openErr(id, protocol.CodeUnsupported, "stream type not implemented")
+		err = errors.New("stream type not implemented")
+	}
+	if err != nil {
+		cancel(nil)
+		return s.openErr(id, code, err.Error())
 	}
 
-	e := &streamEntry{
-		s:    st,
-		f:    newFlow(),
-		done: make(chan struct{}),
-	}
-	s.streamsMu.Lock()
-	s.streams[id] = e
-	s.streamsMu.Unlock()
+	s.mu.Lock()
+	s.streams[id] = st
+	s.mu.Unlock()
 
-	// Send initial window and open ok
-	_ = s.out.send(id, &protocol.Window{Budget: protocol.InitialWindow})
-	if err := s.out.send(id, &protocol.OpenOk{}); err != nil {
-		s.unregister(id)
-		return err
+	var sendErr error
+	if answered {
+		sendErr = s.out.send(id, &protocol.OpenOk{})
 	}
-
+	s.running.Add(1)
 	go func() {
-		st.start()
-		close(e.done)
+		defer s.running.Done()
+		st.run()
 	}()
-
-	return nil
+	return sendErr
 }
 
 func (s *session) openErr(id uint32, code uint32, msg string) error {
 	return s.out.send(id, &protocol.OpenErr{Code: code, Message: msg})
 }
 
-// dispatchStream dispatches a non-open frame to the stream identified by id.
-func (s *session) dispatchStream(f protocol.Frame, _ protocol.Message) error {
-	id := f.Header.StreamID
+func (s *session) lookup(id uint32) *stream {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.streams[id]
+}
+
+func (s *session) remove(id uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.streams, id)
+}
+
+// opened reports whether the gateway has sent an open for this id.
+func (s *session) opened(id uint32) bool {
 	if id%2 == 0 || id > s.lastStreamID {
+		return false
+	}
+	i, _ := slices.BinarySearchFunc(s.skipped, id, func(r idRange, id uint32) int { return cmp.Compare(r.to, id) })
+	return i == len(s.skipped) || id < s.skipped[i].from
+}
+
+// dispatchStream passes a non-open frame to its stream. It never blocks on the
+// stream. Frames for a stream that has closed or failed are ignored; a
+// malformed one still ends the session.
+func (s *session) dispatchStream(f protocol.Frame) error {
+	id := f.Header.StreamID
+	if !s.opened(id) {
 		return s.violation(f)
 	}
 
-	s.streamsMu.Lock()
-	e, ok := s.streams[id]
-	s.streamsMu.Unlock()
-	if !ok {
-		return s.violation(f)
+	var (
+		window protocol.Window
+		winch  protocol.Winch
+		sig    protocol.Signal
+		reset  protocol.StreamErr
+		exit   protocol.Exit
+		m      protocol.Message
+	)
+	switch f.Header.Type {
+	case protocol.TypeWindow:
+		m = &window
+	case protocol.TypeWinch:
+		m = &winch
+	case protocol.TypeSignal:
+		m = &sig
+	case protocol.TypeStreamErr:
+		m = &reset
+	case protocol.TypeExit:
+		m = &exit
+	}
+	if m != nil {
+		if err := protocol.Unmarshal(f.Payload, m); err != nil {
+			return s.abort(protocol.CodeProtocol, err)
+		}
+	}
+
+	st := s.lookup(id)
+	if st == nil {
+		return nil
+	}
+	if f.Header.Type == protocol.TypeExit {
+		return s.violation(f) // only the agent sends EXIT
+	}
+	if st.ctx.Err() != nil {
+		return nil
 	}
 
 	switch f.Header.Type {
 	case protocol.TypeData:
-		return s.dispatchData(f, e)
+		if err := st.flow.Received(len(f.Payload)); err != nil {
+			st.fail(fmt.Errorf("inbound flow: %w", err))
+			return nil
+		}
+		st.in.push(f.Payload)
 	case protocol.TypeWindow:
-		return s.dispatchWindow(f, e)
+		if err := st.flow.Grant(window.Budget); err != nil {
+			st.fail(err)
+		}
 	case protocol.TypeWinch:
-		if err := e.s.Control(f); err != nil {
-			return s.abort(protocol.CodeProtocol, err)
+		if r, ok := st.backend.(resizer); ok {
+			r.resize(winch.Cols, winch.Rows)
 		}
-		return nil
 	case protocol.TypeSignal:
-		if err := e.s.Control(f); err != nil {
-			return s.abort(protocol.CodeProtocol, err)
+		if r, ok := st.backend.(signaller); ok {
+			r.signal(sig.Name)
 		}
-		return nil
 	case protocol.TypeStreamErr:
-		// Stream error from the gateway — stop the stream.
-		var se protocol.StreamErr
-		if err := protocol.Unmarshal(f.Payload, &se); err != nil {
-			return s.abort(protocol.CodeProtocol, err)
-		}
-		e.s.Abort()
-		return nil
+		st.cancel(errPeerReset)
 	case protocol.TypeCloseWrite:
-		return e.s.CloseWrite()
-	case protocol.TypeCloseRead:
-		return nil // ignore
+		st.in.closeWrite()
 	case protocol.TypeClose:
-		e.s.Abort()
-		s.closeStream(id)
-		return nil
+		st.cancel(errPeerClosed)
 	}
-	return s.violation(f)
+	return nil // CLOSE_READ is ignored
 }
 
-// dispatchData handles inbound DATA frames: track the inbound window,
-// deliver the payload, and send a WINDOW back.
-func (s *session) dispatchData(f protocol.Frame, e *streamEntry) error {
-	if err := e.f.Received(len(f.Payload)); err != nil {
-		s.streamErr(f.Header.StreamID, protocol.CodeUnsupported, "inbound flow: %v", err)
-		return err
-	}
-	if err := e.s.Data(f.Payload); err != nil {
-		return err
-	}
-	e.f.Consumed(len(f.Payload))
-	_ = s.out.send(f.Header.StreamID, &protocol.Window{Budget: uint32(len(f.Payload))})
-	return nil
-}
-
-// dispatchWindow handles inbound WINDOW frames: grant outbound budget to the stream.
-func (s *session) dispatchWindow(f protocol.Frame, e *streamEntry) error {
-	if err := e.s.Control(f); err != nil {
-		return s.abort(protocol.CodeProtocol, err)
+func validatePtyOpen(r *protocol.OpenShell) error {
+	if r.Cols == 0 || r.Rows == 0 {
+		return fmt.Errorf("pty: cols and rows must be non-zero")
 	}
 	return nil
 }
 
-// register adds a stream to the session's table.
-func (s *session) register(sid uint32, e *streamEntry) {
-	s.streamsMu.Lock()
-	s.streams[sid] = e
-	s.streamsMu.Unlock()
-}
-
-// unregister removes a stream from the session's table and waits for it to finish.
-func (s *session) unregister(sid uint32) {
-	s.streamsMu.Lock()
-	e, ok := s.streams[sid]
-	if ok {
-		delete(s.streams, sid)
+func validateExecOpen(r *protocol.OpenExec) error {
+	if r.Command == "" {
+		return fmt.Errorf("exec: command is empty")
 	}
-	s.streamsMu.Unlock()
-	if ok {
-		<-e.done
-	}
+	return nil
 }
 
 // frameWriter is the session's single writer: all frames go through it so that
 // concurrent streams cannot interleave.
 type frameWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+	mu     sync.Mutex
+	w      io.Writer
+	sealed atomic.Bool
+	// failed, if set, is told of the first write error, which ends the session.
+	failed context.CancelCauseFunc
 }
 
+var errSealed = errors.New("agent: session has ended")
+
+// seal refuses every later frame but the session's last.
+func (w *frameWriter) seal() { w.sealed.Store(true) }
+
 func (w *frameWriter) send(streamID uint32, m protocol.Message) error {
+	payload, err := protocol.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return w.writeFrame(protocol.NewFrame(m.Type(), streamID, payload))
+}
+
+// sendLast writes the frame that ends a sealed session.
+func (w *frameWriter) sendLast(streamID uint32, m protocol.Message) error {
 	payload, err := protocol.Marshal(m)
 	if err != nil {
 		return err
@@ -377,5 +444,12 @@ func (w *frameWriter) send(streamID uint32, m protocol.Message) error {
 func (w *frameWriter) writeFrame(f protocol.Frame) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return protocol.WriteFrame(w.w, f)
+	if w.sealed.Load() {
+		return errSealed
+	}
+	err := protocol.WriteFrame(w.w, f)
+	if err != nil && w.failed != nil {
+		w.failed(err)
+	}
+	return err
 }

@@ -3,9 +3,11 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orchard-cde/orchard/acorn/internal/protocol"
 )
@@ -18,7 +20,12 @@ type testSession struct {
 	readErr chan error
 	cancel  context.CancelFunc
 	done    chan error
+	send_   chan protocol.Frame
+	stopped chan struct{}
 }
+
+// deadline bounds every wait in the tests, so that a hang is a failure.
+const deadline = 10 * time.Second
 
 func startTestSession(t *testing.T) *testSession {
 	t.Helper()
@@ -32,7 +39,20 @@ func startTestSession(t *testing.T) *testSession {
 		readErr: make(chan error, 1),
 		cancel:  cancel,
 		done:    make(chan error, 1),
+		send_:   make(chan protocol.Frame, 4096),
+		stopped: make(chan struct{}),
 	}
+	// Sending never blocks the test, even when the agent has stopped reading.
+	go func() {
+		for {
+			select {
+			case f := <-s.send_:
+				_ = protocol.WriteFrame(s.inW, f)
+			case <-s.stopped:
+				return
+			}
+		}
+	}()
 	go func() {
 		s.done <- Serve(ctx, inR, outW, testInfo)
 	}()
@@ -56,7 +76,7 @@ func startTestSession(t *testing.T) *testSession {
 }
 
 func (s *testSession) sendFrame(f protocol.Frame) {
-	_ = protocol.WriteFrame(s.inW, f)
+	s.send_ <- f
 }
 
 func (s *testSession) send(streamID uint32, m protocol.Message) {
@@ -82,6 +102,8 @@ func (s *testSession) next() (protocol.Frame, error) {
 		return f, nil
 	case err := <-s.readErr:
 		return protocol.Frame{}, err
+	case <-time.After(deadline):
+		return protocol.Frame{}, errors.New("no frame from the agent before the deadline")
 	}
 }
 
@@ -106,7 +128,12 @@ func (s *testSession) stop() {
 	s.cancel()
 	_ = s.inW.Close()
 	_ = s.outR.Close()
-	<-s.done
+	close(s.stopped)
+	select {
+	case <-s.done:
+	case <-time.After(deadline):
+		panic("Serve did not return after cancel")
+	}
 }
 
 // clientIO is the gateway side of one protocol stream: an io.ReadWriteCloser

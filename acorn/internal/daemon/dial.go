@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -18,12 +19,17 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/orchard-cde/orchard/acorn/internal/agent"
+	// Images without ca-certificates still need to reach the gateway.
+	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 const (
-	defaultMinBackoff  = time.Second
-	defaultMaxBackoff  = 60 * time.Second
+	defaultMinBackoff   = time.Second
+	defaultMaxBackoff   = 60 * time.Second
 	defaultPingInterval = 30 * time.Second
+	// A session must last this long before the backoff starts over: a gateway
+	// that accepts and then drops is not a healthy one.
+	stableAfter = 30 * time.Second
 )
 
 // Runner holds the daemon's connection loop and its injectable dependencies.
@@ -35,7 +41,7 @@ type Runner struct {
 	// Dial opens one WebSocket connection. Defaults to a wss dialer with the
 	// Basic authorization header built from the config.
 	Dial func(ctx context.Context, cfg Config) (*websocket.Conn, *http.Response, error)
-	// Now is the clock used for backoff jitter.
+	// Now is the clock that times sessions.
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
 
@@ -115,6 +121,13 @@ func (r *Runner) backoff(attempt int) time.Duration {
 	return delay
 }
 
+func (r *Runner) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
 // Run reconnects to the gateway forever until ctx is cancelled. A rejected
 // credential or unreachable gateway backs off; a dropped connection ends its
 // streams and reconnects.
@@ -141,15 +154,19 @@ func (r *Runner) Run(ctx context.Context) error {
 			failures++
 			continue
 		}
-		failures = 0
+		start := r.now()
 		r.serve(ctx, conn)
 		_ = conn.Close()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if sleepErr := r.sleep(ctx, r.backoff(0)); sleepErr != nil {
+		if r.now().Sub(start) >= stableAfter {
+			failures = 0
+		}
+		if sleepErr := r.sleep(ctx, r.backoff(failures)); sleepErr != nil {
 			return sleepErr
 		}
+		failures++
 	}
 }
 
@@ -214,11 +231,12 @@ func (r *Runner) serve(ctx context.Context, conn *websocket.Conn) {
 			case <-done:
 				return
 			case <-ticker.C:
-				writeMu.Lock()
-				_ = conn.SetWriteDeadline(time.Now().Add(ping))
-				err := conn.WriteMessage(websocket.PingMessage, nil)
-				writeMu.Unlock()
-				if err != nil {
+				// WriteControl runs alongside data writes and has its own
+				// deadline. Timing out behind a slow write is not a failure;
+				// that write's deadline and the pong deadline cover a dead link.
+				err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(ping))
+				var timeout net.Error
+				if err != nil && !(errors.As(err, &timeout) && timeout.Timeout()) {
 					_ = conn.Close()
 					return
 				}
@@ -226,7 +244,8 @@ func (r *Runner) serve(ctx context.Context, conn *websocket.Conn) {
 		}
 	}()
 
-	if err := agent.Serve(ctx, &wsReader{conn: conn}, &wsWriter{conn: conn, mu: &writeMu}, r.Info); err != nil {
+	writer := &wsWriter{conn: conn, mu: &writeMu, timeout: 2 * ping}
+	if err := agent.Serve(ctx, &wsReader{conn: conn}, writer, r.Info); err != nil {
 		if !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) && !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 			r.logger().Warn("gateway session ended", "error", r.redact(err.Error()))
 		}
@@ -262,6 +281,9 @@ func (r *wsReader) Read(p []byte) (int, error) {
 	for len(r.buf) == 0 {
 		typ, msg, err := r.conn.ReadMessage()
 		if err != nil {
+			// The link is gone. Closing releases any stream blocked writing to
+			// it, so that the session can end.
+			_ = r.conn.Close()
 			if errors.Is(err, io.EOF) || websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
 				return 0, io.EOF
 			}
@@ -279,13 +301,21 @@ func (r *wsReader) Read(p []byte) (int, error) {
 
 // wsWriter sends each Write as one binary WebSocket message.
 type wsWriter struct {
-	conn *websocket.Conn
-	mu   *sync.Mutex
+	conn    *websocket.Conn
+	mu      *sync.Mutex
+	timeout time.Duration
 }
 
 func (w *wsWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	timeout := w.timeout
+	if timeout <= 0 {
+		timeout = 2 * defaultPingInterval
+	}
+	if err := w.conn.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
+		return 0, err
+	}
 	if err := w.conn.WriteMessage(websocket.BinaryMessage, p); err != nil {
 		return 0, err
 	}

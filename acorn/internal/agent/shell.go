@@ -2,149 +2,189 @@ package agent
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
+	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/creack/pty"
 	"github.com/orchard-cde/orchard/acorn/internal/protocol"
+	"golang.org/x/sys/unix"
 )
 
-// shellStream runs a PTY shell and bridges it to the acorn protocol.
-type shellStream struct {
-	streamID   uint32
-	ctx        context.Context
-	cancel     context.CancelFunc
-	cmd        *exec.Cmd
-	pty        *os.File
-	done       chan struct{}
-	exitStatus uint32
-	sendFrame  func(protocol.Frame) error
-	flow       *flow
+const (
+	// After the shell exits, its terminal is drained until it has been quiet
+	// this long, or has given this much, so that a job still holding it cannot
+	// hold back the exit status.
+	ptyDrainIdle  = 100 * time.Millisecond
+	ptyDrainLimit = 1 << 20
+
+	endOfTransmission = 0x04
+)
+
+// shellProcess is a login shell leading its own session on a PTY.
+type shellProcess struct {
+	cmd    *exec.Cmd
+	master *os.File
 }
 
-// newShellStream creates a PTY shell stream.
-func newShellStream(streamID uint32, open *protocol.OpenShell, sendFrame func(protocol.Frame) error) *shellStream {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &shellStream{
-		streamID:  streamID,
-		ctx:       ctx,
-		cancel:    cancel,
-		done:      make(chan struct{}),
-		sendFrame: sendFrame,
-		flow:      newFlow(),
+// startShell starts the shell. It is running when startShell returns.
+func startShell(req *protocol.OpenShell) (*shellProcess, error) {
+	cmd := exec.Command("/bin/sh", "-l")
+	cmd.Dir = processDir(req.Cwd)
+	// The terminal reports its size; fixed values would go stale on a resize.
+	env := withoutSize(environ(cmd.Dir, req.Env))
+	if req.Term != "" {
+		env = append(env, "TERM="+req.Term)
 	}
-}
-
-// StreamID returns the stream ID.
-func (s *shellStream) StreamID() uint32 { return s.streamID }
-
-// Data writes payload to the PTY master.
-func (s *shellStream) Data(p []byte) error {
-	_, err := s.pty.Write(p)
-	return err
-}
-
-// CloseWrite closes the PTY write end (EOF).
-func (s *shellStream) CloseWrite() error {
-	return s.pty.Close()
-}
-
-// Close terminates the shell and sends EXIT.
-func (s *shellStream) Close() error {
-	s.cancel()
-	if s.cmd.Process != nil {
-		_ = s.cmd.Process.Signal(syscall.SIGKILL)
-	}
-	<-s.done
-	return s.cmd.Wait()
-}
-
-// Control handles control frames.
-func (s *shellStream) Control(f protocol.Frame) error {
-	switch f.Header.Type {
-	case protocol.TypeWindow:
-		var w protocol.Window
-		if err := protocol.Unmarshal(f.Payload, &w); err != nil {
-			return err
-		}
-		return s.flow.Grant(w.Budget)
-	case protocol.TypeWinch:
-		var w protocol.Winch
-		if err := protocol.Unmarshal(f.Payload, &w); err != nil {
-			return err
-		}
-		if s.pty != nil {
-			return pty.Setsize(s.pty, &pty.Winsize{
-				Cols: uint16(w.Cols),
-				Rows: uint16(w.Rows),
-			})
-		}
-		return fmt.Errorf("PTY not available")
-	case protocol.TypeSignal:
-		var sig protocol.Signal
-		if err := protocol.Unmarshal(f.Payload, &sig); err != nil {
-			return err
-		}
-		signal, ok := signalByName(sig.Name)
-		if !ok {
-			return fmt.Errorf("unknown signal: %s", sig.Name)
-		}
-		if s.cmd.Process != nil {
-			return s.cmd.Process.Signal(signal)
-		}
-		return fmt.Errorf("process not running")
-	default:
-		return nil
-	}
-}
-
-// Abort cancels the context and kills the process.
-func (s *shellStream) Abort() {
-	s.cancel()
-	if s.cmd.Process != nil {
-		_ = s.cmd.Process.Signal(syscall.SIGKILL)
-	}
-}
-
-func (s *shellStream) start() {
-	s.cmd = exec.CommandContext(s.ctx, "/bin/sh", "-l")
-
-	f, err := pty.Start(s.cmd)
+	cmd.Env = env
+	blocking, err := pty.StartWithSize(cmd, winsize(req.Cols, req.Rows))
 	if err != nil {
-		close(s.done)
-		return
+		return nil, err
 	}
-	s.pty = f
+	master, err := pollable(blocking)
+	if err != nil {
+		signalGroup(cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Wait()
+		return nil, err
+	}
+	return &shellProcess{cmd: cmd, master: master}, nil
+}
 
-	// Read from PTY master in a goroutine.
+// pollable replaces f with a non-blocking file on the same terminal, so that
+// Close and read deadlines interrupt it. The pty package's use of Fd leaves f
+// in blocking mode.
+func pollable(f *os.File) (*os.File, error) {
+	defer f.Close()
+	fd, err := unix.FcntlInt(f.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.SetNonblock(fd, true); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), f.Name()), nil
+}
+
+// withoutSize removes LINES and COLUMNS.
+func withoutSize(env []string) []string {
+	kept := env[:0]
+	for _, e := range env {
+		if !strings.HasPrefix(e, "LINES=") && !strings.HasPrefix(e, "COLUMNS=") {
+			kept = append(kept, e)
+		}
+	}
+	return kept
+}
+
+func winsize(cols, rows uint32) *pty.Winsize {
+	return &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}
+}
+
+func (p *shellProcess) run(st *stream) result {
+	inputCtx, stopInput := context.WithCancel(st.ctx)
+	var input sync.WaitGroup
+	input.Add(1)
 	go func() {
-		buf := make([]byte, 32*1024)
-		for {
-			n, err := f.Read(buf)
-			if n > 0 {
-				emit := func(p []byte) error {
-					return s.sendFrame(protocol.NewFrame(protocol.TypeData, s.streamID, p))
-				}
-				_ = s.flow.Send(s.ctx, buf[:n], emit)
-			}
-			if err != nil {
-				return
-			}
+		defer input.Done()
+		// The PTY stays open after CLOSE_WRITE: closing it would hang up the
+		// shell and lose its output.
+		if st.consume(inputCtx, p.master) == nil {
+			_, _ = p.master.Write([]byte{endOfTransmission})
 		}
 	}()
 
-	// Wait for the process to exit.
-	s.cmd.Wait()
-	s.exitStatus = uint32(s.cmd.ProcessState.ExitCode())
+	exited := make(chan struct{})
+	output := make(chan struct{})
+	go func() {
+		defer close(output)
+		p.output(st, exited)
+	}()
 
-	// Send EXIT frame.
-	payload, _ := protocol.Marshal(&protocol.Exit{Status: s.exitStatus})
-	_ = s.sendFrame(protocol.NewFrame(protocol.TypeExit, s.streamID, payload))
+	_ = p.cmd.Wait()
+	close(exited)
+	_ = p.master.SetReadDeadline(time.Now().Add(ptyDrainIdle))
+	<-output
 
-	// Send CLOSE_WRITE.
-	_ = s.sendFrame(protocol.NewFrame(protocol.TypeCloseWrite, s.streamID, nil))
+	stopInput()
+	_ = p.master.Close()
+	input.Wait()
 
-	close(s.done)
+	status := exitStatus(p.cmd.ProcessState)
+	return result{exit: &status}
+}
+
+// output sends what the terminal prints until every holder of it has gone or,
+// once the shell has exited, until the drain bounds are reached.
+func (p *shellProcess) output(st *stream, exited <-chan struct{}) {
+	buf := make([]byte, chunkSize)
+	drained := 0
+	for {
+		after := false
+		select {
+		case <-exited:
+			after = true
+			_ = p.master.SetReadDeadline(time.Now().Add(ptyDrainIdle))
+		default:
+		}
+		n, err := p.master.Read(buf)
+		if n > 0 {
+			if st.flow.Send(st.ctx, buf[:n], func(b []byte) error { return st.send(protocol.TypeData, b) }) != nil {
+				return
+			}
+		}
+		if after {
+			drained += n
+		}
+		if err != nil || drained >= ptyDrainLimit {
+			return
+		}
+	}
+}
+
+// control runs f on the master's descriptor, unless it has been closed. Unlike
+// Fd, it leaves the descriptor non-blocking.
+func (p *shellProcess) control(f func(fd int)) {
+	if conn, err := p.master.SyscallConn(); err == nil {
+		_ = conn.Control(func(fd uintptr) { f(int(fd)) })
+	}
+}
+
+// foreground is the process group in the terminal's foreground.
+func (p *shellProcess) foreground() int {
+	pgid := 0
+	p.control(func(fd int) { pgid, _ = unix.IoctlGetInt(fd, unix.TIOCGPGRP) })
+	return pgid
+}
+
+// signalGroups signals the foreground job as well as the shell: job control
+// gives each job a group of its own.
+func (p *shellProcess) signalGroups(sig syscall.Signal) {
+	shell := p.cmd.Process.Pid
+	if fg := p.foreground(); fg != shell {
+		signalGroup(fg, sig)
+	}
+	signalGroup(shell, sig)
+}
+
+func (p *shellProcess) signal(name string) {
+	if sig, ok := signals[name]; ok {
+		p.signalGroups(sig)
+	}
+}
+
+func (p *shellProcess) resize(cols, rows uint32) {
+	p.control(func(fd int) {
+		_ = unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Col: uint16(cols), Row: uint16(rows)})
+	})
+}
+
+// kill ends the shell and its foreground job, and hangs up the terminal.
+// Background jobs get only the hangup, so nohup works as it does under sshd.
+func (p *shellProcess) kill() {
+	p.signalGroups(syscall.SIGKILL)
+	_ = p.master.Close()
 }
