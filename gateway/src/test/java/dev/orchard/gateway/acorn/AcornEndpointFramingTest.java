@@ -4,6 +4,7 @@ import dev.orchard.gateway.acorn.protocol.Frame;
 import dev.orchard.gateway.acorn.protocol.FrameType;
 import dev.orchard.gateway.acorn.protocol.Messages;
 import dev.orchard.gateway.api.TrellisApiClient;
+import dev.orchard.gateway.config.GatewayProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -26,6 +27,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -48,12 +50,17 @@ class AcornEndpointFramingTest {
     private ServerSocket server;
 
     private void serve(AcornEndpoint.Limits limits) throws IOException {
+        serve((fence, trellis) -> new AcornEndpoint(registry, fence, trellis, limits));
+    }
+
+    private void serve(BiFunction<FenceAgentVerifyClient, TrellisApiClient, AcornEndpoint> create)
+            throws IOException {
         FenceAgentVerifyClient fence = mock(FenceAgentVerifyClient.class);
         TrellisApiClient trellis = mock(TrellisApiClient.class);
         when(fence.verify(eq(groveId), any())).thenReturn(true);
         when(trellis.agentStatus(groveId)).thenReturn(TrellisApiClient.AgentStatus.ALLOWED);
         registry = new AcornRegistry(trellis, Clock.systemUTC(), LONG);
-        AcornEndpoint endpoint = new AcornEndpoint(registry, fence, trellis, limits);
+        AcornEndpoint endpoint = create.apply(fence, trellis);
         server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         closeables.add(server);
         ServerSocket accepting = server;
@@ -183,6 +190,19 @@ class AcornEndpointFramingTest {
         assertThat(pong.opcode()).isEqualTo(0xA);
         assertThat(pong.payload()).isEqualTo("hi".getBytes());
         assertThat(connected()).isTrue();
+    }
+
+    @Test
+    void theConfiguredControlQueueLimitReachesEachConnection() throws Exception {
+        GatewayProperties properties = new GatewayProperties();
+        properties.setAcornMaxQueuedControlBytes(123_456);
+        serve((fence, trellis) -> new AcornEndpoint(registry, fence, trellis, properties));
+        Socket socket = upgrade();
+        read(socket); // HELLO
+        write(socket, 0x82, helloOk(), true);
+        assertThat(connected()).isTrue();
+
+        assertThat(registry.connection(groveId).orElseThrow().maxQueuedControlBytes()).isEqualTo(123_456);
     }
 
     enum Violation {

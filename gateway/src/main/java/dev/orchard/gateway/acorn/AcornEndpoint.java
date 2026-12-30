@@ -1,6 +1,7 @@
 package dev.orchard.gateway.acorn;
 
 import dev.orchard.gateway.api.TrellisApiClient;
+import dev.orchard.gateway.config.GatewayProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -91,12 +92,26 @@ public final class AcornEndpoint {
      * Socket limits: how long the handshake and request head may take, how many connections
      * may be short of authentication at once (in all and per source), how often an upgraded
      * link is pinged, how long it may send nothing (or take nothing) before it is dropped,
-     * how long it has to send {@code HELLO_OK}, and how many one grove may hold.
+     * how long it has to send {@code HELLO_OK}, how many one grove may hold, and how many bytes
+     * of control frames may wait to be written on each.
      */
     record Limits(Duration headTimeout, int maxUnauthenticated, Duration pingInterval, Duration idleTimeout,
-                  Duration helloTimeout, int maxUnauthenticatedPerSource, int maxPerGrove) {
+                  Duration helloTimeout, int maxUnauthenticatedPerSource, int maxPerGrove,
+                  int maxQueuedControlBytes) {
         static final Limits DEFAULT =
                 new Limits(Duration.ofSeconds(10), MAX_UNAUTHENTICATED, Duration.ofSeconds(20), Duration.ofSeconds(60));
+
+        /** With the default limit on queued control frames. */
+        Limits(Duration headTimeout, int maxUnauthenticated, Duration pingInterval, Duration idleTimeout,
+               Duration helloTimeout, int maxUnauthenticatedPerSource, int maxPerGrove) {
+            this(headTimeout, maxUnauthenticated, pingInterval, idleTimeout, helloTimeout,
+                    maxUnauthenticatedPerSource, maxPerGrove, AcornConnection.MAX_QUEUED_CONTROL_BYTES);
+        }
+
+        Limits withMaxQueuedControlBytes(int bytes) {
+            return new Limits(headTimeout, maxUnauthenticated, pingInterval, idleTimeout, helloTimeout,
+                    maxUnauthenticatedPerSource, maxPerGrove, bytes);
+        }
 
         /** With the fixed handshake deadline and per-source and per-grove caps. */
         Limits(Duration headTimeout, int maxUnauthenticated, Duration pingInterval, Duration idleTimeout) {
@@ -114,7 +129,14 @@ public final class AcornEndpoint {
     private final Map<UUID, Integer> connectionsByGrove = new ConcurrentHashMap<>();
 
     @Autowired
-    public AcornEndpoint(AcornRegistry registry, FenceAgentVerifyClient fenceVerify, TrellisApiClient trellis) {
+    public AcornEndpoint(AcornRegistry registry, FenceAgentVerifyClient fenceVerify, TrellisApiClient trellis,
+                         GatewayProperties properties) {
+        this(registry, fenceVerify, trellis,
+                Limits.DEFAULT.withMaxQueuedControlBytes(properties.getAcornMaxQueuedControlBytes()));
+    }
+
+    /** With the default limits. */
+    AcornEndpoint(AcornRegistry registry, FenceAgentVerifyClient fenceVerify, TrellisApiClient trellis) {
         this(registry, fenceVerify, trellis, Limits.DEFAULT);
     }
 
@@ -280,7 +302,8 @@ public final class AcornEndpoint {
                         handshaken.complete(null);
                         registry.register(self.get());
                     },
-                    () -> registry.unregister(groveId, self.get()));
+                    () -> registry.unregister(groveId, self.get()),
+                    limits.maxQueuedControlBytes());
             self.set(connection);
             keepAlive = Thread.ofVirtual().name("acorn-ping").start(() -> keepAlive(transport, abort));
             connection.start();

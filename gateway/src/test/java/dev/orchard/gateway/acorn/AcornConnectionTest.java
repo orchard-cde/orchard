@@ -605,6 +605,43 @@ class AcornConnectionTest {
         assertThat(connection.isClosed()).isTrue();
     }
 
+    /** Queues {@code frames} OPEN_EXEC frames of about 60 kB each on a link that takes nothing. */
+    private PausableTransport backlogOnAPausedLink(int maxQueuedControlBytes, int frames) throws Exception {
+        PausableTransport link = new PausableTransport();
+        connection = new AcornConnection(groveId, link, () -> {
+        }, () -> {
+        }, maxQueuedControlBytes);
+        connection.start();
+        handshake();
+        connection.flush();
+        link.pause();
+        String command = "x".repeat(60_000);
+        for (int i = 0; i < frames; i++) {
+            connection.openStream(new Messages.OpenExec(command, Map.of(), ""));
+        }
+        return link;
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aBacklogPastAConfiguredLimit_dropsTheConnection() throws Exception {
+        // Past 64 KiB, far short of the 4 MiB default.
+        PausableTransport link = backlogOnAPausedLink(64 << 10, 5);
+
+        assertThat(link.closed.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(connection.isClosed()).isTrue();
+    }
+
+    @Test
+    @Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    void aBacklogWithinARaisedLimit_keepsTheConnection() throws Exception {
+        // 100 frames of 60 kB is about 6 MB, past the 4 MiB default.
+        PausableTransport link = backlogOnAPausedLink(64 << 20, 100);
+
+        assertThat(link.closed.await(500, TimeUnit.MILLISECONDS)).isFalse();
+        assertThat(connection.isClosed()).isFalse();
+    }
+
     @Test
     void emptyDataAndRepeatedStatusFramesAreNotQueued() throws Exception {
         newConnection();

@@ -34,6 +34,7 @@ class GatewayPropertiesTest {
             assertThat(props.getAcornTlsCert()).isBlank();
             assertThat(props.getAcornTlsKey()).isBlank();
             assertThat(props.getAcornCaPath()).endsWith("/.orchard/gateway-ca.pem");
+            assertThat(props.getAcornMaxQueuedControlBytes()).isEqualTo(4_194_304);
         });
     }
 
@@ -49,5 +50,19 @@ class GatewayPropertiesTest {
                     assertThat(props.getTrellis().getBaseUrl()).isEqualTo("http://trellis:8080");
                     assertThat(props.getOauth2().getClientSecret()).isEqualTo("s3cret");
                 });
+    }
+
+    @Test
+    void aControlQueueLimitOf64KiBIsAccepted() {
+        contextRunner.withPropertyValues("orchard.gateway.acorn-max-queued-control-bytes=65536")
+                .run(context -> assertThat(context.getBean(GatewayProperties.class).getAcornMaxQueuedControlBytes())
+                        .isEqualTo(65_536));
+    }
+
+    @Test
+    void aControlQueueLimitBelow64KiBFailsStartup() {
+        contextRunner.withPropertyValues("orchard.gateway.acorn-max-queued-control-bytes=65535")
+                .run(context -> assertThat(context).getFailure().rootCause().hasMessage(
+                        "orchard.gateway.acorn-max-queued-control-bytes must be at least 65536 (64 KiB), was 65535"));
     }
 }

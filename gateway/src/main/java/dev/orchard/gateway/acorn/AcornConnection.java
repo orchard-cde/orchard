@@ -4,6 +4,7 @@ import dev.orchard.gateway.acorn.protocol.Frame;
 import dev.orchard.gateway.acorn.protocol.FrameType;
 import dev.orchard.gateway.acorn.protocol.Messages;
 import dev.orchard.gateway.acorn.protocol.ProtocolException;
+import dev.orchard.gateway.config.GatewayProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,16 +36,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>Only the connection's writer thread touches the wire. Sending a frame queues
  * it and returns, because callers include SSH I/O threads that every grove
  * shares. {@code DATA} senders, which are each stream's own thread, then wait for
- * their frame to be written; everything else is bounded by
- * {@link #MAX_QUEUED_CONTROL_BYTES}. A write that stalls is ended by the
+ * their frame to be written; everything else is bounded per connection, by
+ * {@code orchard.gateway.acorn-max-queued-control-bytes}. A write that stalls is ended by the
  * transport's owner, which closes this connection.
  */
 public final class AcornConnection {
 
     private static final Logger log = LoggerFactory.getLogger(AcornConnection.class);
     static final String GATEWAY_BUILD = "orchard-gateway";
-    /** Queued frames nobody waits on, beyond which the daemon is not keeping up and is dropped. */
-    static final int MAX_QUEUED_CONTROL_BYTES = 4 << 20;
+    /** The default limit on queued frames nobody waits on. */
+    static final int MAX_QUEUED_CONTROL_BYTES = GatewayProperties.DEFAULT_ACORN_MAX_QUEUED_CONTROL_BYTES;
     /**
      * Streams open at once on one connection. Each may buffer a window of unread data, so
      * this bounds what one grove can make the gateway hold.
@@ -64,6 +65,8 @@ public final class AcornConnection {
     private final Transport transport;
     private final Runnable onHelloOk;
     private final Runnable onClose;
+    /** Queued frames nobody waits on, beyond which the daemon is not keeping up and is dropped. */
+    private final int maxQueuedControlBytes;
 
     private final Map<Integer, AcornStream> streams = new ConcurrentHashMap<>();
     /** The next odd id; every odd id below it has been opened. Written under {@code openLock}. */
@@ -78,7 +81,7 @@ public final class AcornConnection {
     /** The send queue, guarded by itself, as are the fields below it. */
     private final Deque<Outbound> outbound = new ArrayDeque<>();
     private Outbound writing;
-    private int queuedControlBytes;
+    private long queuedControlBytes;
     private boolean draining;
     private boolean transportDone;
     private final AtomicBoolean transportClosed = new AtomicBoolean();
@@ -88,12 +91,23 @@ public final class AcornConnection {
 
     private final ByteArrayOutputStream inbound = new ByteArrayOutputStream();
 
+    /** With the default limit on queued control frames. */
     public AcornConnection(UUID groveId, Transport transport, Runnable onHelloOk, Runnable onClose) {
+        this(groveId, transport, onHelloOk, onClose, MAX_QUEUED_CONTROL_BYTES);
+    }
+
+    public AcornConnection(UUID groveId, Transport transport, Runnable onHelloOk, Runnable onClose,
+                           int maxQueuedControlBytes) {
         this.groveId = groveId;
         this.transport = transport;
         this.onHelloOk = onHelloOk;
         this.onClose = onClose;
+        this.maxQueuedControlBytes = maxQueuedControlBytes;
         Thread.ofVirtual().name("acorn-write-" + groveId).start(this::writeLoop);
+    }
+
+    int maxQueuedControlBytes() {
+        return maxQueuedControlBytes;
     }
 
     public UUID groveId() {
@@ -184,7 +198,7 @@ public final class AcornConnection {
             if (closed.get()) {
                 throw closedError();
             }
-            if (written != null || queuedControlBytes <= MAX_QUEUED_CONTROL_BYTES) {
+            if (written != null || queuedControlBytes <= maxQueuedControlBytes) {
                 if (written == null) {
                     queuedControlBytes += wire.length;
                 }
