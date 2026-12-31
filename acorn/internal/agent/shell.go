@@ -24,15 +24,19 @@ const (
 	endOfTransmission = 0x04
 )
 
-// shellProcess is a login shell leading its own session on a PTY.
+// shellProcess is a shell leading its own session on a PTY.
 type shellProcess struct {
 	cmd    *exec.Cmd
 	master *os.File
 }
 
-// startShell starts the shell. It is running when startShell returns.
+// startShell starts the login shell, or a shell running req.Command if there is
+// one. It is running when startShell returns.
 func startShell(req *protocol.OpenShell) (*shellProcess, error) {
 	cmd := exec.Command("/bin/sh", "-l")
+	if req.Command != "" {
+		cmd = exec.Command("/bin/sh", "-c", req.Command)
+	}
 	cmd.Dir = processDir(req.Cwd)
 	// The terminal reports its size; fixed values would go stale on a resize.
 	env := withoutSize(environ(cmd.Dir, req.Env))

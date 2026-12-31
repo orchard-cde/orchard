@@ -187,7 +187,7 @@ class AcornConnectionTest {
     void winchCloseWriteAndCloseAreFramedOnTheStream() throws Exception {
         newConnection();
         handshake();
-        var future = connection.openStream(new Messages.OpenShell(80, 24, "xterm", Map.of(), "", "", new byte[0]));
+        var future = connection.openStream(new Messages.OpenShell(80, 24, "xterm", Map.of(), "", "", new byte[0], ""));
         agentSends(new Frame(FrameType.OPEN_OK, 1, new byte[0]));
         AcornStream stream = future.get(5, TimeUnit.SECONDS);
 

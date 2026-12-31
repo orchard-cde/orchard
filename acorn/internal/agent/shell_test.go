@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/orchard-cde/orchard/acorn/internal/protocol"
@@ -116,5 +117,19 @@ func TestShellEnvAndCwd(t *testing.T) {
 	s.data(3, []byte("echo \"d=$(pwd).\"\n"))
 	if got := s.readUntil(t, 3, `d=(/\S*)\.`); got != home {
 		t.Fatalf("default cwd = %q, want %q", got, home)
+	}
+}
+
+func TestShellRunsCommandOnPTY(t *testing.T) {
+	s := startTestSession(t)
+	defer s.stop()
+	s.send(1, &protocol.OpenShell{Term: "vt220", Cols: 100, Rows: 40, Command: `tty; echo "size=$(stty size) term=$TERM"; exit 3`})
+	r := s.finish(t, 1)
+	out := r.stdout.String()
+	if !strings.Contains(out, "/dev/pts/") || !strings.Contains(out, "size=40 100 term=vt220") {
+		t.Errorf("output %q", out)
+	}
+	if r.exit != 3 || r.last() != protocol.TypeClose || r.types[len(r.types)-2] != protocol.TypeExit {
+		t.Errorf("exit %d, frames %v; want 3, EXIT, CLOSE", r.exit, r.types)
 	}
 }

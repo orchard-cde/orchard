@@ -62,6 +62,7 @@ func TestMessageRoundTrip(t *testing.T) {
 			Cols: 80, Rows: 24, Term: "xterm",
 			Env: map[string]string{"A": "1", "B": ""}, Cwd: "/w", UserHint: "dev",
 			PtyModes: []byte{0x35, 0, 0, 0, 1, 0},
+			Command:  "tty",
 		},
 		&protocol.OpenExec{Command: strings.Repeat("x", protocol.MaxString), Env: bigEnv, Cwd: "/w"},
 		&protocol.OpenSftp{},
@@ -112,6 +113,7 @@ func TestMarshalRejectsOverLimit(t *testing.T) {
 	}{
 		{"string", &protocol.Signal{Name: long}, protocol.ErrFieldTooLarge},
 		{"bytes", &protocol.OpenShell{PtyModes: []byte(long)}, protocol.ErrFieldTooLarge},
+		{"command", &protocol.OpenShell{Command: long}, protocol.ErrFieldTooLarge},
 		{"map_key", &protocol.OpenExec{Env: map[string]string{long: ""}}, protocol.ErrFieldTooLarge},
 		{"map_entries", &protocol.OpenExec{Env: tooMany}, protocol.ErrTooManyEntries},
 		{"payload", &protocol.OpenExec{Env: huge}, protocol.ErrPayloadTooLarge},

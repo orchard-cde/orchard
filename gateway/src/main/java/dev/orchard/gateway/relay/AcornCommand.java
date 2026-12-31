@@ -308,7 +308,7 @@ public class AcornCommand extends AbstractCommandSupport {
                 String term = env == null ? "" : envVars.getOrDefault(Environment.ENV_TERM, "");
                 long cols = env == null ? 80 : envSize(env, Environment.ENV_COLUMNS, 80);
                 long rows = env == null ? 24 : envSize(env, Environment.ENV_LINES, 24);
-                yield new Messages.OpenShell(cols, rows, term, envVars, cwd, userHint, encodePtyModes(env));
+                yield new Messages.OpenShell(cols, rows, term, envVars, cwd, userHint, encodePtyModes(env), "");
             }
         };
     }

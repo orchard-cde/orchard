@@ -66,8 +66,9 @@ public final class Messages {
         }
     }
 
+    /** A PTY stream; an empty {@code command} means the login shell. */
     public record OpenShell(long cols, long rows, String term, Map<String, String> env,
-                            String cwd, String userHint, byte[] ptyModes) implements Message {
+                            String cwd, String userHint, byte[] ptyModes, String command) implements Message {
         @Override public FrameType type() { return FrameType.OPEN_SHELL; }
         @Override public byte[] encode() {
             Encoder e = new Encoder();
@@ -78,6 +79,7 @@ public final class Messages {
             e.string(cwd);
             e.string(userHint);
             e.bytes(ptyModes);
+            e.string(command);
             return e.done();
         }
     }
@@ -181,7 +183,7 @@ public final class Messages {
             case HELLO_OK -> new HelloOk(d.u32(), d.string(), d.string(), d.string(), d.u32());
             case ERROR -> new SessionError(d.u32(), d.string());
             case OPEN_SHELL -> new OpenShell(d.u32(), d.u32(), d.string(), d.stringMap(),
-                    d.string(), d.string(), d.bytes());
+                    d.string(), d.string(), d.bytes(), d.string());
             case OPEN_EXEC -> new OpenExec(d.string(), d.stringMap(), d.string());
             case OPEN_SFTP -> new OpenSftp();
             case OPEN_TCP -> new OpenTcp(d.string(), d.u32());

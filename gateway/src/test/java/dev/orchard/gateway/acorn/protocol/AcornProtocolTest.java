@@ -121,6 +121,7 @@ class AcornProtocolTest {
                 assertThat(m.cwd()).as(name).isEqualTo(fields.get("cwd").asString());
                 assertThat(m.userHint()).as(name).isEqualTo(fields.get("user_hint").asString());
                 assertThat(m.ptyModes()).as(name).isEqualTo(hex(fields.get("pty_modes_hex").asString()));
+                assertThat(m.command()).as(name).isEqualTo(fields.get("command").asString());
                 assertThat(m.env()).as(name).isEqualTo(jsonMap(fields.get("env")));
             }
             case OpenExec m -> {
@@ -161,6 +162,14 @@ class AcornProtocolTest {
         assertThatThrownBy(() -> new OpenExec("cmd", tooMany, "").encode())
                 .isInstanceOf(ProtocolException.class)
                 .satisfies(e -> assertThat(((ProtocolException) e).reason()).isEqualTo("too_many_entries"));
+    }
+
+    @Test
+    void openShellCommandRoundTrips() {
+        var shell = new Messages.OpenShell(80, 24, "xterm", Map.of("A", "1"), "/w", "dev", new byte[]{0}, "tty");
+        Message decoded = Messages.decode(FrameType.OPEN_SHELL, shell.encode());
+        assertThat(decoded).isInstanceOfSatisfying(Messages.OpenShell.class,
+                m -> assertThat(m.command()).isEqualTo("tty"));
     }
 
     @Test
