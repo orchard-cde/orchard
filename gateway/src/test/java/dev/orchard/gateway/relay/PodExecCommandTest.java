@@ -93,7 +93,7 @@ class PodExecCommandTest {
     @Test
     void ttyRequestEntersALoginShellWithTheClientsTerm() throws Exception {
         server.onOpen = exec -> exec.exit(0);
-        Run run = start(route(), RelayCommand.Mode.SHELL, null, "",
+        Run run = startPty(route(), RelayCommand.Mode.SHELL, null, "",
                 Map.of(Environment.ENV_TERM, "xterm"));
 
         assertThat(run.awaitExit()).isZero();
@@ -113,10 +113,19 @@ class PodExecCommandTest {
     @Test
     void execWithAPtyHasNoWrapper() throws Exception {
         server.onOpen = exec -> exec.exit(0);
-        Run run = start(route(), RelayCommand.Mode.EXEC, "top", "", Map.of(Environment.ENV_TERM, "vt100"));
+        Run run = startPty(route(), RelayCommand.Mode.EXEC, "top", "", Map.of(Environment.ENV_TERM, "vt100"));
 
         run.awaitExit();
         assertOneExec(List.of("/.orchard/enter", "-e", "TERM=vt100", "/bin/sh", "-c", "top"), true);
+    }
+
+    @Test
+    void execWithOnlyATermVariableGetsNoPty() throws Exception {
+        server.onOpen = exec -> exec.exit(0);
+        Run run = start(route(), RelayCommand.Mode.EXEC, "id", "", Map.of(Environment.ENV_TERM, "xterm"));
+
+        run.awaitExit();
+        assertOneExec(wrapped("/.orchard/enter", "/bin/sh", "-c", "id"), false);
     }
 
     @Test
@@ -166,7 +175,7 @@ class PodExecCommandTest {
 
     @Test
     void closingChannelClosesSession() throws Exception {
-        Run run = start(route(), RelayCommand.Mode.SHELL, null, null, Map.of(Environment.ENV_TERM, "xterm"));
+        Run run = startPty(route(), RelayCommand.Mode.SHELL, null, null, Map.of(Environment.ENV_TERM, "xterm"));
         FakeExecServer.Exec exec = server.awaitExec();
 
         run.command.destroy(run.channel);
@@ -196,7 +205,7 @@ class PodExecCommandTest {
     void initialWindowSizeAndLaterChangesAreForwarded() throws Exception {
         Map<String, String> env = new HashMap<>(Map.of(Environment.ENV_TERM, "xterm",
                 Environment.ENV_COLUMNS, "100", Environment.ENV_LINES, "30"));
-        Run run = start(route(), RelayCommand.Mode.SHELL, null, null, env);
+        Run run = startPty(route(), RelayCommand.Mode.SHELL, null, null, env);
         FakeExecServer.Exec exec = server.awaitExec();
         ArgumentCaptor<SignalListener> listener = ArgumentCaptor.forClass(SignalListener.class);
         awaitSize(exec, "{\"Width\":100,\"Height\":30}");
@@ -492,7 +501,7 @@ class PodExecCommandTest {
 
     @Test
     void aTtySessionPassesEverythingThrough() throws Exception {
-        Run run = start(route(), RelayCommand.Mode.EXEC, "top", null, Map.of(Environment.ENV_TERM, "xterm"));
+        Run run = startPty(route(), RelayCommand.Mode.EXEC, "top", null, Map.of(Environment.ENV_TERM, "xterm"));
         FakeExecServer.Exec exec = server.awaitExec();
         String output = "\u001eorchard-exit:" + "0".repeat(32) + ":1\u001e\u001e";
 
@@ -531,6 +540,15 @@ class PodExecCommandTest {
         return Run.start(command(route, mode, command), stdin == null ? new BlockingInputStream() : bytes(stdin), env);
     }
 
+    /** As {@link #start}, for a client that sent {@code pty-req}. */
+    private Run startPty(GatewayRoute route, RelayCommand.Mode mode, String command, String stdin,
+                         Map<String, String> env) throws IOException {
+        PtyAwareChannelSession channel = mock(PtyAwareChannelSession.class);
+        when(channel.ptyRequested()).thenReturn(true);
+        return Run.start(command(route, mode, command), stdin == null ? new BlockingInputStream() : bytes(stdin), env,
+                channel);
+    }
+
     private void awaitRequest() throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5_000;
         while (server.execs.isEmpty() && System.currentTimeMillis() < deadline) {
@@ -555,6 +573,11 @@ class PodExecCommandTest {
                        ByteArrayOutputStream stdout, ByteArrayOutputStream stderr, CompletableFuture<Integer> exit) {
 
         static Run start(PodExecCommand command, InputStream stdin, Map<String, String> env) throws IOException {
+            return start(command, stdin, env, mock(ChannelSession.class));
+        }
+
+        static Run start(PodExecCommand command, InputStream stdin, Map<String, String> env, ChannelSession channel)
+                throws IOException {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ByteArrayOutputStream err = new ByteArrayOutputStream();
             CompletableFuture<Integer> exit = new CompletableFuture<>();
@@ -564,7 +587,6 @@ class PodExecCommandTest {
             command.setExitCallback((code, message, closeImmediately) -> exit.complete(code));
             Environment environment = mock(Environment.class);
             when(environment.getEnv()).thenReturn(env);
-            ChannelSession channel = mock(ChannelSession.class);
             command.start(channel, environment);
             return new Run(command, channel, environment, out, err, exit);
         }

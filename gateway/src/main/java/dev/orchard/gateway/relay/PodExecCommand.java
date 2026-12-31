@@ -66,6 +66,7 @@ public class PodExecCommand extends AbstractCommandSupport {
     private boolean destroyed;
     /** Why some of the process's output never reached the client; null while all of it has. */
     private volatile String lost;
+    private volatile boolean ptyRequested;
 
     private final GatewayRoute route;
     private final Pod pod;
@@ -86,6 +87,13 @@ public class PodExecCommand extends AbstractCommandSupport {
     }
 
     @Override
+    public void start(ChannelSession channel, Environment env) throws IOException {
+        // SSH sends any pty-req before the exec or shell request that starts the command.
+        ptyRequested = channel instanceof PtyAwareChannelSession session && session.ptyRequested();
+        super.start(channel, env);
+    }
+
+    @Override
     public void run() {
         if (mode == RelayCommand.Mode.SUBSYSTEM) {
             writeError("sftp is not available for container groves");
@@ -102,8 +110,9 @@ public class PodExecCommand extends AbstractCommandSupport {
             return;
         }
         Environment env = getEnvironment();
-        // MINA records a pty-req as the TERM environment variable; absent means no PTY was requested.
-        String term = env.getEnv().get(Environment.ENV_TERM);
+        // Null means no PTY. The TERM variable alone does not say: a client can set it without asking
+        // for a terminal.
+        String term = ptyRequested ? env.getEnv().getOrDefault(Environment.ENV_TERM, "") : null;
         PodExec.Session started;
         try {
             started = execs.apply(new PodRef(pod.namespace(), pod.podName()))
