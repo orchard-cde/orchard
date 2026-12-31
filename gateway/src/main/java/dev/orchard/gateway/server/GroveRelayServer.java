@@ -4,6 +4,7 @@ import dev.orchard.gateway.auth.KeyAuthenticator;
 import dev.orchard.gateway.auth.OwnerTokenAuthenticator;
 import dev.orchard.gateway.config.GatewayProperties;
 import dev.orchard.gateway.acorn.AcornRegistry;
+import dev.orchard.gateway.relay.PtyAwareChannelSessionFactory;
 import dev.orchard.gateway.relay.RelayDirectTcpipFactory;
 import dev.orchard.gateway.relay.SeedlingRelay;
 import jakarta.annotation.PostConstruct;
@@ -66,9 +67,11 @@ public class GroveRelayServer {
         server.setSubsystemFactories(List.of(seedlingRelay.subsystemFactory()));
 
         List<ChannelFactory> factories = new ArrayList<>(ServerBuilder.DEFAULT_CHANNEL_FACTORIES);
-        factories.replaceAll(f -> "direct-tcpip".equals(f.getName())
-                ? new RelayDirectTcpipFactory(seedlingRelay, acorn)
-                : f);
+        factories.replaceAll(f -> switch (f.getName()) {
+            case "direct-tcpip" -> new RelayDirectTcpipFactory(seedlingRelay, acorn);
+            case "session" -> new PtyAwareChannelSessionFactory();
+            default -> f;
+        });
         server.setChannelFactories(factories);
 
         server.start();

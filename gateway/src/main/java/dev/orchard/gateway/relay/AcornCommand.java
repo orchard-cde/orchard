@@ -65,6 +65,7 @@ public class AcornCommand extends AbstractCommandSupport {
     private volatile Thread writerThread;
     private volatile boolean destroyed;
     private volatile boolean windowChanged;
+    private volatile boolean ptyRequested;
 
     public AcornCommand(GatewayRoute route, AcornRegistry registry, RelayCommand.Mode mode, String command) {
         super(command, null);
@@ -76,6 +77,13 @@ public class AcornCommand extends AbstractCommandSupport {
             throw new IllegalArgumentException("acorn commands serve container routes only");
         }
         this.container = container;
+    }
+
+    @Override
+    public void start(ChannelSession channel, Environment env) throws IOException {
+        // SSH sends any pty-req before the exec request that starts the command.
+        ptyRequested = channel instanceof PtyAwareChannelSession session && session.ptyRequested();
+        super.start(channel, env);
     }
 
     @Override
@@ -306,9 +314,9 @@ public class AcornCommand extends AbstractCommandSupport {
             case SUBSYSTEM -> new Messages.OpenSftp();
             case EXEC -> {
                 String line = command == null ? "" : command;
-                // MINA records a pty-req as the TERM variable. An empty command stays an exec:
-                // OPEN_SHELL would read it as a request for the login shell.
-                yield envVars.containsKey(Environment.ENV_TERM) && !line.isEmpty()
+                // Not the TERM variable, which a client can set without asking for a terminal. An empty
+                // command stays an exec: OPEN_SHELL would read it as a request for the login shell.
+                yield ptyRequested && !line.isEmpty()
                     ? openShell(env, envVars, cwd, userHint, line)
                     : new Messages.OpenExec(line, envVars, cwd);
             }

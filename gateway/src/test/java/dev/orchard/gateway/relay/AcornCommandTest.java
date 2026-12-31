@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Drives {@link AcornCommand} against a scripted stand-in acorn daemon on the far end of a
@@ -227,12 +228,23 @@ class AcornCommandTest {
         }
     }
 
-    private static GatewayRoute route(UUID groveId) {
+    static GatewayRoute route(UUID groveId) {
         return new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING",
             new Container(ContainerRuntime.PODMAN, "c0ffee", "vscode", "/workspaces/app", "unix:///run/podman.sock"));
     }
 
     private static Run start(AcornCommand command, InputStream stdin, FakeEnvironment env) throws Exception {
+        return start(command, stdin, env, mock(ChannelSession.class));
+    }
+
+    private static ChannelSession ptyChannel() {
+        PtyAwareChannelSession channel = mock(PtyAwareChannelSession.class);
+        when(channel.ptyRequested()).thenReturn(true);
+        return channel;
+    }
+
+    private static Run start(AcornCommand command, InputStream stdin, FakeEnvironment env, ChannelSession channel)
+            throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
         CompletableFuture<Integer> exit = new CompletableFuture<>();
@@ -240,7 +252,7 @@ class AcornCommandTest {
         command.setOutputStream(out);
         command.setErrorStream(err);
         command.setExitCallback((code, message, closeImmediately) -> exit.complete(code));
-        command.start(mock(ChannelSession.class), env);
+        command.start(channel, env);
         return new Run(env, out, err, exit);
     }
 
@@ -362,7 +374,7 @@ class AcornCommandTest {
         env.env.put(Environment.ENV_COLUMNS, "100");
         env.env.put(Environment.ENV_LINES, "40");
         AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.EXEC, "tty");
-        Run run = start(command, blockingStdin(), env);
+        Run run = start(command, blockingStdin(), env, ptyChannel());
 
         Frame open = agent.awaitOpen();
         assertThat(open.type()).isEqualTo(FrameType.OPEN_SHELL);
@@ -380,12 +392,24 @@ class AcornCommandTest {
     }
 
     @Test
+    void execWithOnlyATermVariable_sendsOpenExec() throws Exception {
+        FakeAgent agent = new FakeAgent();
+        FakeEnvironment env = new FakeEnvironment();
+        env.env.put(Environment.ENV_TERM, "xterm");
+        AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.EXEC, "cat");
+        start(command, blockingStdin(), env);
+
+        assertThat(agent.awaitOpen().type()).isEqualTo(FrameType.OPEN_EXEC);
+        command.destroy(mock(ChannelSession.class));
+    }
+
+    @Test
     void anEmptyExecCommandWithAPty_doesNotBecomeALoginShell() throws Exception {
         FakeAgent agent = new FakeAgent();
         FakeEnvironment env = new FakeEnvironment();
         env.env.put(Environment.ENV_TERM, "xterm");
         AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.EXEC, "");
-        start(command, blockingStdin(), env);
+        start(command, blockingStdin(), env, ptyChannel());
 
         assertThat(agent.awaitOpen().type()).isEqualTo(FrameType.OPEN_EXEC);
         command.destroy(mock(ChannelSession.class));
