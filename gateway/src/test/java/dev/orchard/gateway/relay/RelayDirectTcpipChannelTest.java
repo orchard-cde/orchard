@@ -266,7 +266,7 @@ class RelayDirectTcpipChannelTest {
         assertThat(channel.getLocalWindow().getSize()).isEqualTo(before - big.length);
         assertThat(agent.transport.frames()).noneMatch(f -> f.type() == FrameType.CLOSE_WRITE);
 
-        agent.send(new Frame(FrameType.WINDOW, 1, new Messages.Window(1000).encode()));
+        agent.send(new Frame(FrameType.WINDOW, 1, new Messages.Window(1000 + 2 * Frame.FRAME_OVERHEAD).encode()));
 
         agent.transport.await(f -> f.type() == FrameType.CLOSE_WRITE, "CLOSE_WRITE after the data");
         assertThat(agent.transport.frames().stream().filter(f -> f.type() == FrameType.DATA)

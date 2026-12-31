@@ -120,7 +120,7 @@ func (e *openError) Error() string { return e.err.Error() }
 // the gateway's CLOSE_WRITE (nil), stop, or a failed write.
 func (st *stream) consume(stop context.Context, w io.Writer) error {
 	for {
-		p, err := st.in.take(stop)
+		p, charge, err := st.in.take(stop)
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -133,13 +133,19 @@ func (st *stream) consume(stop context.Context, w io.Writer) error {
 				st.in.discard()
 				return err
 			}
-			st.taken(n)
 			p = p[n:]
+			// The per-frame overhead goes back with the last of the batch.
+			back := n
+			if len(p) == 0 {
+				back = charge
+			}
+			charge -= back
+			st.taken(back)
 		}
 	}
 }
 
-// taken reopens the window by n bytes the consumer has taken.
+// taken reopens the window by n of the charge for input the consumer has taken.
 func (st *stream) taken(n int) {
 	st.flow.Consumed(n)
 	st.sendMessage(&protocol.Window{Budget: uint32(n)})
@@ -164,8 +170,10 @@ func (st *stream) produce(r io.Reader, t protocol.FrameType) error {
 
 // inbox queues a stream's input. The inbound window bounds it.
 type inbox struct {
-	mu        sync.Mutex
-	buf       []byte
+	mu  sync.Mutex
+	buf []byte
+	// frames is how many frames buf came from.
+	frames    int
 	eof       bool
 	discarded bool
 	ready     chan struct{}
@@ -180,11 +188,12 @@ func (q *inbox) wake() {
 	}
 }
 
-// push queues p, unless input has ended or nobody will take it.
+// push queues the payload of one frame, unless input has ended or nobody will take it.
 func (q *inbox) push(p []byte) {
 	q.mu.Lock()
 	if !q.eof && !q.discarded {
 		q.buf = append(q.buf, p...)
+		q.frames++
 	}
 	q.mu.Unlock()
 	q.wake()
@@ -207,25 +216,26 @@ func (q *inbox) ended() bool {
 func (q *inbox) discard() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	q.discarded, q.buf = true, nil
+	q.discarded, q.buf, q.frames = true, nil, 0
 }
 
-// take returns all queued bytes, waiting for some. io.EOF follows the last of
-// them once the gateway has sent CLOSE_WRITE.
-func (q *inbox) take(ctx context.Context) ([]byte, error) {
+// take returns all queued bytes and what their frames were charged, waiting for
+// some. io.EOF follows the last of them once the gateway has sent CLOSE_WRITE.
+func (q *inbox) take(ctx context.Context) ([]byte, int, error) {
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		q.mu.Lock()
 		p, eof := q.buf, q.eof
-		q.buf = nil
+		charge := len(p) + q.frames*protocol.FrameOverhead
+		q.buf, q.frames = nil, 0
 		q.mu.Unlock()
 		if len(p) > 0 {
-			return p, nil
+			return p, charge, nil
 		}
 		if eof {
-			return nil, io.EOF
+			return nil, 0, io.EOF
 		}
 		select {
 		case <-q.ready:

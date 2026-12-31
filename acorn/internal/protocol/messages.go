@@ -424,7 +424,8 @@ func (m *StreamErr) decode(d *decoder) {
 	m.Message = d.string()
 }
 
-// Window returns flow-control budget, in payload bytes, to a stream's sender.
+// Window returns flow-control budget, the charge of DATA and STDERR frames
+// (see FrameOverhead), to a stream's sender.
 type Window struct {
 	Budget uint32 `json:"budget"`
 }

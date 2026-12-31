@@ -169,11 +169,11 @@ func TestTcpLargeEchoHonouringWindow(t *testing.T) {
 	const total = 4 << 20
 	sent, received, budget := 0, 0, protocol.InitialWindow
 	for received < total {
-		for sent < total && budget > 0 {
-			n := min(32<<10, budget, total-sent)
+		for sent < total && budget > overhead {
+			n := min(32<<10, budget-overhead, total-sent)
 			s.data(1, bytes.Repeat([]byte{'a'}, n))
 			sent += n
-			budget -= n
+			budget -= n + overhead
 		}
 		f, err := s.next()
 		if err != nil {
@@ -182,7 +182,7 @@ func TestTcpLargeEchoHonouringWindow(t *testing.T) {
 		switch f.Header.Type {
 		case protocol.TypeData:
 			received += len(f.Payload)
-			s.send(1, &protocol.Window{Budget: uint32(len(f.Payload))})
+			s.send(1, &protocol.Window{Budget: uint32(len(f.Payload) + overhead)})
 		case protocol.TypeWindow:
 			var w protocol.Window
 			decode(t, f, &w)

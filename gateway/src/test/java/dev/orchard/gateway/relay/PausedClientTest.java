@@ -319,6 +319,7 @@ class PausedClientTest {
 
             byte[] out = output();
             int sentBytes = 0;
+            long charged = 0;
             while (sentBytes < out.length && !conn.isClosed()) {
                 long granted = dev.orchard.gateway.acorn.protocol.Frame.INITIAL_WINDOW;
                 for (var frame : transport.frames()) {
@@ -327,7 +328,7 @@ class PausedClientTest {
                             dev.orchard.gateway.acorn.protocol.Messages.decode(frame.type(), frame.payload())).budget();
                     }
                 }
-                long allowed = granted - sentBytes;
+                long allowed = granted - charged - dev.orchard.gateway.acorn.protocol.Frame.FRAME_OVERHEAD;
                 if (allowed <= 0) {
                     Thread.sleep(5);
                     continue;
@@ -337,6 +338,7 @@ class PausedClientTest {
                     dev.orchard.gateway.acorn.protocol.FrameType.DATA, id,
                     java.util.Arrays.copyOfRange(out, sentBytes, sentBytes + n)));
                 sentBytes += n;
+                charged += n + dev.orchard.gateway.acorn.protocol.Frame.FRAME_OVERHEAD;
             }
             if (!conn.isClosed()) {
                 agentSend(conn, new dev.orchard.gateway.acorn.protocol.Frame(

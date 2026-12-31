@@ -366,6 +366,10 @@ func (s *session) dispatchStream(f protocol.Frame) error {
 
 	switch f.Header.Type {
 	case protocol.TypeData:
+		// An empty frame holds nothing, so it is dropped and costs no window.
+		if len(f.Payload) == 0 {
+			return nil
+		}
 		if err := st.flow.Received(len(f.Payload)); err != nil {
 			st.fail(fmt.Errorf("inbound flow: %w", err))
 			return nil

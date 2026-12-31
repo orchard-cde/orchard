@@ -18,6 +18,12 @@ public record Frame(FrameType type, int streamId, byte[] payload, int flags) {
     public static final int HEADER_LEN = 16;
     public static final int MAX_PAYLOAD = 1 << 20;
     public static final int INITIAL_WINDOW = 256 << 10;
+    /**
+     * Charged against the window for every {@code DATA} and {@code STDERR} frame on top of its payload
+     * length, so that small frames cannot queue without bound. Provisional, pending the benchmark of the
+     * limits. Must equal {@code protocol.FrameOverhead} in the agent (acorn/internal/protocol/frame.go).
+     */
+    public static final int FRAME_OVERHEAD = 64;
 
     public Frame(FrameType type, int streamId, byte[] payload) {
         this(type, streamId, payload, 0);

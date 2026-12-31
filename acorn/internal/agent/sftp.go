@@ -40,23 +40,23 @@ type sftpIO struct {
 	ctx     context.Context
 	cancel  context.CancelFunc
 	st      *stream
-	chunk   int // size of the input being read, returned once it is all taken
+	charge  int // charge of the input being read, returned once it is all taken
 	pending []byte
 }
 
 // Read is called by one goroutine at a time.
 func (s *sftpIO) Read(p []byte) (int, error) {
 	if len(s.pending) == 0 {
-		chunk, err := s.st.in.take(s.ctx)
+		chunk, charge, err := s.st.in.take(s.ctx)
 		if err != nil {
 			return 0, err
 		}
-		s.pending, s.chunk = chunk, len(chunk)
+		s.pending, s.charge = chunk, charge
 	}
 	n := copy(p, s.pending)
 	s.pending = s.pending[n:]
 	if len(s.pending) == 0 {
-		s.st.taken(s.chunk)
+		s.st.taken(s.charge)
 	}
 	return n, nil
 }

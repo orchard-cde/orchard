@@ -59,7 +59,7 @@ func (s *testSession) finish(t *testing.T, id uint32) *streamResult {
 			} else {
 				r.stderr.Write(f.Payload)
 			}
-			s.send(id, &protocol.Window{Budget: uint32(len(f.Payload))})
+			s.send(id, &protocol.Window{Budget: uint32(len(f.Payload) + overhead)})
 		case protocol.TypeExit:
 			var e protocol.Exit
 			decode(t, f, &e)

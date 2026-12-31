@@ -497,7 +497,7 @@ class AcornCommandTest {
         release.countDown();
         Frame window = agent.transport.await(f -> f.type() == FrameType.WINDOW && f.streamId() == open.streamId(),
             "WINDOW after the client took the bytes");
-        assertThat(((Messages.Window) Messages.decode(window.type(), window.payload())).budget()).isEqualTo(5);
+        assertThat(((Messages.Window) Messages.decode(window.type(), window.payload())).budget()).isEqualTo(5 + 64);
 
         agent.complete(open.streamId(), 0);
         assertThat(exit.get(10, TimeUnit.SECONDS)).isEqualTo(0);

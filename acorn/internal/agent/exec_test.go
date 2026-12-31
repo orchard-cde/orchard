@@ -162,8 +162,9 @@ func TestStalledStdinDoesNotBlockOtherStreams(t *testing.T) {
 	s := startTestSession(t)
 	defer s.stop()
 	s.exec(t, 1, "sleep 30")
-	chunk := make([]byte, 32<<10)
-	for sent := 0; sent < protocol.InitialWindow; sent += len(chunk) {
+	// Eight frames whose charges add up to exactly the window.
+	chunk := make([]byte, 32<<10-overhead)
+	for sent := 0; sent < protocol.InitialWindow; sent += len(chunk) + overhead {
 		s.data(1, chunk)
 	}
 	s.exec(t, 3, "echo ok")

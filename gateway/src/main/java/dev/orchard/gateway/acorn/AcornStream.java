@@ -22,10 +22,11 @@ import java.util.function.LongConsumer;
 /**
  * One multiplexed stream on an acorn connection, opened by the gateway with an
  * odd stream id. Flow control mirrors the agent side: each direction starts
- * with {@link Frame#INITIAL_WINDOW} bytes of budget for {@code DATA}/
- * {@code STDERR} payloads, the receiver returns budget with {@link #consumed}
- * once its consumer has taken the bytes, and {@link #send} blocks while no
- * budget remains. One stalled stream therefore holds up only its own sender.
+ * with {@link Frame#INITIAL_WINDOW} of budget, each {@code DATA}/{@code STDERR}
+ * frame is charged its payload length plus {@link Frame#FRAME_OVERHEAD}, the
+ * receiver returns that charge with {@link #consumed} once its consumer has
+ * taken the bytes, and {@link #send} blocks while the budget cannot pay for a
+ * frame. One stalled stream therefore holds up only its own sender.
  * {@link #send} also waits for the wire; nothing else here does.
  *
  * <p>A stream ends with one {@code CLOSE} from each side, or with a
@@ -86,8 +87,9 @@ public final class AcornStream {
     private final Condition budgetAvailable = lock.newCondition();
     /** What may still be sent on this stream; granted back by the agent's WINDOW frames. */
     private long sendBudget = Frame.INITIAL_WINDOW;
-    /** Bytes received from the agent, not yet returned with {@link #consumed}. */
-    private int unreturned;
+    /** Payload bytes and frames received from the agent, not yet returned with {@link #consumed}. */
+    private int unreturnedBytes;
+    private int unreturnedFrames;
     private boolean closed;
     private boolean closeWriteSent;
     private boolean readClosed;
@@ -186,7 +188,7 @@ public final class AcornStream {
             byte[] chunk;
             lock.lock();
             try {
-                while (sendBudget == 0 && !closed && !readClosed) {
+                while (sendBudget <= Frame.FRAME_OVERHEAD && !closed && !readClosed) {
                     try {
                         budgetAvailable.await();
                     } catch (InterruptedException e) {
@@ -197,8 +199,8 @@ public final class AcornStream {
                 if (closed || readClosed) {
                     throw new IOException("acorn stream " + id + " is closed");
                 }
-                int take = (int) Math.min((long) (end - pos), sendBudget);
-                sendBudget -= take;
+                int take = (int) Math.min((long) (end - pos), sendBudget - Frame.FRAME_OVERHEAD);
+                sendBudget -= take + Frame.FRAME_OVERHEAD;
                 chunk = Arrays.copyOfRange(data, pos, pos + take);
                 pos += take;
             } finally {
@@ -257,9 +259,9 @@ public final class AcornStream {
     }
 
     /**
-     * Returns {@code n} bytes of inbound budget to the agent as a {@code WINDOW}
-     * frame, after the consumer has taken the bytes. Must not exceed what was
-     * received and not yet returned.
+     * Returns one delivered frame's charge to the agent as a {@code WINDOW} frame,
+     * after the consumer has taken its bytes. Call it once for each delivery to
+     * the data handler, with that delivery's length {@code n}.
      */
     public void consumed(int n) {
         if (n < 0) {
@@ -270,16 +272,17 @@ public final class AcornStream {
         }
         lock.lock();
         try {
-            if (n > unreturned) {
-                throw new IllegalArgumentException(
-                        "consumed " + n + " bytes but only " + unreturned + " are outstanding on stream " + id);
+            if (unreturnedFrames == 0 || n > unreturnedBytes) {
+                throw new IllegalArgumentException("consumed " + n + " bytes but " + unreturnedFrames
+                        + " frames of " + unreturnedBytes + " bytes are outstanding on stream " + id);
             }
-            unreturned -= n;
+            unreturnedFrames--;
+            unreturnedBytes -= n;
         } finally {
             lock.unlock();
         }
         try {
-            sendIfOpen(new Frame(FrameType.WINDOW, id, new Messages.Window(n).encode()));
+            sendIfOpen(new Frame(FrameType.WINDOW, id, new Messages.Window(n + Frame.FRAME_OVERHEAD).encode()));
         } catch (IOException e) {
             markClosed(e);
         }
@@ -380,14 +383,17 @@ public final class AcornStream {
         ProtocolException overflow = null;
         lock.lock();
         try {
-            if (closed) {
+            // An empty frame holds nothing, so it is dropped and costs no window.
+            if (closed || payload.length == 0) {
                 return;
             }
-            if (payload.length > Frame.INITIAL_WINDOW - unreturned) {
+            int left = Frame.INITIAL_WINDOW - unreturnedBytes - unreturnedFrames * Frame.FRAME_OVERHEAD;
+            if (payload.length + Frame.FRAME_OVERHEAD > left) {
                 overflow = new ProtocolException("window_exceeded",
-                        payload.length + " bytes with only " + (Frame.INITIAL_WINDOW - unreturned) + " of window left");
+                        payload.length + " bytes with only " + left + " of window left");
             } else {
-                unreturned += payload.length;
+                unreturnedBytes += payload.length;
+                unreturnedFrames++;
             }
         } finally {
             lock.unlock();
@@ -395,10 +401,6 @@ public final class AcornStream {
         if (overflow != null) {
             // Overran the window it was granted: reset just this stream.
             reset(Messages.CODE_UNSUPPORTED, overflow);
-            return;
-        }
-        // An empty frame costs no window, so queueing it would let a queue grow without bound.
-        if (payload.length == 0) {
             return;
         }
         enqueue(new Data(Arrays.copyOf(payload, payload.length), stderr));

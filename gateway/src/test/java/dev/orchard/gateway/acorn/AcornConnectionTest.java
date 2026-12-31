@@ -29,6 +29,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AcornConnectionTest {
 
+    /** The per-frame charge both sides of the protocol agree on; the agent pins the same number. */
+    private static final int OVERHEAD = 64;
+
     /** Records every frame the gateway writes. */
     static final class FakeTransport implements AcornConnection.Transport {
         final List<byte[]> sent = new CopyOnWriteArrayList<>();
@@ -167,7 +170,7 @@ class AcornConnectionTest {
         assertThat(closeWrite).isTrue();
         // Both payloads were consumed, so both budgets came back as WINDOW frames.
         assertThat(transport.framesOf(FrameType.WINDOW)).extracting(f -> ((Messages.Window) Messages.decode(f.type(), f.payload())).budget())
-                .containsExactly(3L, 4L);
+                .containsExactly(3L + OVERHEAD, 4L + OVERHEAD);
     }
 
     @Test
@@ -224,11 +227,12 @@ class AcornConnectionTest {
         stalled.onData((bytes, stderr) -> stalledChunks.add(bytes.length));
         stalled.onError(stalledError::set);
 
-        byte[] chunk = new byte[32 << 10];
-        for (int i = 0; i < Frame.INITIAL_WINDOW / chunk.length; i++) {
+        // Eight chunks whose charges add up to exactly the window.
+        byte[] chunk = new byte[(32 << 10) - OVERHEAD];
+        for (int i = 0; i < 8; i++) {
             agentSends(new Frame(FrameType.DATA, 1, chunk));
         }
-        assertThat(stalledChunks).hasSize(Frame.INITIAL_WINDOW / chunk.length);
+        assertThat(stalledChunks).hasSize(8);
         assertThat(stalled.isClosed()).isFalse();
         // No budget came back for stream 1: the agent must stop there.
         assertThat(transport.framesOf(FrameType.WINDOW)).noneMatch(f -> f.streamId() == 1);
@@ -256,6 +260,35 @@ class AcornConnectionTest {
     }
 
     @Test
+    void frameOverheadMatchesTheAgents() {
+        assertThat(Frame.FRAME_OVERHEAD).isEqualTo(OVERHEAD);
+    }
+
+    @Test
+    void oneByteFramesToAPausedConsumerStallAtTheWindow() throws Exception {
+        newConnection();
+        handshake();
+        AcornStream stream = accepted(1);
+        List<Integer> delivered = new CopyOnWriteArrayList<>();
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        stream.onData((bytes, stderr) -> delivered.add(bytes.length));
+        stream.onError(error::set);
+
+        int fit = Frame.INITIAL_WINDOW / (1 + OVERHEAD);
+        for (int i = 0; i < fit; i++) {
+            agentSends(new Frame(FrameType.DATA, 1, new byte[1]));
+        }
+        assertThat(delivered).hasSize(fit);
+        assertThat(stream.isClosed()).isFalse();
+
+        agentSends(new Frame(FrameType.DATA, 1, new byte[1]));
+
+        assertThat(stream.isClosed()).isTrue();
+        assertThat(error.get()).hasMessageContaining("of window left");
+        assertThat(delivered).hasSize(fit);
+    }
+
+    @Test
     void sendWaitsForAgentWindow_thenSendsInBudget() throws Exception {
         newConnection();
         handshake();
@@ -264,7 +297,7 @@ class AcornConnectionTest {
         AcornStream stream = future.get(5, TimeUnit.SECONDS);
 
         // The initial window is spent by a first send; the second must block until a WINDOW arrives.
-        stream.send(new byte[Frame.INITIAL_WINDOW]);
+        stream.send(new byte[Frame.INITIAL_WINDOW - OVERHEAD]);
         AtomicBoolean secondDone = new AtomicBoolean();
         Thread sender = Thread.ofVirtual().start(() -> {
             try {
@@ -277,11 +310,16 @@ class AcornConnectionTest {
         Thread.sleep(200);
         assertThat(secondDone).isFalse();
 
+        // Budget for a frame's overhead alone carries no byte.
+        agentSends(new Frame(FrameType.WINDOW, 1, new Messages.Window(OVERHEAD).encode()));
+        Thread.sleep(100);
+        assertThat(secondDone).isFalse();
+
         agentSends(new Frame(FrameType.WINDOW, 1, new Messages.Window(10).encode()));
         sender.join(5000);
         assertThat(secondDone).isTrue();
         assertThat(transport.framesOf(FrameType.DATA)).extracting(f -> f.payload().length)
-                .containsExactly(Frame.INITIAL_WINDOW, 4);
+                .containsExactly(Frame.INITIAL_WINDOW - OVERHEAD, 4);
     }
 
     @Test
@@ -456,7 +494,9 @@ class AcornConnectionTest {
             AcornStream stream = accepted(id);
             stream.onData((bytes, stderr) -> {
             });
-            agentSends(new Frame(FrameType.DATA, id, new byte[64]));
+            for (int n = 0; n < 64; n++) {
+                agentSends(new Frame(FrameType.DATA, id, new byte[1]));
+            }
             Thread consumer = Thread.ofPlatform().start(() -> {
                 for (int n = 0; n < 64; n++) {
                     stream.consumed(1);
