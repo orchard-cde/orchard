@@ -240,6 +240,7 @@ class AcornServiceTest {
             done
             shift
             PATH=%s:$PATH
+            umask 022
             if [ -n "$detach" ]; then "$@" </dev/null >/dev/null 2>&1 & exit 0; fi
             exec "$@"
             """.formatted(bin));
@@ -311,10 +312,53 @@ class AcornServiceTest {
             assertThat(Files.getPosixFilePermissions(dir))
                 .isEqualTo(PosixFilePermissions.fromString("rwx------"));
         } finally {
-            Path pid = dir.resolve("daemon.pid");
-            if (Files.exists(pid)) {
-                ProcessHandle.of(Long.parseLong(Files.readString(pid).trim())).ifPresent(ProcessHandle::destroy);
+            stopDaemon(dir);
+        }
+    }
+
+    @Test
+    void start_restrictsTheUmaskOnlyForAcornsOwnFiles() {
+        EngineContainerPlot plot = enginePlot();
+        stubEngineTarget(plot);
+
+        service.start(provider, groveWith(plot), ripeFruit());
+
+        assertThat(runner.commands()).filteredOn(c -> c.contains("config.json") && c.contains("mv -f"))
+            .singleElement().asString()
+            .containsSubsequence("umask 077;", "cat > ", "chmod 0600");
+
+        // Only the sub-shell creating the pid and log files is restricted, not the daemon.
+        assertThat(runner.commands()).filteredOn(c -> c.contains("'exec' '-d'"))
+            .singleElement().asString()
+            .containsSubsequence("(umask 077; echo $$ > ", "daemon.pid", ": > ", "daemon.log", "); exec ", "daemon --config")
+            .containsOnlyOnce("umask");
+    }
+
+    @Test
+    void start_inARealShell_doesNotHandItsUmaskToTheDaemon(@TempDir Path root) throws Exception {
+        EngineContainerPlot plot = enginePlot();
+        ExecTarget target = localShellTarget(plot, root);
+        when(provider.execTarget(plot)).thenReturn(target);
+        Path dir = root.resolve("home/.orchard-acorn");
+
+        try {
+            serviceWithBinary("#!/bin/sh\numask > \"$0.umask\"\nwhile :; do sleep 1; done\n")
+                .start(provider, groveWith(plot), ripeFruit());
+
+            assertThat(Files.readString(dir.resolve("orchard-acorn.umask")).trim()).isEqualTo("0022");
+            for (String own : List.of("config.json", "daemon.log", "daemon.pid")) {
+                assertThat(Files.getPosixFilePermissions(dir.resolve(own))).as(own)
+                    .isEqualTo(PosixFilePermissions.fromString("rw-------"));
             }
+        } finally {
+            stopDaemon(dir);
+        }
+    }
+
+    private static void stopDaemon(Path dir) throws IOException {
+        Path pid = dir.resolve("daemon.pid");
+        if (Files.exists(pid)) {
+            ProcessHandle.of(Long.parseLong(Files.readString(pid).trim())).ifPresent(ProcessHandle::destroy);
         }
     }
 

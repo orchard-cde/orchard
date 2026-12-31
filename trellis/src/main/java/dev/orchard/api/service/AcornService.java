@@ -127,8 +127,11 @@ public final class AcornService {
             String startCommand = target.containerExec(containerId)
                 .detach(true)
                 .user(user)
-                .shell("umask 077; echo $$ > " + pidFile + "; exec " + ShellQuote.quote(binaryPath)
-                    + " daemon --config " + ShellQuote.quote(configPath) + " > " + logFile + " 2>&1")
+                // Every SSH session in the grove inherits the daemon's umask, so only the
+                // sub-shell creating the pid and log files is restricted.
+                .shell("(umask 077; echo $$ > " + pidFile + "; : > " + logFile + "); exec "
+                    + ShellQuote.quote(binaryPath) + " daemon --config " + ShellQuote.quote(configPath)
+                    + " > " + logFile + " 2>&1")
                 .commandLine();
             target.runner().execute(startCommand, TIMEOUT_SECONDS);
             requireAlive(target, containerId, user, grove.id(), pidFile, logFile);
