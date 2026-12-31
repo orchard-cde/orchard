@@ -34,7 +34,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * SSH EOF (output after that is still delivered); agent output becomes stdout/stderr; the
  * {@code EXIT} status becomes the channel's exit status once the agent has sent
  * {@code CLOSE} and every byte before it has been written to the client. Window changes and signals are forwarded as {@code WINCH} and
- * {@code SIGNAL} frames.
+ * {@code SIGNAL} frames. An exec channel with a pty-req runs its command on a PTY
+ * ({@code OPEN_SHELL}), where stderr arrives merged into stdout.
  *
  * <p>Agent output is handed to a writer thread through a queue, and stream budget is returned
  * ({@code consumed}) only after the SSH client has taken the bytes. A client that stops reading
@@ -303,14 +304,24 @@ public class AcornCommand extends AbstractCommandSupport {
         String userHint = container.user() == null ? "" : container.user();
         return switch (mode) {
             case SUBSYSTEM -> new Messages.OpenSftp();
-            case EXEC -> new Messages.OpenExec(command == null ? "" : command, envVars, cwd);
-            case SHELL -> {
-                String term = env == null ? "" : envVars.getOrDefault(Environment.ENV_TERM, "");
-                long cols = env == null ? 80 : envSize(env, Environment.ENV_COLUMNS, 80);
-                long rows = env == null ? 24 : envSize(env, Environment.ENV_LINES, 24);
-                yield new Messages.OpenShell(cols, rows, term, envVars, cwd, userHint, encodePtyModes(env), "");
+            case EXEC -> {
+                String line = command == null ? "" : command;
+                // MINA records a pty-req as the TERM variable. An empty command stays an exec:
+                // OPEN_SHELL would read it as a request for the login shell.
+                yield envVars.containsKey(Environment.ENV_TERM) && !line.isEmpty()
+                    ? openShell(env, envVars, cwd, userHint, line)
+                    : new Messages.OpenExec(line, envVars, cwd);
             }
+            case SHELL -> openShell(env, envVars, cwd, userHint, "");
         };
+    }
+
+    private static Messages.OpenShell openShell(Environment env, Map<String, String> envVars, String cwd,
+                                                String userHint, String command) {
+        String term = envVars.getOrDefault(Environment.ENV_TERM, "");
+        long cols = env == null ? 80 : envSize(env, Environment.ENV_COLUMNS, 80);
+        long rows = env == null ? 24 : envSize(env, Environment.ENV_LINES, 24);
+        return new Messages.OpenShell(cols, rows, term, envVars, cwd, userHint, encodePtyModes(env), command);
     }
 
     /** SSH pty-mode encoding: {@code (mode code byte, u32 value)*} terminated by a zero byte. */

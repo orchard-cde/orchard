@@ -355,6 +355,43 @@ class AcornCommandTest {
     }
 
     @Test
+    void execWithAPty_sendsOpenShellWithTheCommand() throws Exception {
+        FakeAgent agent = new FakeAgent();
+        FakeEnvironment env = new FakeEnvironment();
+        env.env.put(Environment.ENV_TERM, "xterm");
+        env.env.put(Environment.ENV_COLUMNS, "100");
+        env.env.put(Environment.ENV_LINES, "40");
+        AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.EXEC, "tty");
+        Run run = start(command, blockingStdin(), env);
+
+        Frame open = agent.awaitOpen();
+        assertThat(open.type()).isEqualTo(FrameType.OPEN_SHELL);
+        assertThat((Messages.OpenShell) Messages.decode(open.type(), open.payload())).satisfies(o -> {
+            assertThat(o.command()).isEqualTo("tty");
+            assertThat(o.term()).isEqualTo("xterm");
+            assertThat(o.cols()).isEqualTo(100);
+            assertThat(o.rows()).isEqualTo(40);
+            assertThat(o.cwd()).isEqualTo("/workspaces/app");
+        });
+        agent.acceptOpen(open.streamId());
+        agent.complete(open.streamId(), 3);
+
+        assertThat(run.awaitExit()).isEqualTo(3);
+    }
+
+    @Test
+    void anEmptyExecCommandWithAPty_doesNotBecomeALoginShell() throws Exception {
+        FakeAgent agent = new FakeAgent();
+        FakeEnvironment env = new FakeEnvironment();
+        env.env.put(Environment.ENV_TERM, "xterm");
+        AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.EXEC, "");
+        start(command, blockingStdin(), env);
+
+        assertThat(agent.awaitOpen().type()).isEqualTo(FrameType.OPEN_EXEC);
+        command.destroy(mock(ChannelSession.class));
+    }
+
+    @Test
     void sftpSubsystem_isAccepted() throws Exception {
         FakeAgent agent = new FakeAgent();
         AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.SUBSYSTEM, "sftp");
