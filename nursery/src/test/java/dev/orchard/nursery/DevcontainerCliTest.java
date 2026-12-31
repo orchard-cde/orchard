@@ -416,6 +416,8 @@ class DevcontainerCliTest {
         private final String config;
         String composeConfig = "{\"services\":{\"app\":{}}}";
 
+        boolean tempDirectoryWorks = true;
+
         ConfigRunner(String config) { this.config = config; }
 
         @Override
@@ -425,7 +427,7 @@ class DevcontainerCliTest {
         public String execute(String c, long timeoutSeconds) {
             calls.add(c);
             if (c.startsWith("mktemp")) {
-                return "/tmp/orchard-x\n";
+                return tempDirectoryWorks ? "/tmp/orchard-x\n" : "";
             }
             return c.contains(" config --format json") ? composeConfig : "";
         }
@@ -439,7 +441,7 @@ class DevcontainerCliTest {
 
         @Override
         public java.util.Optional<String> readFile(String p) {
-            return p.endsWith("/.devcontainer/devcontainer.json")
+            return config != null && p.endsWith("/.devcontainer/devcontainer.json")
                 ? java.util.Optional.of(config) : java.util.Optional.empty();
         }
 
@@ -570,6 +572,51 @@ class DevcontainerCliTest {
         up(runner, ContainerRuntime.DOCKER, true);
 
         assertThat(runner.written.get("cat > '/tmp/orchard-x/compose.yml'")).startsWith("{\"services\":{\"db\":");
+    }
+
+    private static void assertRefusedForTheGatewayAlias(ConfigRunner runner) {
+        assertThatThrownBy(() -> up(runner, ContainerRuntime.DOCKER, true))
+            .isInstanceOf(DevcontainerCli.DevcontainerCliException.class)
+            .hasMessageContaining("host.docker.internal:host-gateway");
+        assertThat(runner.calls).noneMatch(c -> c.startsWith("devcontainer up"));
+    }
+
+    @Test
+    void up_withGatewayAlias_andNoTempDirectory_fails() {
+        var runner = new ConfigRunner(IMAGE_CONFIG);
+        runner.tempDirectoryWorks = false;
+
+        assertRefusedForTheGatewayAlias(runner);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{not json",
+        "[]",
+        "{\"image\": \"ubuntu\", \"runArgs\": \"--init\"}",
+        "{\"dockerComposeFile\": \"compose.yml\"}",
+        "{\"dockerComposeFile\": [], \"service\": \"app\"}"})
+    void up_withGatewayAlias_andAConfigItCannotMerge_fails(String config) {
+        var runner = new ConfigRunner(config);
+
+        assertRefusedForTheGatewayAlias(runner);
+    }
+
+    @Test
+    void up_withGatewayAlias_andNoReadableConfig_fails() {
+        assertRefusedForTheGatewayAlias(new ConfigRunner(null));
+    }
+
+    @Test
+    void up_compose_joiningAContainerOutsideTheProject_leavesTheAliasOut() throws Exception {
+        var runner = new ConfigRunner("""
+            {"dockerComposeFile": "compose.yml", "service": "app"}
+            """);
+        runner.composeConfig = "{\"services\":{\"app\":{\"network_mode\":\"container:db\"}}}";
+
+        up(runner, ContainerRuntime.DOCKER, true);
+
+        assertThat(runner.upCommand()).doesNotContain("--override-config");
     }
 
     @Test

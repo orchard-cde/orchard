@@ -4,10 +4,13 @@ import dev.orchard.api.dto.CreateGroveRequest;
 import dev.orchard.api.event.GroveStateChangedEvent;
 import dev.orchard.core.model.*;
 import dev.orchard.harvest.PlotSerializer;
+import dev.orchard.nursery.DevcontainerCli;
 import dev.orchard.nursery.DevcontainerCliConfig;
+import dev.orchard.nursery.FruitGrower;
 import dev.orchard.nursery.GroveProvider;
 import dev.orchard.nursery.ProviderInstanceRegistry;
 import dev.orchard.vine.CommandRunner;
+import dev.orchard.vine.ExecTarget;
 import dev.orchard.vine.LocalCommandRunner;
 import dev.orchard.vine.Vine;
 import dev.orchard.roots.entity.FruitEntity;
@@ -26,12 +29,16 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.IOException;
+import java.util.function.Consumer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -48,7 +55,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class GroveServiceTest {
 
     @Mock private GroveRepository groveRepository;
@@ -500,6 +507,92 @@ class GroveServiceTest {
             mock(CommandRunner.class));
 
         assertThat(lastSavedGrove().getState()).isEqualTo(GroveState.BLIGHTED);
+    }
+
+    /** A grove host holding one devcontainer.json; {@code tempDirectory} null means none can be made. */
+    private static CommandRunner devcontainerHost(String devcontainerJson, String tempDirectory) {
+        return new CommandRunner() {
+            @Override
+            public String execute(String c) throws IOException {
+                if (c.startsWith("mktemp")) {
+                    if (tempDirectory == null) {
+                        throw new IOException("mktemp: Read-only file system");
+                    }
+                    return tempDirectory;
+                }
+                if (c.contains("rev-parse")) {
+                    return "abc123";
+                }
+                return c.startsWith("test -f") ? "yes" : "";
+            }
+
+            @Override
+            public String execute(String c, long timeoutSeconds) throws IOException {
+                return execute(c);
+            }
+
+            @Override
+            public String execute(String c, byte[] stdin, long timeoutSeconds) {
+                return "";
+            }
+
+            @Override
+            public Optional<String> readFile(String p) {
+                return p.endsWith("/.devcontainer/devcontainer.json")
+                    ? Optional.of(devcontainerJson) : Optional.empty();
+            }
+
+            @Override
+            public void executeStreaming(String c, Consumer<String> consumer, long timeoutSeconds) {
+                consumer.accept("{\"outcome\":\"success\",\"containerId\":\"abc123\"}");
+            }
+        };
+    }
+
+    /** Plants through the real devcontainer path, with the target the plot's provider would build. */
+    private GroveState plantThroughDevcontainerCli(ContainerRuntime runtime, boolean acornEnabled,
+                                                   String devcontainerJson, String tempDirectory) {
+        CommandRunner host = devcontainerHost(devcontainerJson, tempDirectory);
+        var grower = new FruitGrower(new DevcontainerCli(new DevcontainerCliConfig("0.87.0", 0, 0)), true, null);
+        when(ownerProvider.host(any())).thenReturn(host);
+        when(ownerProvider.workspacePath(any())).thenReturn("/h/ws");
+        when(ownerProvider.plantSubstrate(any())).thenAnswer(inv ->
+            CompletableFuture.completedFuture(((Plot) inv.getArgument(0)).withState(PlotState.ROOTED)));
+        when(ownerProvider.growFruit(any(), any())).thenAnswer(inv -> grower.grow(
+            new ExecTarget(host, "/h/ws", ((Plot) inv.getArgument(0)).id(), runtime, acornEnabled),
+            inv.getArgument(1)));
+        lenient().when(sshPublicKeyService.listForCultivator(any())).thenReturn(List.of());
+
+        groveService.provisionGrove(Grove.plant(UUID.randomUUID(), "test", "https://github.com/user/repo", "main")
+            .withPlot(containerPlot()), SeedSpec.AUTO);
+        return lastSavedGrove().getState();
+    }
+
+    @Test
+    void provision_dockerGatewayAliasNotAdded_blightsTheGrove(CapturedOutput output) {
+        assertThat(plantThroughDevcontainerCli(ContainerRuntime.DOCKER, true, "{\"image\": \"ubuntu\"}", null))
+            .isEqualTo(GroveState.BLIGHTED);
+        assertThat(output.getAll()).contains("host.docker.internal:host-gateway");
+        verifyNoInteractions(acornService);
+    }
+
+    @Test
+    void provision_podmanNeedsNoGatewayAlias_isNotBlighted() {
+        assertThat(plantThroughDevcontainerCli(ContainerRuntime.PODMAN, true, "{\"image\": \"ubuntu\"}", null))
+            .isEqualTo(GroveState.FLOURISHING);
+    }
+
+    @Test
+    void provision_acornDisabled_isNotBlighted() {
+        assertThat(plantThroughDevcontainerCli(ContainerRuntime.DOCKER, false, "{\"image\": \"ubuntu\"}", null))
+            .isEqualTo(GroveState.FLOURISHING);
+    }
+
+    @Test
+    void provision_joiningAContainersNetwork_leavesTheAliasOutWithoutBlighting() {
+        assertThat(plantThroughDevcontainerCli(ContainerRuntime.DOCKER, true,
+            "{\"image\": \"ubuntu\", \"runArgs\": [\"--network=container:db\"]}", "/tmp/orchard-x"))
+            .isEqualTo(GroveState.FLOURISHING);
     }
 
     @Test

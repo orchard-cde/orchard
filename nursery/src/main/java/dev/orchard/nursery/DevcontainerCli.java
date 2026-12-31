@@ -60,7 +60,8 @@ public class DevcontainerCli {
      * are derived by the caller (FruitGrower).
      *
      * @return the parsed {@link DevcontainerCliResult} (outcome=success line).
-     * @throws DevcontainerCliException on outcome=error or a missing outcome line.
+     * @throws DevcontainerCliException on outcome=error, a missing outcome line, or a gateway host
+     *                                  alias that is needed and could not be added.
      */
     public DevcontainerCliResult up(ExecTarget target, UUID fruitId, String containerName,
                                     Consumer<String> rawLineConsumer)
@@ -125,8 +126,12 @@ public class DevcontainerCli {
      * gets it through {@code runArgs}; a compose config, which ignores {@code runArgs}, through one
      * more compose file setting {@code extra_hosts}.
      *
-     * <p>Any failure (no config found, unparseable JSONC, unwritable temp directory) logs and
-     * returns empty, so provisioning proceeds as it would without acorn.
+     * <p>Empty when no alias is needed, or when the container joins another container's network,
+     * where docker refuses one. A grove that needs the alias and lacks it cannot reach the gateway,
+     * so every other way of not adding it throws.
+     *
+     * @throws DevcontainerCliException if no config is readable, it cannot be merged, or the
+     *                                  override cannot be written
      */
     private Optional<Override> gatewayHostOverride(ExecTarget target) throws InterruptedException {
         if (!addsGatewayAlias(target)) {
@@ -140,7 +145,13 @@ public class DevcontainerCli {
                 return writeOverride(target.runner(), candidate, content.get());
             }
         }
-        return Optional.empty();
+        throw gatewayAliasNotAdded(workspace, "it has no readable devcontainer.json");
+    }
+
+    private static DevcontainerCliException gatewayAliasNotAdded(String where, String reason) {
+        return new DevcontainerCliException(new CliError("gateway host alias not added",
+            "Could not add the gateway host alias " + GATEWAY_HOST_ENTRY + " to " + where + ": " + reason,
+            null, null, null, null));
     }
 
     private Optional<Override> writeOverride(CommandRunner runner, String original, String content)
@@ -164,9 +175,10 @@ public class DevcontainerCli {
             write(runner, path, mapper.writeValueAsBytes(root));
             written = true;
             return Optional.of(new Override(directory, path));
+        } catch (DevcontainerCliException e) {
+            throw e;
         } catch (IOException | RuntimeException e) {
-            log.warn("Could not add the gateway host alias to {}: {}", original, e.getMessage());
-            return Optional.empty();
+            throw gatewayAliasNotAdded(original, e.getMessage());
         } finally {
             if (!written && directory != null && !directory.isEmpty()) {
                 remove(runner, directory);
@@ -177,8 +189,7 @@ public class DevcontainerCli {
     private boolean addRunArgs(String original, ObjectNode root) {
         var existing = root.get("runArgs");
         if (existing != null && !(existing instanceof ArrayNode)) {
-            log.warn("devcontainer.json at {} has a non-array runArgs; not adding the gateway host", original);
-            return false;
+            throw gatewayAliasNotAdded(original, "runArgs is not an array");
         }
         ArrayNode runArgs = existing == null ? root.putArray("runArgs") : (ArrayNode) existing;
         if (joinsContainerNetwork(runArgs)) {
@@ -222,8 +233,7 @@ public class DevcontainerCli {
         }
         var service = root.get("service");
         if (files.isEmpty() || service == null || !service.isString()) {
-            log.warn("devcontainer.json at {} names no compose file and service; not adding the gateway host", original);
-            return false;
+            throw gatewayAliasNotAdded(original, "it names no compose file and service");
         }
         String owner = networkOwner(runner, original, files, service.stringValue());
         if (owner == null) {
