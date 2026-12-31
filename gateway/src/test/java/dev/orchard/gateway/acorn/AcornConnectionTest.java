@@ -109,6 +109,8 @@ class AcornConnectionTest {
         agentSends(new Frame(FrameType.DATA, 1, "x".getBytes(StandardCharsets.UTF_8)));
 
         assertThat(connection.isClosed()).isTrue();
+        // The writer thread sends what is queued and then closes the transport; wait for it.
+        connection.flush();
         assertThat(transport.closed).isTrue();
         assertThat(transport.framesOf(FrameType.ERROR)).singleElement().satisfies(f -> {
             Messages.SessionError error = (Messages.SessionError) Messages.decode(f.type(), f.payload());
