@@ -78,7 +78,7 @@ if ! "$engine" exec "$cluster-control-plane" \
     # The provider's default image. The node keeps the retagged copy because Kubernetes pulls a tag other
     # than 'latest' only when the node lacks it; a 'latest' or untagged default would replace it.
     buildkit=docker.io/$(sed -n 's/.*DEFAULT_BUILDKIT_IMAGE = "\(.*\)";.*/\1/p' \
-        "$root/nursery/src/main/java/dev/orchard/nursery/kubernetes/KubernetesConfig.java")
+        "$root/nursery/src/main/java/org/orchard/nursery/kubernetes/KubernetesConfig.java")
     cat >"$work/Containerfile" <<EOF
 FROM $buildkit
 USER 0

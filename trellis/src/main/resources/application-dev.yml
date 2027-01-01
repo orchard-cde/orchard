@@ -6,4 +6,4 @@ spring:
 
 logging:
   level:
-    dev.orchard: TRACE
+    org.orchard: TRACE

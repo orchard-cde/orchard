@@ -1,0 +1,42 @@
+package org.orchard.api.controller;
+
+import org.orchard.api.dto.CultivatorResponse;
+import org.orchard.api.service.CultivatorService;
+import org.orchard.core.model.Cultivator;
+import org.orchard.trellis.security.CurrentCultivator;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * REST controller for cultivator (user) operations.
+ * Provides the /api/me endpoint for retrieving the currently authenticated cultivator.
+ */
+@RestController
+@RequestMapping("/api")
+public class CultivatorController {
+
+    private final CultivatorService cultivatorService;
+
+    public CultivatorController(CultivatorService cultivatorService) {
+        this.cultivatorService = cultivatorService;
+    }
+
+    /**
+     * Returns the currently authenticated cultivator's profile.
+     * The cultivator ID is resolved from the auth filter's request attribute.
+     */
+    @GetMapping("/me")
+    public ResponseEntity<CultivatorResponse> getCurrentCultivator(
+            @CurrentCultivator UUID cultivatorId) {
+
+        Optional<Cultivator> cultivator = cultivatorService.findById(cultivatorId);
+        return cultivator
+            .map(c -> ResponseEntity.ok(CultivatorResponse.fromModel(c)))
+            .orElse(ResponseEntity.notFound().build());
+    }
+}

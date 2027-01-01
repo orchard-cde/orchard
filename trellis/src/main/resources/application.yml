@@ -83,7 +83,7 @@ orchard:
 
 logging:
   level:
-    dev.orchard: DEBUG
+    org.orchard: DEBUG
     org.springframework: INFO
     org.hibernate.SQL: WARN
 

@@ -53,7 +53,7 @@ orchard/
 ```
 
 There is no `api/` module. Its controllers, services, and DTOs live under
-`trellis/src/main/java/dev/orchard/api/` — the package name survived the module merge, so the
+`trellis/src/main/java/org/orchard/api/` — the package name survived the module merge, so the
 path looks like two modules but is one. `integration-tests/` also exists, holding the e2e
 `src/integrationTest` source set; note that `./gradlew build` does NOT compile it.
 
