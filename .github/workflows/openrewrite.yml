@@ -66,6 +66,6 @@ jobs:
             Automated changes from the OpenRewrite weekly recipe run.
 
             Recipes applied:
-            - `dev.orchard.BestPractices`
+            - `org.orchard.BestPractices`
           branch: openrewrite/auto
           delete-branch: true
