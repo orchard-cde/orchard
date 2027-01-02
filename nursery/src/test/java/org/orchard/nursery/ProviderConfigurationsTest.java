@@ -10,8 +10,10 @@ import org.orchard.nursery.qemu.QemuConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Map;
@@ -20,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ProviderConfigurationsTest {
+
 
     @ParameterizedTest
     @EnumSource(ProviderType.class)
@@ -154,6 +157,17 @@ class ProviderConfigurationsTest {
             .isInstanceOf(ProviderConfigurationException.class)
             .hasMessageContaining("machineTypeMapping.2")
             .hasMessageContaining("diskGb");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"woodshedUrl", "woodshedRegistries"})
+    void bind_qemu_woodshedIsNotAProviderSetting(String key) {
+        Map<String, Object> map = new LinkedHashMap<>(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()));
+        map.put(key, "quay.io");
+
+        assertThatThrownBy(() -> ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, map))
+            .isInstanceOf(ProviderConfigurationException.class)
+            .hasMessageContaining(key);
     }
 
     @Test

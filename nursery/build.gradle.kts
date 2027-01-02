@@ -28,6 +28,7 @@ dependencies {
     implementation("tools.jackson.core:jackson-databind")
     runtimeOnly("software.amazon.awssdk:sts") // for default credential chain (web-identity tokens)
 
+    testImplementation("org.yaml:snakeyaml")
     testImplementation(testFixtures(project(":vine")))
     testRuntimeOnly("org.slf4j:slf4j-simple")
 

@@ -115,7 +115,7 @@ Limitations:
 
 ## Providers
 
-A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured; nothing reads provider settings from `application.yml`. You create, change, and remove them with `trowel provider` while the server runs.
+A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured. You create, change, and remove them with `trowel provider` while the server runs.
 
 On first start with no instances, the server seeds two from platform defaults: `qemu-local` (type `qemu-local`, the default) and `container` (type `container`). The default is the instance `trowel grove plant` uses without `--provider`; exactly one instance is the default at a time. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance.
 

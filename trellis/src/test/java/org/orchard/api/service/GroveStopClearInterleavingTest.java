@@ -16,6 +16,7 @@ import org.orchard.core.model.ProviderInstance;
 import org.orchard.nursery.DevcontainerCliConfig;
 import org.orchard.nursery.FruitGrower;
 import org.orchard.nursery.ProviderFactory;
+import org.orchard.nursery.woodshed.WoodshedSettings;
 import org.orchard.nursery.ProviderInstanceRegistry;
 import org.orchard.roots.entity.FruitEntity;
 import org.orchard.roots.entity.GroveEntity;
@@ -85,7 +86,7 @@ class GroveStopClearInterleavingTest {
         @Primary
         ProviderFactory gateProviderFactory(GateProvider gate, FruitGrower fruitGrower,
                                             DevcontainerCliConfig devcontainerCliConfig) {
-            return new ProviderFactory(fruitGrower, devcontainerCliConfig) {
+            return new ProviderFactory(fruitGrower, devcontainerCliConfig, new WoodshedSettings(null, null, null, null)) {
                 @Override
                 public GroveProvider build(ProviderInstance instance) {
                     return instance.id().equals(PROVIDER_ID) ? gate : super.build(instance);

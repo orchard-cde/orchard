@@ -6,6 +6,7 @@ import org.orchard.trowel.Trowel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
@@ -13,6 +14,7 @@ import java.io.IOException;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
@@ -39,6 +41,11 @@ class ProviderCommandTest {
     private static final String BAD_REQUEST =
         "{\"status\":400,\"error\":\"Bad Request\",\"message\":\"container config: workspaceRoot is not writable\"}";
 
+    @TempDir
+    Path tempDir;
+
+    private String originalHome;
+
     private HttpServer server;
     private final AtomicReference<String> body = new AtomicReference<>();
     private final List<String> requests = new CopyOnWriteArrayList<>();
@@ -51,6 +58,8 @@ class ProviderCommandTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempDir.toString());
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext(BASE, exchange -> {
             String m = exchange.getRequestMethod();
@@ -88,6 +97,7 @@ class ProviderCommandTest {
 
     @AfterEach
     void tearDown() {
+        System.setProperty("user.home", originalHome);
         System.setOut(origOut);
         System.setErr(origErr);
         server.stop(0);

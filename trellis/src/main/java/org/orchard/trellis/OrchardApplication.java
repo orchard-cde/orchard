@@ -1,6 +1,7 @@
 package org.orchard.trellis;
 
 import org.orchard.nursery.DevcontainerCliConfig;
+import org.orchard.nursery.woodshed.WoodshedSettings;
 import org.orchard.trellis.config.GatewayAddress;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -14,7 +15,7 @@ import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
     "org.orchard.roots",
     "org.orchard.greenhouse"
 })
-@EnableConfigurationProperties({DevcontainerCliConfig.class, GatewayAddress.class})
+@EnableConfigurationProperties({DevcontainerCliConfig.class, GatewayAddress.class, WoodshedSettings.class})
 @EntityScan("org.orchard.roots.entity")
 @EnableJpaRepositories("org.orchard.roots.repository")
 public class OrchardApplication {

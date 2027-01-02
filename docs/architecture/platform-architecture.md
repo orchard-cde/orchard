@@ -19,6 +19,8 @@ graph TD
     trowel[trowel - CLI]
     fence[fence - auth subsystem]
     gateway[gateway - SSH jumphost]
+    woodshed[woodshed - pull-through image cache]
+    grove[grove]
     canopy[canopy - web UI<br/>separate repo: orchard-cde/orchard-ui]
 
     trellis --> core
@@ -50,11 +52,12 @@ graph TD
     trowel -. "HTTP REST" .-> trellis
     gateway -. "HTTP" .-> trellis
     gateway -. "HTTP" .-> fence
+    grove -. "HTTP image pulls, when configured" .-> woodshed
 ```
 
-**Key**: Solid arrows are compile-time module dependencies. Dashed arrows are runtime network communication. `api/` is not a separate module — its controllers/services/DTOs live at `trellis/src/main/java/org/orchard/api/`. `fence` and `gateway` are standalone Spring Boot apps with no compile-time dependency from `trellis`; `gateway` reaches both over HTTP at runtime. Canopy is a separate Next.js application in the [`orchard-cde/orchard-ui`](https://github.com/orchard-cde/orchard-ui) repository.
+**Key**: Solid arrows are compile-time module dependencies. Dashed arrows are runtime network communication. `api/` is not a separate module — its controllers/services/DTOs live at `trellis/src/main/java/org/orchard/api/`. `fence`, `gateway` and `woodshed` are standalone Spring Boot apps with no compile-time dependency from `trellis`; `gateway` reaches `trellis` and `fence` over HTTP at runtime, and groves pull images through `woodshed` when the server (`orchard.woodshed.url`) points at it (see [Woodshed](../usage/woodshed.md)). Canopy is a separate Next.js application in the [`orchard-cde/orchard-ui`](https://github.com/orchard-cde/orchard-ui) repository.
 
-**Packaging**: Trellis ships as a Spring Boot jar (`orchard-server-<version>.jar`, built by `:trellis:bootJar`, run with Java 25), as do `fence` and `gateway`. Trowel ships as a native binary (`:trowel:nativeCompile`) and as a fat jar.
+**Packaging**: Trellis ships as a Spring Boot jar (`orchard-server-<version>.jar`, built by `:trellis:bootJar`, run with Java 25), as do `fence`, `gateway` and `woodshed` (`woodshed-<version>.jar`; it is also published as a container image). Trowel ships as a native binary (`:trowel:nativeCompile`) and as a fat jar.
 
 ---
 

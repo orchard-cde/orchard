@@ -29,7 +29,9 @@ public class CloudInitTemplateBenchmark {
         vars = Map.of(
             "ssh_authorized_keys_block",
             "    ssh_authorized_keys:\n      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBench bench@orchard\n",
-            "cli_version", "0.80.0");
+            "cli_version", "0.80.0",
+            "woodshed_write_files", "",
+            "woodshed_boot_check", "");
     }
 
     @Benchmark

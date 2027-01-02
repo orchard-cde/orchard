@@ -1,8 +1,10 @@
 package org.orchard.nursery.qemu;
 
+import org.orchard.nursery.woodshed.WoodshedSettings;
 import org.orchard.core.model.VmPlot;
 import org.orchard.nursery.CloudInitTemplate;
 import org.orchard.nursery.DevcontainerCliConfig;
+import org.orchard.nursery.woodshed.WoodshedCloudInit;
 import org.orchard.vine.SshCommandBuilder;
 import org.orchard.vine.SshVine;
 import org.slf4j.Logger;
@@ -22,9 +24,11 @@ class DefaultQemuCommands implements QemuCommands {
     private static final Logger log = LoggerFactory.getLogger(DefaultQemuCommands.class);
 
     private final QemuConfig config;
+    private final WoodshedSettings woodshed;
     private final DevcontainerCliConfig devcontainerCliConfig;
 
-    DefaultQemuCommands(QemuConfig config, DevcontainerCliConfig devcontainerCliConfig) {
+    DefaultQemuCommands(QemuConfig config, DevcontainerCliConfig devcontainerCliConfig, WoodshedSettings woodshed) {
+        this.woodshed = woodshed;
         this.config = config;
         this.devcontainerCliConfig = devcontainerCliConfig;
     }
@@ -74,12 +78,7 @@ class DefaultQemuCommands implements QemuCommands {
                 log.warn("No SSH public key configured - VM will not be accessible via SSH key auth. " +
                     "Set the instance's sshPublicKey or place key at {}.pub", config.sshKeyPath());
             }
-            String userData = CloudInitTemplate.render("/cloud-init/qemu.yaml.tpl", Map.of(
-                "ssh_authorized_keys_block", sshBlock,
-                "cli_version", devcontainerCliConfig.version()
-            ));
-
-            Files.writeString(tempDir.resolve("user-data"), userData);
+            Files.writeString(tempDir.resolve("user-data"), userData(sshBlock));
 
             // Generate ISO - try genisoimage first, then mkisofs (macOS via cdrtools)
             if (!tryGenerateIso(isoPath, tempDir, "genisoimage") &&
@@ -99,6 +98,17 @@ class DefaultQemuCommands implements QemuCommands {
                     }
                 });
         }
+    }
+
+    String userData(String sshBlock) {
+        return CloudInitTemplate.render("/cloud-init/qemu.yaml.tpl", Map.of(
+            "ssh_authorized_keys_block", sshBlock,
+            "cli_version", devcontainerCliConfig.version(),
+            "woodshed_write_files",
+            WoodshedCloudInit.writeFiles(woodshed.url(), woodshed.registriesOrDefault()),
+            "woodshed_boot_check",
+            WoodshedCloudInit.bootCheck(woodshed.url(), woodshed.registriesOrDefault())
+        ));
     }
 
     private boolean tryGenerateIso(Path isoPath, Path tempDir, String isoBinary) {

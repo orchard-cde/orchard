@@ -20,7 +20,6 @@ import io.kubernetes.client.openapi.models.V1Status;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -147,6 +146,11 @@ class KubernetesCluster implements AutoCloseable {
             }
             Thread.sleep(POLL_INTERVAL);
         }
+    }
+
+    /** Whether the ConfigMap exists in the namespace. */
+    boolean hasConfigMap(String namespace, String name) throws ApiException {
+        return orNull(() -> api.readNamespacedConfigMap(name, namespace).execute()) != null;
     }
 
     static boolean isReady(V1Pod pod) {

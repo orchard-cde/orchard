@@ -15,6 +15,7 @@ import org.orchard.core.model.VmPlot;
 import org.orchard.core.model.VmSpec;
 import org.orchard.nursery.DevcontainerCliConfig;
 import org.orchard.nursery.FruitGrower;
+import org.orchard.nursery.woodshed.WoodshedSettings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -70,7 +71,7 @@ class QemuGroveProviderTest {
             .build();
 
         DevcontainerCliConfig cliConfig = new DevcontainerCliConfig("0.75.0", 600, 60);
-        provider = new QemuGroveProvider(UUID.randomUUID(), "test", config, cliConfig, new FruitGrower());
+        provider = new QemuGroveProvider(UUID.randomUUID(), "test", config, cliConfig, new FruitGrower(), new WoodshedSettings(null, null, null, null));
     }
 
     @AfterEach
@@ -111,7 +112,7 @@ class QemuGroveProviderTest {
             .sshKeyPath(tempDir.resolve("orchard_ed25519"))
             .build();
         QemuGroveProvider p = new QemuGroveProvider(
-            UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower());
+            UUID.randomUUID(), "test", config, new DevcontainerCliConfig("0.75.0", 600, 60), new FruitGrower(), new WoodshedSettings(null, null, null, null));
 
         p.reattachSurvivingVms(); // must not throw
     }

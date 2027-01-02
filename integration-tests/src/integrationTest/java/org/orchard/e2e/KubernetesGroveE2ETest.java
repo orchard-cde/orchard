@@ -118,6 +118,7 @@ class KubernetesGroveE2ETest {
 
     private static final String FIXTURE_NAMESPACE = "orchard-e2e-git";
     private static final String FIXTURE_URL = "http://git." + FIXTURE_NAMESPACE + ".svc.cluster.local:8080/fixture.git";
+    private static final String MIRROR_CONFIG_MAP = "woodshed-mirror";
 
     /** Each test makes its own instance. */
     private final String providerName = "kind-" + UUID.randomUUID();
@@ -147,6 +148,9 @@ class KubernetesGroveE2ETest {
     @DynamicPropertySource
     static void gatewayAddress(DynamicPropertyRegistry registry) {
         registry.add("orchard.gateway.ssh-port", () -> GATEWAY_SSH_PORT);
+        // Only one test starts it. For the others it does not resolve, and plants go on without it.
+        registry.add("orchard.woodshed.url", () -> WoodshedPod.URL);
+        registry.add("orchard.woodshed.buildkit-config-map", () -> MIRROR_CONFIG_MAP);
     }
 
     @BeforeAll
@@ -157,6 +161,7 @@ class KubernetesGroveE2ETest {
             cluster.namespace(KubernetesPrerequisiteExtension.NAMESPACE, Map.of(
                 "pod-security.kubernetes.io/enforce", "privileged", "orchard.org/groves", "true"));
             cluster.serveFixture();
+            cluster.mirrorConfig(MIRROR_CONFIG_MAP, WoodshedPod.URL);
         }
     }
 
@@ -299,6 +304,58 @@ class KubernetesGroveE2ETest {
         });
     }
 
+    /**
+     * A real Woodshed in the cluster, which the server points at. The last plant is with the process
+     * frozen, accepting and never answering.
+     */
+    @Test
+    @Timeout(value = 45, unit = TimeUnit.MINUTES)
+    void aPlantPullsItsImageThroughWoodshedAndDoesNotFailWithIt() throws Exception {
+        try (var cluster = new Cluster(); var woodshed = WoodshedPod.start(cluster.api)) {
+            plantOnce();
+
+            List<String[]> blobs = woodshed.accessLog().stream()
+                .filter(line -> line.startsWith("GET /v2/devcontainers/base/blobs/"))
+                .map(line -> line.split(" ", 6))
+                .toList();
+            assertThat(blobs).as("BuildKit's blob requests").isNotEmpty().allSatisfy(request -> {
+                assertThat(request[1]).endsWith("?ns=mcr.microsoft.com");
+                assertThat(request[3]).as("status").isEqualTo("200");
+                assertThat(request[5]).as("user agent").startsWith("buildkit");
+            });
+            long served = blobs.stream().mapToLong(request -> Long.parseLong(request[4])).sum();
+            System.err.println("[woodshed-e2e] BuildKit pulled " + blobs.size() + " blobs, " + served + " bytes: "
+                + String.join(" ", blobs.getLast()));
+            assertThat(served).as("bytes served to BuildKit").isGreaterThan(50_000_000);
+
+            List<String> before = woodshed.accessLog();
+            woodshed.freeze();
+            try {
+                plantOnce();
+            } finally {
+                woodshed.resume();
+            }
+            await().atMost(Duration.ofMinutes(1)).untilAsserted(() ->
+                assertThat(woodshed.accessLog().subList(before.size(), woodshed.accessLog().size()))
+                    .as("only the check, answered once resumed")
+                    .isNotEmpty().allMatch(line -> line.startsWith("GET /v2/ ")));
+        }
+    }
+
+    /** Plants the devfile fixture through a new instance, and clears it. */
+    private void plantOnce() {
+        GroveClient groves = new GroveClient("http://localhost:" + port);
+        String name = "kind-" + UUID.randomUUID();
+        createProvider(groves, name);
+        UUID groveId = groves.plant(FIXTURE_URL, "devfile", name);
+        try {
+            groves.awaitRooted(groveId, "devfile");
+            groves.clearAndAwaitCleared(groveId);
+        } finally {
+            groves.clearQuietly(groveId);
+        }
+    }
+
     private interface GroveCheck {
         void check(GroveClient groves, CoreV1Api cluster, UUID groveId, GroveProvider provider) throws Exception;
     }
@@ -335,6 +392,10 @@ class KubernetesGroveE2ETest {
     }
 
     private UUID createProvider(GroveClient groves) {
+        return createProvider(groves, providerName);
+    }
+
+    private UUID createProvider(GroveClient groves, String name) {
         // The API wants every key present: a null storageClass is the cluster's default, and a null
         // builderImage the provider's own default.
         Map<String, Object> config = new HashMap<>();
@@ -342,7 +403,7 @@ class KubernetesGroveE2ETest {
         config.put("builderImage", null);
         config.put("storageClass", null);
         config.put("kubeconfig", KubernetesPrerequisiteExtension.kubeconfig().toString());
-        return groves.createProvider(providerName, "kubernetes", config).id();
+        return groves.createProvider(name, "kubernetes", config).id();
     }
 
     private void exercise(GroveClient groves, CoreV1Api cluster, UUID groveId, UUID providerId,
@@ -617,6 +678,29 @@ class KubernetesGroveE2ETest {
                     .name(container)
                     .image("registry.k8s.io/pause:3.10.1")
                     .securityContext(security)))).dryRun("All").execute();
+        }
+
+        /**
+         * The mirror config a deployment renders for Woodshed: every registry goes through it, and its own
+         * plain-HTTP table is marked so.
+         */
+        void mirrorConfig(String name, String url) throws ApiException {
+            try {
+                api.deleteNamespacedConfigMap(name, KubernetesPrerequisiteExtension.NAMESPACE).execute();
+            } catch (ApiException e) {
+                if (e.getCode() != 404) {
+                    throw e;
+                }
+            }
+            String mirror = java.net.URI.create(url).getRawAuthority();
+            StringBuilder toml = new StringBuilder();
+            for (String registry : List.of("docker.io", "mcr.microsoft.com", "ghcr.io")) {
+                toml.append("[registry.\"").append(registry).append("\"]\n  mirrors = [\"").append(mirror).append("\"]\n");
+            }
+            toml.append("[registry.\"").append(mirror).append("\"]\n  http = true\n");
+            api.createNamespacedConfigMap(KubernetesPrerequisiteExtension.NAMESPACE, new V1ConfigMap()
+                .metadata(new V1ObjectMeta().name(name))
+                .data(Map.of("buildkitd.toml", toml.toString()))).execute();
         }
 
         void namespace(String name, Map<String, String> labels) throws ApiException {
