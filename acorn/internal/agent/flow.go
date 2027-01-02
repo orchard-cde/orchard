@@ -116,8 +116,8 @@ func (f *flow) Received(n int) error {
 }
 
 // Consumed reopens the window by n of the charge for frames whose bytes the
-// consumer has taken. Call it before sending the peer the matching WINDOW, so that data sent on the
-// strength of that frame is not refused.
+// consumer has taken. Call it before sending the peer the matching WINDOW, so
+// that data sent on the strength of that frame is not refused.
 func (f *flow) Consumed(n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
