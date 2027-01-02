@@ -4,10 +4,8 @@ import org.orchard.api.dto.AcornHealth;
 import org.orchard.core.model.EngineContainerPlot;
 import org.orchard.core.model.Grove;
 import org.orchard.core.model.GroveState;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -36,22 +34,15 @@ public class AcornHealthService {
     }
 
     private final AcornProperties properties;
-    private final Clock clock;
     private final Map<UUID, Report> reports = new ConcurrentHashMap<>();
 
-    @Autowired
     public AcornHealthService(AcornProperties properties) {
-        this(properties, Clock.systemUTC());
-    }
-
-    AcornHealthService(AcornProperties properties, Clock clock) {
         this.properties = properties;
-        this.clock = clock;
     }
 
     /** Records what the gateway says; "since" moves only when the answer changes. */
     public void report(UUID groveId, boolean connected) {
-        Instant now = clock.instant();
+        Instant now = Instant.now();
         reports.compute(groveId, (id, previous) -> {
             Instant since = previous != null && previous.at(now).connected() == connected
                 ? previous.at(now).since()
@@ -70,6 +61,6 @@ public class AcornHealthService {
             return null;
         }
         Report report = reports.get(grove.id());
-        return report == null ? new AcornHealth(false, null) : report.at(clock.instant());
+        return report == null ? new AcornHealth(false, null) : report.at(Instant.now());
     }
 }
