@@ -41,11 +41,15 @@ class CurrentCultivatorBindingTest {
         }
     }
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private GroveService groveService;
+
+    @Autowired
+    CurrentCultivatorBindingTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void uuidParameter_receivesTheAuthenticatedCultivator() throws Exception {

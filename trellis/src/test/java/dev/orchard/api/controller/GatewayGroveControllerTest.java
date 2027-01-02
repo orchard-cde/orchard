@@ -29,11 +29,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({GatewayGroveController.class, GlobalExceptionHandler.class})
 class GatewayGroveControllerTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private GatewayGroveService service;
+
+    @Autowired
+    GatewayGroveControllerTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void resolveGrove_routable_returns200() throws Exception {

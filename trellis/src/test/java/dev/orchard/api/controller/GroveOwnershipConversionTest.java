@@ -47,8 +47,7 @@ class GroveOwnershipConversionTest {
         }
     }
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private GroveService groveService;
@@ -61,6 +60,11 @@ class GroveOwnershipConversionTest {
 
     @MockitoBean
     private ProviderInstanceRegistry registry;
+
+    @Autowired
+    GroveOwnershipConversionTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void groveIdOnlyMvcsConverterAccepts_fromNonOwner_gets404() throws Exception {

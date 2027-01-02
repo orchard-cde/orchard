@@ -34,8 +34,7 @@ class SshPublicKeyControllerTest {
 
     private static final String KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINu3uCEBEcYqqjErEWRewbGZw8qrfWt/0inp+HfZR7MR test@orchard.dev";
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private SshPublicKeyService service;
@@ -44,6 +43,11 @@ class SshPublicKeyControllerTest {
     private GroveService groveService;
 
     private final UUID cultivatorId = UUID.randomUUID();
+
+    @Autowired
+    SshPublicKeyControllerTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void registerKey_returns201() throws Exception {

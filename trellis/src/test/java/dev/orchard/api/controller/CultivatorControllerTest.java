@@ -27,8 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({CultivatorController.class, GlobalExceptionHandler.class, WebConfig.class, GroveOwnershipInterceptor.class})
 class CultivatorControllerTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private GroveService groveService;
@@ -37,6 +36,11 @@ class CultivatorControllerTest {
     private CultivatorService cultivatorService;
 
     private final UUID cultivatorId = UUID.randomUUID();
+
+    @Autowired
+    CultivatorControllerTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void getCurrentCultivator_withAttribute_returnsProfile() throws Exception {

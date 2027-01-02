@@ -88,8 +88,7 @@ class GroveOwnershipTest {
             new Route("events", HttpMethod.GET, "/api/groves/{g}/events"));
     }
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private GroveService groveService;
@@ -108,6 +107,11 @@ class GroveOwnershipTest {
 
     @MockitoBean
     private GroveSseRegistry sseRegistry;
+
+    @Autowired
+    GroveOwnershipTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     private MockHttpServletRequestBuilder request(Route route, UUID groveId, UUID caller) {
         MockHttpServletRequestBuilder builder =

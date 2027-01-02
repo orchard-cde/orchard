@@ -26,14 +26,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 class AuthConfigControllerTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private CultivatorService cultivatorService;
 
     @MockitoBean
     private JwtDecoder jwtDecoder;
+
+    @Autowired
+    AuthConfigControllerTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void unauthenticatedGet_returnsConfiguredIssuer() throws Exception {

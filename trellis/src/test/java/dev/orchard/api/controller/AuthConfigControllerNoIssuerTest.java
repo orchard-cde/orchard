@@ -19,8 +19,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = "orchard.security.oauth2.enabled=false")
 class AuthConfigControllerNoIssuerTest {
 
+    private final MockMvc mockMvc;
+
     @Autowired
-    private MockMvc mockMvc;
+    AuthConfigControllerNoIssuerTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void unauthenticatedGet_returnsNullIssuer() throws Exception {

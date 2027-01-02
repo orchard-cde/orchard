@@ -34,8 +34,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @TestPropertySource(properties = "orchard.security.oauth2.enabled=true")
 class GatewayGroveControllerSecurityTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private GatewayGroveService gatewayGroveService;
@@ -45,6 +44,11 @@ class GatewayGroveControllerSecurityTest {
 
     @MockitoBean
     private JwtDecoder jwtDecoder;
+
+    @Autowired
+    GatewayGroveControllerSecurityTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void noAuth_returns401() throws Exception {

@@ -43,8 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ExtendWith(OutputCaptureExtension.class)
 class SecretControllerTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private GroveService groveService;
@@ -53,6 +52,11 @@ class SecretControllerTest {
     private SecretService service;
 
     private final UUID cultivatorId = UUID.randomUUID();
+
+    @Autowired
+    SecretControllerTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @Test
     void put_new_returns201WithMetadataOnly() throws Exception {

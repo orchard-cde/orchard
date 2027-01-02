@@ -32,8 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({BeeController.class, GlobalExceptionHandler.class, WebConfig.class, GroveOwnershipInterceptor.class})
 class BeeControllerTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private GroveService groveService;
@@ -45,6 +44,11 @@ class BeeControllerTest {
     private final Grove grove = Grove.plant(cultivatorId, "g", "https://github.com/test/repo", "main");
     private final UUID groveId = grove.id();
     private final UUID beeId = UUID.randomUUID();
+
+    @Autowired
+    BeeControllerTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     @BeforeEach
     void ownedGrove() {

@@ -45,13 +45,17 @@ class ProviderInstanceControllerTest {
     private static final String BASE = "/api/nursery/providers";
     private static final String VALID_BODY = "{\"name\":\"x\",\"type\":\"container\",\"config\":{}}";
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
 
     @MockitoBean
     private ProviderInstanceService service;
 
     private final UUID id = UUID.randomUUID();
+
+    @Autowired
+    ProviderInstanceControllerTest(MockMvc mockMvc) {
+        this.mockMvc = mockMvc;
+    }
 
     private ProviderInstance instance(String name) {
         Instant now = Instant.parse("2026-12-01T00:00:00Z");
