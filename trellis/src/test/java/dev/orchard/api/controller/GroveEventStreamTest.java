@@ -23,14 +23,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import({GroveEventController.class, GroveSseRegistry.class})
 class GroveEventStreamTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+    private final MockMvc mockMvc;
+    private final ApplicationEventPublisher eventPublisher;
+    private final GroveSseRegistry sseRegistry;
 
     @Autowired
-    private ApplicationEventPublisher eventPublisher;
-
-    @Autowired
-    private GroveSseRegistry sseRegistry;
+    GroveEventStreamTest(MockMvc mockMvc, ApplicationEventPublisher eventPublisher, GroveSseRegistry sseRegistry) {
+        this.mockMvc = mockMvc;
+        this.eventPublisher = eventPublisher;
+        this.sseRegistry = sseRegistry;
+    }
 
     @Test
     void groveStateChange_reachesAnOpenSubscriberOfThatGrove() throws Exception {
