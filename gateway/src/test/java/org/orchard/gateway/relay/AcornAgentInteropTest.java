@@ -30,8 +30,6 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -97,7 +95,7 @@ class AcornAgentInteropTest {
         serve.environment().put("HOME", home.toString());
         agent = serve.start();
         OutputStream toAgent = agent.getOutputStream();
-        registry = new AcornRegistry(mock(TrellisApiClient.class), Clock.systemUTC(), Duration.ofSeconds(60));
+        registry = new AcornRegistry(mock(TrellisApiClient.class));
         AtomicReference<AcornConnection> self = new AtomicReference<>();
         connection = new AcornConnection(groveId, new AcornConnection.Transport() {
             @Override

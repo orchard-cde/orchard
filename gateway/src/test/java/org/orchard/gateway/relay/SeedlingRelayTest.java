@@ -175,8 +175,7 @@ class SeedlingRelayTest {
         // Sftp is accepted on the container route now, but with no daemon connected there
         // is no fallback: the channel fails with "acorn is not connected".
         org.orchard.gateway.acorn.AcornRegistry empty = new org.orchard.gateway.acorn.AcornRegistry(
-            mock(org.orchard.gateway.api.TrellisApiClient.class),
-            java.time.Clock.systemUTC(), java.time.Duration.ofSeconds(60));
+            mock(org.orchard.gateway.api.TrellisApiClient.class));
         SeedlingRelay relay = new SeedlingRelay(new SshClient(), properties(), pods(), empty);
         ChannelSession channel = channelFor(containerRoute());
 

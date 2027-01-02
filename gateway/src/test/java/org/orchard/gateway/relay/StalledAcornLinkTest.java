@@ -28,8 +28,6 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -117,7 +115,7 @@ class StalledAcornLinkTest {
     Path tempDir;
 
     private final AcornRegistry registry =
-            new AcornRegistry(mock(TrellisApiClient.class), Clock.systemUTC(), Duration.ofSeconds(60));
+            new AcornRegistry(mock(TrellisApiClient.class));
     private StallableDaemon groveA;
     private StallableDaemon groveB;
     private SshServer gateway;

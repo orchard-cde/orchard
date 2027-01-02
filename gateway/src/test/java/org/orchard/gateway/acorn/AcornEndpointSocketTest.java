@@ -23,8 +23,6 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
-import java.time.Clock;
-import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -120,7 +118,7 @@ class AcornEndpointSocketTest {
         trellis = mock(TrellisApiClient.class);
         when(fenceVerify.verify(eq(groveId), any())).thenReturn(true);
         when(trellis.agentStatus(groveId)).thenReturn(TrellisApiClient.AgentStatus.ALLOWED);
-        registry = new AcornRegistry(trellis, Clock.systemUTC(), Duration.ofSeconds(60));
+        registry = new AcornRegistry(trellis);
 
         AcornEndpoint endpoint = new AcornEndpoint(registry, fenceVerify, trellis);
         GatewayProperties properties = new GatewayProperties();

@@ -30,7 +30,6 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -172,7 +171,7 @@ class RelayDirectTcpipChannelTest {
 
     @Test
     void directTcpip_onContainerRoute_notConnected_failsWithinTenSeconds() throws Exception {
-        AcornRegistry empty = new AcornRegistry(mock(TrellisApiClient.class), Clock.systemUTC(), Duration.ofSeconds(60));
+        AcornRegistry empty = new AcornRegistry(mock(TrellisApiClient.class));
         RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), empty);
         setSession(channel, sessionFor(containerRoute(UUID.randomUUID())));
 

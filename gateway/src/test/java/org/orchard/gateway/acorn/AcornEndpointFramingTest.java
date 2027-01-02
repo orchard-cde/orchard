@@ -20,7 +20,6 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -59,7 +58,7 @@ class AcornEndpointFramingTest {
         TrellisApiClient trellis = mock(TrellisApiClient.class);
         when(fence.verify(eq(groveId), any())).thenReturn(true);
         when(trellis.agentStatus(groveId)).thenReturn(TrellisApiClient.AgentStatus.ALLOWED);
-        registry = new AcornRegistry(trellis, Clock.systemUTC(), LONG);
+        registry = new AcornRegistry(trellis);
         AcornEndpoint endpoint = create.apply(fence, trellis);
         server = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
         closeables.add(server);

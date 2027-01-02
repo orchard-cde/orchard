@@ -191,8 +191,7 @@ class PausedClientTest {
                 // output() as DATA only as fast as the gateway returns WINDOW budget, like the
                 // Go agent's flow control does. A paused client therefore stalls the feeder too.
                 org.orchard.gateway.acorn.AcornRegistry registry = new org.orchard.gateway.acorn.AcornRegistry(
-                    org.mockito.Mockito.mock(org.orchard.gateway.api.TrellisApiClient.class),
-                    java.time.Clock.systemUTC(), Duration.ofSeconds(60));
+                    org.mockito.Mockito.mock(org.orchard.gateway.api.TrellisApiClient.class));
                 FakeTransport transport = new FakeTransport();
                 java.util.concurrent.atomic.AtomicReference<org.orchard.gateway.acorn.AcornConnection> self =
                     new java.util.concurrent.atomic.AtomicReference<>();

@@ -6,10 +6,8 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -38,14 +36,12 @@ import java.util.concurrent.TimeUnit;
 public final class AcornRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(AcornRegistry.class);
-    static final Duration DEFAULT_RECHECK_INTERVAL = Duration.ofSeconds(60);
+    static final Duration RECHECK_INTERVAL = Duration.ofSeconds(60);
 
     /** Trellis forgets a connection it has not heard of for three of these. */
     static final Duration HEARTBEAT_INTERVAL = Duration.ofSeconds(30);
 
     private final TrellisApiClient trellis;
-    private final Clock clock;
-    private final Duration recheckInterval;
 
     private final Map<UUID, AcornConnection> connections = new ConcurrentHashMap<>();
     private final Map<UUID, Instant> lastChecked = new ConcurrentHashMap<>();
@@ -57,15 +53,8 @@ public final class AcornRegistry {
             Thread.ofVirtual().name("acorn-report").factory());
     private ScheduledExecutorService scheduler;
 
-    @Autowired
     public AcornRegistry(TrellisApiClient trellis) {
-        this(trellis, Clock.systemUTC(), DEFAULT_RECHECK_INTERVAL);
-    }
-
-    public AcornRegistry(TrellisApiClient trellis, Clock clock, Duration recheckInterval) {
         this.trellis = trellis;
-        this.clock = clock;
-        this.recheckInterval = recheckInterval;
     }
 
     @PostConstruct
@@ -95,7 +84,7 @@ public final class AcornRegistry {
     /** Registers a handshaked connection, closing any older one for the grove. */
     public void register(AcornConnection connection) {
         AcornConnection previous = connections.put(connection.groveId(), connection);
-        lastChecked.put(connection.groveId(), clock.instant());
+        lastChecked.put(connection.groveId(), Instant.now());
         if (previous != null && previous != connection) {
             log.info("acorn grove {} reconnected; closing the previous connection", connection.groveId());
             previous.close();
@@ -130,7 +119,7 @@ public final class AcornRegistry {
 
     /** Rechecks every connection whose interval has elapsed, closing those trellis no longer allows. */
     void recheck() {
-        Instant now = clock.instant();
+        Instant now = Instant.now();
         for (Map.Entry<UUID, AcornConnection> entry : connections.entrySet()) {
             UUID groveId = entry.getKey();
             Instant reported = lastReported.get(groveId);
@@ -138,7 +127,7 @@ public final class AcornRegistry {
                 report(groveId);
             }
             Instant last = lastChecked.get(groveId);
-            if (last != null && now.isBefore(last.plus(recheckInterval))) {
+            if (last != null && now.isBefore(last.plus(RECHECK_INTERVAL))) {
                 continue;
             }
             TrellisApiClient.AgentStatus status;
@@ -149,7 +138,7 @@ public final class AcornRegistry {
                         groveId, e.getMessage());
                 continue;
             }
-            lastChecked.put(groveId, clock.instant());
+            lastChecked.put(groveId, Instant.now());
             if (status != TrellisApiClient.AgentStatus.ALLOWED) {
                 log.info("acorn grove {} is {} in trellis; closing its connection", groveId, status);
                 connections.remove(groveId, entry.getValue());
@@ -163,7 +152,7 @@ public final class AcornRegistry {
 
     /** Queues one report of the grove's state, read when it is sent, so order cannot matter. */
     private void report(UUID groveId) {
-        lastReported.put(groveId, clock.instant());
+        lastReported.put(groveId, Instant.now());
         if (!unreported.add(groveId)) {
             return;
         }

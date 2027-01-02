@@ -22,8 +22,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -109,7 +107,7 @@ class AcornCommandTest {
         });
 
         FakeAgent() {
-            registry = new AcornRegistry(mock(TrellisApiClient.class), Clock.systemUTC(), Duration.ofSeconds(60));
+            registry = new AcornRegistry(mock(TrellisApiClient.class));
             AtomicReference<AcornConnection> self = new AtomicReference<>();
             connection = new AcornConnection(groveId, transport,
                 () -> registry.register(self.get()), () -> registry.unregister(groveId, self.get()));
@@ -448,7 +446,7 @@ class AcornCommandTest {
 
     @Test
     void notConnected_failsWithTheMessageAndNonZeroExit() throws Exception {
-        AcornRegistry empty = new AcornRegistry(mock(TrellisApiClient.class), Clock.systemUTC(), Duration.ofSeconds(60));
+        AcornRegistry empty = new AcornRegistry(mock(TrellisApiClient.class));
         AcornCommand command = new AcornCommand(route(UUID.randomUUID()), empty, RelayCommand.Mode.EXEC, "cat");
         Run run = start(command, blockingStdin(), new FakeEnvironment());
 
