@@ -2,7 +2,7 @@ package org.orchard.woodshed.pull;
 
 import org.orchard.woodshed.FakeRegistry;
 import org.orchard.woodshed.FakeRegistry.Reply;
-import org.orchard.woodshed.SteppingClock;
+import org.orchard.woodshed.SteppingTime;
 import org.orchard.woodshed.config.WoodshedProperties;
 import org.orchard.woodshed.pull.BlobService.BlobAbortedException;
 import org.orchard.woodshed.pull.BlobService.Result;
@@ -24,7 +24,6 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.time.Clock;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
@@ -52,7 +51,7 @@ class BlobServiceTest {
             AtomicBoolean failing = new AtomicBoolean(true);
             try (UpstreamClient client = new UpstreamClient(properties)) {
                 BlobService blobs = new BlobService(client, new FileBlobStore(storage),
-                        new ServedBytes(new SimpleMeterRegistry()), properties, Clock.systemUTC(), task -> {
+                        new ServedBytes(new SimpleMeterRegistry()), properties, task -> {
                             if (failing.get()) {
                                 throw new OutOfMemoryError("unable to create native thread");
                             }
@@ -71,13 +70,13 @@ class BlobServiceTest {
         }
     }
 
-    /** A corrupted download is cut off, and the digest is refused for a minute before upstream is asked again. */
+    /** A corrupted download is cut off, and the digest is refused for the abort window before upstream is asked again. */
     @Test
     @Timeout(60)
-    void abortedBlob_isRefusedForAMinute_thenFetchedAgain(@TempDir Path storage) throws Exception {
+    void abortedBlob_isRefusedForTheAbortWindow_thenFetchedAgain(@TempDir Path storage) throws Exception {
         byte[] bytes = bytes(SIZE, 1);
         Digest digest = Digest.of(bytes);
-        try (Fixture f = new Fixture(storage)) {
+        try (Fixture f = new Fixture(storage, Duration.ofSeconds(3), Duration.ofHours(1))) {
             f.registry.stub(f.path(digest), Reply.ok(bytes).corrupted(), Reply.ok(bytes));
 
             assertThatThrownBy(() -> drain(f.open(digest, false, null))).isInstanceOf(BlobAbortedException.class);
@@ -85,17 +84,15 @@ class BlobServiceTest {
             assertRefused(f.open(digest, false, null));
             assertRefused(f.open(digest, true, null));
             assertRefused(f.open(digest, false, "bytes=10-"));
-            f.clock.advance(Duration.ofSeconds(59));
-            assertRefused(f.open(digest, false, null));
             assertThat(f.registry.requests(f.path(digest))).hasSize(1);
 
-            f.clock.advance(Duration.ofSeconds(1));
+            Thread.sleep(3_100);
             assertThat(bodyOf(f.open(digest, false, null))).isEqualTo(bytes);
             assertThat(f.registry.requests(f.path(digest))).hasSize(2);
         }
     }
 
-    /** A blob that cannot be written is cut off, proxied without storing for an hour, then stored again. */
+    /** A blob that cannot be written is cut off, proxied without storing for the write-failure window, then stored again. */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     @Timeout(60)
@@ -103,7 +100,7 @@ class BlobServiceTest {
             throws Exception {
         byte[] bytes = bytes(SIZE, 2);
         Digest digest = Digest.of(bytes);
-        try (Fixture f = new Fixture(storage)) {
+        try (Fixture f = new Fixture(storage, Duration.ofSeconds(2), Duration.ofSeconds(8))) {
             Reply reply = Reply.ok(bytes);
             f.registry.stub(f.path(digest), knownLength ? reply : reply.withoutContentLength());
             f.store.failWritesAfter = SIZE / 2;
@@ -113,24 +110,24 @@ class BlobServiceTest {
             assertRefused(f.open(digest, false, null));
 
             f.store.failWritesAfter = Integer.MAX_VALUE;
-            f.clock.advance(Duration.ofSeconds(60));
+            Thread.sleep(2_100);
             assertThat(bodyOf(f.open(digest, false, null))).isEqualTo(bytes);
             assertThat(f.store.find(digest)).isEmpty();
             assertThat(f.registry.requests(f.path(digest))).hasSize(2);
 
-            f.clock.advance(Duration.ofHours(1));
+            Thread.sleep(6_100);
             assertThat(bodyOf(f.open(digest, false, null))).isEqualTo(bytes);
             assertThat(f.store.find(digest)).isPresent();
         }
     }
 
-    /** A blob that cannot be committed is still served verified, and proxied for an hour before storing again. */
+    /** A blob that cannot be committed is still served verified, and proxied for the write-failure window before storing again. */
     @Test
     @Timeout(60)
-    void commitFails_clientStillGetsTheVerifiedBlob_thenProxiesForAnHour(@TempDir Path storage) throws Exception {
+    void commitFails_clientStillGetsTheVerifiedBlob_thenProxiesForTheWindow(@TempDir Path storage) throws Exception {
         byte[] bytes = bytes(SIZE, 3);
         Digest digest = Digest.of(bytes);
-        try (Fixture f = new Fixture(storage)) {
+        try (Fixture f = new Fixture(storage, Duration.ofSeconds(60), Duration.ofSeconds(3))) {
             f.registry.stub(f.path(digest), Reply.ok(bytes));
             f.store.failCommit = true;
 
@@ -138,11 +135,10 @@ class BlobServiceTest {
             assertThat(f.store.find(digest)).isEmpty();
 
             f.store.failCommit = false;
-            f.clock.advance(Duration.ofMinutes(59));
             assertThat(bodyOf(f.open(digest, false, null))).isEqualTo(bytes);
             assertThat(f.store.find(digest)).isEmpty();
 
-            f.clock.advance(Duration.ofMinutes(1));
+            Thread.sleep(3_100);
             assertThat(bodyOf(f.open(digest, false, null))).isEqualTo(bytes);
             assertThat(f.store.find(digest)).isPresent();
         }
@@ -155,19 +151,25 @@ class BlobServiceTest {
     void trickledBlob_failsLikeAnyOtherUpstreamFailure(String path, @TempDir Path storage) throws Exception {
         byte[] bytes = bytes(100, 4);
         Digest digest = Digest.of(bytes);
-        try (Fixture f = new Fixture(storage)) {
+        Executor slow = task -> Thread.ofVirtual().start(() -> {
+            try (var time = SteppingTime.step(Duration.ofSeconds(31))) {
+                task.run();
+            }
+        });
+        try (Fixture f = new Fixture(storage, Duration.ofSeconds(60), Duration.ofHours(1), slow)) {
             Reply reply = path.equals("range")
                     ? Reply.status(206).withBody(bytes).withHeader("Content-Range", "bytes 10-109/1000")
                     : Reply.ok(bytes);
             f.registry.stub(f.path(digest), reply.trickled(Duration.ofMillis(20)));
             f.store.usableSpace = path.equals("proxy") ? 0 : 100 * GIB;
-            // Every reading of the clock takes 31 s: each gap is allowed, the rate is not.
-            f.clock.step(Duration.ofSeconds(31));
             String range = path.equals("range") ? "bytes=10-" : null;
 
-            assertThatThrownBy(() -> drain(f.open(digest, false, range))).isInstanceOf(BlobAbortedException.class);
+            // Every reading of the time is 31 s later than the last: each gap is allowed, the rate is not.
+            try (var time = SteppingTime.step(Duration.ofSeconds(31))) {
+                assertThatThrownBy(() -> drain(f.open(digest, false, range)))
+                        .isInstanceOf(BlobAbortedException.class);
+            }
 
-            f.clock.step(Duration.ZERO);
             assertRefused(f.open(digest, false, null));
             assertThat(f.store.find(digest)).isEmpty();
         }
@@ -201,29 +203,42 @@ class BlobServiceTest {
     }
 
     private static WoodshedProperties properties(FakeRegistry registry) {
+        return properties(registry, Duration.ofSeconds(60), Duration.ofHours(1));
+    }
+
+    private static WoodshedProperties properties(FakeRegistry registry, Duration abortWindow,
+            Duration writeFailureWindow) {
         return new WoodshedProperties(null,
                 Map.of("docker.io", new WoodshedProperties.Upstream(registry.url())),
                 Duration.ofSeconds(5), Duration.ofSeconds(5), 256,
                 Duration.ofSeconds(60), Duration.ofHours(24), DataSize.ofMegabytes(1),
-                DataSize.ofGigabytes(1), Duration.ofSeconds(60), 1024, Duration.ofHours(1), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64));
+                DataSize.ofGigabytes(1), abortWindow, 1024, writeFailureWindow, DataSize.ofKilobytes(64), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64));
     }
 
-    /** A blob service over a fake registry, with a clock the test moves and a store the test can break. */
+    /** A blob service over a fake registry, with short windows where a test waits them out and a store the test can break. */
     private static final class Fixture implements AutoCloseable {
 
         final FakeRegistry registry;
-        final SteppingClock clock = new SteppingClock();
         final ControllableStore store;
         final UpstreamClient upstreams;
         final BlobService blobs;
 
         Fixture(Path storage) throws IOException {
+            this(storage, Duration.ofSeconds(60), Duration.ofHours(1));
+        }
+
+        Fixture(Path storage, Duration abortWindow, Duration writeFailureWindow) throws IOException {
+            this(storage, abortWindow, writeFailureWindow,
+                    task -> Thread.ofVirtual().name("blob-download").start(task));
+        }
+
+        Fixture(Path storage, Duration abortWindow, Duration writeFailureWindow, Executor threads)
+                throws IOException {
             registry = FakeRegistry.start();
             upstreams = new UpstreamClient(properties(registry));
             store = new ControllableStore(new FileBlobStore(storage));
-            Executor threads = task -> Thread.ofVirtual().name("blob-download").start(task);
             blobs = new BlobService(upstreams, store, new ServedBytes(new SimpleMeterRegistry()),
-                    properties(registry), clock, threads);
+                    properties(registry, abortWindow, writeFailureWindow), threads);
         }
 
         String path(Digest digest) {

@@ -9,14 +9,12 @@ import org.orchard.woodshed.upstream.UpstreamClient;
 import org.orchard.woodshed.upstream.UpstreamResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.time.Clock;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -34,17 +32,9 @@ public class ManifestService {
     private final UpstreamClient upstreams;
     private final ManifestStore store;
 
-    private final Clock clock;
-
-    @Autowired
     public ManifestService(UpstreamClient upstreams, ManifestStore store) {
-        this(upstreams, store, Clock.systemUTC());
-    }
-
-    ManifestService(UpstreamClient upstreams, ManifestStore store, Clock clock) {
         this.upstreams = upstreams;
         this.store = store;
-        this.clock = clock;
     }
 
     public sealed interface Result {
@@ -120,7 +110,7 @@ public class ManifestService {
             Digest expected = requested != null ? requested : contentDigest(response).orElse(announced);
             String mediaType = response.headers().firstValue("Content-Type").orElse(null);
             // No rate is high enough for Long.MAX_VALUE, so the whole body has one window.
-            byte[] body = new MinimumProgressInputStream(response.body(), clock, Long.MAX_VALUE,
+            byte[] body = new MinimumProgressInputStream(response.body(), Long.MAX_VALUE,
                     response.headers().firstValueAsLong("Content-Length")).readNBytes(ManifestStore.MAX_BYTES + 1);
             if (expected == null || mediaType == null || body.length > ManifestStore.MAX_BYTES
                     || !expected.equals(Digest.of(body))) {

@@ -3,6 +3,7 @@ package org.orchard.woodshed.upstream;
 import org.orchard.woodshed.FakeRegistry;
 import org.orchard.woodshed.FakeRegistry.RecordedRequest;
 import org.orchard.woodshed.FakeRegistry.Reply;
+import org.orchard.woodshed.SteppingTime;
 import org.orchard.woodshed.config.WoodshedProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,11 +20,7 @@ import java.net.URI;
 import java.net.URLDecoder;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import org.springframework.util.unit.DataSize;
@@ -39,7 +36,6 @@ class UpstreamClientTest {
     private static final String PATH = "/v2/library/ubuntu/blobs/sha256:abc";
     private static final String SCOPE = "repository:library/ubuntu:pull";
 
-    private final MutableClock clock = new MutableClock();
     private FakeRegistry registry;
     private UpstreamClient client;
 
@@ -55,12 +51,14 @@ class UpstreamClientTest {
         registry.close();
     }
 
+    /** Short, so that a test can wait a default-lifetime token out. */
+    private static final Duration TOKEN_LIFETIME = Duration.ofSeconds(3);
+
     private UpstreamClient clientFor(URI url) {
         return new UpstreamClient(new WoodshedProperties(null,
                 Map.of("docker.io", new WoodshedProperties.Upstream(url)), Duration.ofSeconds(2), IDLE, 256,
-                Duration.ofSeconds(60), Duration.ofHours(24), DataSize.ofMegabytes(1),
-                DataSize.ofGigabytes(1), Duration.ofSeconds(60), 1024, Duration.ofHours(1), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64)),
-                clock);
+                TOKEN_LIFETIME, Duration.ofHours(24), DataSize.ofMegabytes(1),
+                DataSize.ofGigabytes(1), Duration.ofSeconds(60), 1024, Duration.ofHours(1), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64)));
     }
 
     private UpstreamResponse get(Map<String, String> headers) throws IOException, InterruptedException {
@@ -77,10 +75,10 @@ class UpstreamClientTest {
         registry.stub("/token", Reply.ok("{\"token\":\"t\",\"padding\":\"" + "x".repeat(80) + "\"}")
                 .trickled(Duration.ofMillis(20)));
         // Every read now seems to take 31 s.
-        clock.step = Duration.ofSeconds(31);
-
-        // Not an UnusableResponseException: a cached tag may still stand in.
-        assertThatThrownBy(this::status).isExactlyInstanceOf(HttpTimeoutException.class);
+        try (var time = SteppingTime.step(Duration.ofSeconds(31))) {
+            // Not an UnusableResponseException: a cached tag may still stand in.
+            assertThatThrownBy(this::status).isExactlyInstanceOf(HttpTimeoutException.class);
+        }
     }
 
     private String fetch() throws IOException, InterruptedException {
@@ -140,15 +138,15 @@ class UpstreamClientTest {
     @Test
     void exchange_reusesTokenUntilExpiry() throws Exception {
         requireToken("t1");
-        issue("{\"token\":\"t1\",\"expires_in\":300}");
+        issue("{\"token\":\"t1\",\"expires_in\":3}");
 
         fetch();
-        clock.advance(Duration.ofSeconds(299));
+        Thread.sleep(1_000);
         fetch();
         assertThat(tokenRequests()).isEqualTo(1);
         assertThat(registry.requests(PATH)).hasSize(3);
 
-        clock.advance(Duration.ofSeconds(2));
+        Thread.sleep(2_100);
         fetch();
         assertThat(tokenRequests()).isEqualTo(2);
         // The expired token is not sent: the request goes out bare and is challenged again.
@@ -156,16 +154,16 @@ class UpstreamClientTest {
     }
 
     @Test
-    void exchange_tokenWithoutExpiresIn_lasts60Seconds() throws Exception {
+    void exchange_tokenWithoutExpiresIn_lastsTheDefaultLifetime() throws Exception {
         requireToken("t1");
         issue("{\"token\":\"t1\"}");
 
         fetch();
-        clock.advance(Duration.ofSeconds(59));
+        Thread.sleep(1_000);
         fetch();
         assertThat(tokenRequests()).isEqualTo(1);
 
-        clock.advance(Duration.ofSeconds(2));
+        Thread.sleep(2_100);
         fetch();
         assertThat(tokenRequests()).isEqualTo(2);
     }
@@ -483,31 +481,4 @@ class UpstreamClientTest {
         }
     }
 
-    private static final class MutableClock extends Clock {
-
-        /** Added on every reading, so that whatever is timed appears to take this long. */
-        private volatile Duration step = Duration.ZERO;
-
-        private volatile Instant now = Instant.parse("2026-01-01T00:00:00Z");
-
-        void advance(Duration by) {
-            now = now.plus(by);
-        }
-
-        @Override
-        public Instant instant() {
-            now = now.plus(step);
-            return now;
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-    }
 }

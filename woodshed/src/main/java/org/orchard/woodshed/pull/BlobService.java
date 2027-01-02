@@ -19,7 +19,6 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.Map;
 import java.util.OptionalLong;
@@ -47,7 +46,6 @@ public class BlobService {
     private final WoodshedProperties properties;
     private final int holdBackBytes;
     private final int chunkBytes;
-    private final Clock clock;
     private final Executor downloader;
     private final Map<Digest, BlobDownload> downloads = new ConcurrentHashMap<>();
     private final DigestWindows aborted = new DigestWindows(Integer.MAX_VALUE);
@@ -57,12 +55,12 @@ public class BlobService {
 
     @Autowired
     public BlobService(UpstreamClient upstreams, BlobStore store, ServedBytes served, WoodshedProperties properties) {
-        this(upstreams, store, served, properties, Clock.systemUTC(),
+        this(upstreams, store, served, properties,
                 task -> Thread.ofVirtual().name("blob-download").start(task));
     }
 
     BlobService(UpstreamClient upstreams, BlobStore store, ServedBytes served, WoodshedProperties properties,
-            Clock clock, Executor downloader) {
+            Executor downloader) {
         this.downloader = downloader;
         this.upstreams = upstreams;
         this.store = store;
@@ -70,7 +68,6 @@ public class BlobService {
         this.properties = properties;
         this.holdBackBytes = Math.toIntExact(properties.holdBack().toBytes());
         this.chunkBytes = Math.toIntExact(properties.chunkSize().toBytes());
-        this.clock = clock;
         this.unstorable = new DigestWindows(properties.writeFailureEntries());
     }
 
@@ -119,7 +116,7 @@ public class BlobService {
      */
     public Result open(String upstream, String repository, Digest digest, boolean head, String range)
             throws IOException, InterruptedException {
-        if (aborted.isOpen(digest, clock.instant())) {
+        if (aborted.isOpen(digest, Instant.now())) {
             return new Result.Failed(HttpStatus.INTERNAL_SERVER_ERROR.value(), null);
         }
         ByteRange wanted = head ? null : ByteRange.parse(range);
@@ -136,7 +133,7 @@ public class BlobService {
                 return forward(source, digest, head, wanted);
             }
         }
-        if (head || wanted != null || unstorable.isOpen(digest, clock.instant())) {
+        if (head || wanted != null || unstorable.isOpen(digest, Instant.now())) {
             return forward(source, digest, head, wanted);
         }
         return shared(source, digest);
@@ -333,7 +330,7 @@ public class BlobService {
     }
 
     private void markUnstorable(Digest digest) {
-        unstorable.open(digest, clock.instant().plus(properties.writeFailureWindow()));
+        unstorable.open(digest, Instant.now().plus(properties.writeFailureWindow()));
     }
 
     private void discard(Digest digest, Path file) {
@@ -467,7 +464,7 @@ public class BlobService {
     }
 
     private BlobAbortedException abort(Digest digest) {
-        Instant now = clock.instant();
+        Instant now = Instant.now();
         aborted.expire(now);
         aborted.open(digest, now.plus(properties.abortWindow()));
         return new BlobAbortedException(digest);
@@ -488,7 +485,7 @@ public class BlobService {
     }
 
     private InputStream timed(UpstreamResponse response, OptionalLong length) {
-        return new MinimumProgressInputStream(response.body(), clock, properties.minimumProgress().toBytes(), length);
+        return new MinimumProgressInputStream(response.body(), properties.minimumProgress().toBytes(), length);
     }
 
     private static void closeAndDelete(OutputStream out, Path temp) {

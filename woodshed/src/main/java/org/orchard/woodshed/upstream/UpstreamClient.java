@@ -1,7 +1,6 @@
 package org.orchard.woodshed.upstream;
 
 import org.orchard.woodshed.config.WoodshedProperties;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -18,7 +17,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -49,7 +47,6 @@ public class UpstreamClient implements AutoCloseable {
 
     private final WoodshedProperties properties;
     private final int maxTokenBytes;
-    private final Clock clock;
     private final HttpClient http;
     private final ScheduledThreadPoolExecutor timer;
     private final JsonMapper json = JsonMapper.builder().build();
@@ -57,15 +54,9 @@ public class UpstreamClient implements AutoCloseable {
     private final Map<CacheKey, String> scopes;
     private final Map<CacheKey, Token> tokens;
 
-    @Autowired
     public UpstreamClient(WoodshedProperties properties) {
-        this(properties, Clock.systemUTC());
-    }
-
-    UpstreamClient(WoodshedProperties properties, Clock clock) {
         this.properties = properties;
         this.maxTokenBytes = Math.toIntExact(properties.tokenMaxSize().toBytes());
-        this.clock = clock;
         // Anonymous callers choose the repository names, so the least recently used entry is dropped.
         this.scopes = boundedCache(properties.cacheEntries());
         this.tokens = boundedCache(properties.cacheEntries());
@@ -103,7 +94,7 @@ public class UpstreamClient implements AutoCloseable {
         CacheKey repositoryKey = new CacheKey(upstream, repository);
         String scope = scopes.get(repositoryKey);
         Token cached = scope == null ? null : tokens.get(new CacheKey(upstream, scope));
-        if (cached != null && !clock.instant().isBefore(cached.expiry())) {
+        if (cached != null && !Instant.now().isBefore(cached.expiry())) {
             cached = null;
         }
 
@@ -244,7 +235,7 @@ public class UpstreamClient implements AutoCloseable {
         URI uri = query.isEmpty() ? realm
                 : URI.create(realm + (realm.getRawQuery() == null ? "?" : "&") + String.join("&", query));
 
-        Instant requested = clock.instant();
+        Instant requested = Instant.now();
         UpstreamResponse response = send("GET", uri, Map.of(), null).response();
         int status = response.status();
         if (status == HttpStatus.UNAUTHORIZED.value() || status == HttpStatus.FORBIDDEN.value()
@@ -258,7 +249,7 @@ public class UpstreamClient implements AutoCloseable {
                 throw new UnusableResponseException("Token request to " + uri.getHost() + " returned " + status);
             }
             // One window for the whole body, so that a trickling token endpoint cannot hold the request.
-            byte[] answer = new MinimumProgressInputStream(response.body(), clock, Long.MAX_VALUE,
+            byte[] answer = new MinimumProgressInputStream(response.body(), Long.MAX_VALUE,
                     response.headers().firstValueAsLong("Content-Length")).readNBytes(maxTokenBytes);
             JsonNode body = json.readTree(answer);
             String value = body.path("token").asString("");
