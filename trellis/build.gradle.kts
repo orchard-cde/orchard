@@ -62,6 +62,10 @@ tasks.named<Test>("test") {
     val knotholeDir = layout.buildDirectory.dir("test-knothole").get().asFile
     systemProperty("orchard.knothole.vault-path", File(knotholeDir, "vault").absolutePath)
     systemProperty("orchard.knothole.master-key-path", File(knotholeDir, "master.key").absolutePath)
+    // ConstructorInjectionRuleTest reads every module's sources, including ones trellis does not depend on.
+    inputs.files(rootProject.fileTree(".") {
+        include("*/src/main/java/**/*.java", "*/src/test/java/**/*.java", "*/src/integrationTest/java/**/*.java")
+    }).withPropertyName("guardedSources").withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
 tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
