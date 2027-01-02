@@ -18,7 +18,7 @@ dependencies {
     implementation("org.springframework:spring-core")
 
     // FakeExecServer, for the tests of every module that execs into pods.
-    testFixturesApi("com.squareup.okhttp3:mockwebserver3:5.5.0")
+    testFixturesApi("com.squareup.okhttp3:mockwebserver3:5.5.1")
     testImplementation("org.springframework:spring-test")
     testRuntimeOnly("org.slf4j:slf4j-simple")
 }
