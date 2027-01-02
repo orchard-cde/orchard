@@ -73,6 +73,13 @@ orchard:
       up-timeout-seconds: 600
       exec-timeout-seconds: 60
 
+  # The deployment's Woodshed image cache (ORCHARD_WOODSHED_URL, ORCHARD_WOODSHED_REGISTRIES,
+  # ORCHARD_WOODSHED_BUILDKIT_CONFIG_MAP). The URL is as the groves' image pulls reach it.
+  # woodshed:
+  #   url: http://10.0.2.2:5050
+  #   registries: docker.io,mcr.microsoft.com,ghcr.io
+  #   buildkit-config-map: woodshed-mirror
+
   greenhouse:
     registry-url: localhost:5000
     username: ""

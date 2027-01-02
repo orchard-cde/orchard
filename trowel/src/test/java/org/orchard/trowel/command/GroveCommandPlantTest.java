@@ -5,12 +5,14 @@ import org.orchard.trowel.Trowel;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,6 +22,11 @@ class GroveCommandPlantTest {
     private static final String GROVE =
         "{\"id\":\"11111111-1111-1111-1111-111111111111\",\"name\":\"g\",\"state\":\"PLANTING\"}";
 
+    @TempDir
+    Path tempDir;
+
+    private String originalHome;
+
     private HttpServer server;
     private final AtomicReference<String> body = new AtomicReference<>();
     private PrintStream origOut;
@@ -27,6 +34,8 @@ class GroveCommandPlantTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        originalHome = System.getProperty("user.home");
+        System.setProperty("user.home", tempDir.toString());
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/groves", exchange -> {
             body.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
@@ -45,6 +54,7 @@ class GroveCommandPlantTest {
 
     @AfterEach
     void tearDown() {
+        System.setProperty("user.home", originalHome);
         System.setOut(origOut);
         System.setErr(origErr);
         server.stop(0);

@@ -79,14 +79,30 @@ final class GrovePodSpec {
      * to fit: three for BuildKit's layers and cache, two for the exported image and the workspace archive,
      * and one for the clone.
      */
-    static V1Pod plantPod(PodPlot plot, KubernetesConfig config) {
+    static V1Pod plantPod(PodPlot plot, KubernetesConfig config, WoodshedBuildKit.Mirror mirror) {
         int buildkitGb = 3 * plot.diskGb();
         int outGb = 2 * plot.diskGb();
+        List<String> buildkitArguments = new ArrayList<>(
+            List.of("--addr", BUILDKIT_SOCKET, "--oci-worker-no-process-sandbox"));
+        List<V1VolumeMount> buildkitMounts = new ArrayList<>(List.of(
+            new V1VolumeMount().name("shared").mountPath("/shared"),
+            new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));
+        List<V1Volume> volumes = new ArrayList<>(List.of(
+            // BuildKit's socket.
+            diskVolume("shared", new Quantity("64Mi")),
+            diskVolume("buildkit-state", gib(buildkitGb)),
+            diskVolume("out", gib(outGb)),
+            groveVolume(plot)));
+        if (mirror != null) {
+            buildkitArguments.addAll(mirror.arguments());
+            buildkitMounts.add(mirror.mount());
+            volumes.add(mirror.volume());
+        }
         V1Container buildkit = new V1Container()
             .name("buildkitd")
             .image(config.buildkitImage())
             .restartPolicy("Always")
-            .args(List.of("--addr", BUILDKIT_SOCKET, "--oci-worker-no-process-sandbox"))
+            .args(buildkitArguments)
             .securityContext(new V1SecurityContext()
                 .runAsUser(1000L)
                 .runAsGroup(1000L)
@@ -101,9 +117,7 @@ final class GrovePodSpec {
                 .timeoutSeconds(10)
                 .failureThreshold(60))
             .resources(diskBounded(resources(plot), buildkitGb))
-            .volumeMounts(List.of(
-                new V1VolumeMount().name("shared").mountPath("/shared"),
-                new V1VolumeMount().name("buildkit-state").mountPath("/home/user/.local/share/buildkit")));
+            .volumeMounts(buildkitMounts);
         V1ResourceRequirements little = resources(plot).requests(Map.of(
             "cpu", new Quantity(Math.min(100, plot.spec().cpuCores() * 1000) + "m"),
             "memory", new Quantity(Math.min(256, plot.spec().memoryMb()) + "Mi")));
@@ -130,12 +144,7 @@ final class GrovePodSpec {
             .terminationGracePeriodSeconds(SLEEPER_GRACE_SECONDS)
             .initContainers(List.of(buildkit))
             .containers(List.of(builder))
-            .volumes(List.of(
-                // BuildKit's socket.
-                diskVolume("shared", new Quantity("64Mi")),
-                diskVolume("buildkit-state", gib(buildkitGb)),
-                diskVolume("out", gib(outGb)),
-                groveVolume(plot))));
+            .volumes(volumes));
     }
 
     /** What a grove's namespace must refuse, and is only ever asked about. */

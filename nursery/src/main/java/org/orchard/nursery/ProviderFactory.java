@@ -15,6 +15,7 @@ import org.orchard.nursery.kubernetes.KubernetesConfig;
 import org.orchard.nursery.kubernetes.KubernetesGroveProvider;
 import org.orchard.nursery.qemu.QemuConfig;
 import org.orchard.nursery.qemu.QemuGroveProvider;
+import org.orchard.nursery.woodshed.WoodshedSettings;
 import org.orchard.vine.ContainerCommandRunner;
 import org.orchard.vine.KubernetesClients;
 import software.amazon.awssdk.http.urlconnection.UrlConnectionHttpClient;
@@ -28,8 +29,11 @@ public class ProviderFactory {
 
     private final FruitGrower fruitGrower;
     private final DevcontainerCliConfig devcontainerCliConfig;
+    private final WoodshedSettings woodshed;
 
-    public ProviderFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig) {
+    public ProviderFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig,
+                           WoodshedSettings woodshed) {
+        this.woodshed = woodshed;
         this.fruitGrower = fruitGrower;
         this.devcontainerCliConfig = devcontainerCliConfig;
     }
@@ -39,7 +43,8 @@ public class ProviderFactory {
         UUID id = instance.id();
         String name = instance.name();
         return switch (instance.type()) {
-            case QEMU_LOCAL -> new QemuGroveProvider(id, name, (QemuConfig) bound, devcontainerCliConfig, fruitGrower);
+            case QEMU_LOCAL -> new QemuGroveProvider(id, name,
+                (QemuConfig) bound, devcontainerCliConfig, fruitGrower, woodshed);
             case AWS_EC2 -> buildEc2(id, name, (Ec2Config) bound);
             case GCP_COMPUTE -> new GoogleComputeGroveProvider(id, name, (GoogleComputeConfig) bound, fruitGrower);
             case AZURE_VM -> new AzureVmGroveProvider(id, name, (AzureConfig) bound, fruitGrower);
@@ -51,7 +56,7 @@ public class ProviderFactory {
             case KUBERNETES -> {
                 KubernetesConfig cfg = (KubernetesConfig) bound;
                 yield new KubernetesGroveProvider(id, name, cfg, devcontainerCliConfig, fruitGrower,
-                    KubernetesClients.create(cfg.kubeconfig()));
+                    KubernetesClients.create(cfg.kubeconfig()), woodshed);
             }
         };
     }
@@ -70,6 +75,6 @@ public class ProviderFactory {
             Duration.ofSeconds(5),
             Ec2InstanceWaiter.shellSshProbe(cfg.sshKeyPath())
         );
-        return new Ec2GroveProvider(id, name, cfg, operations, waiter, devcontainerCliConfig, fruitGrower);
+        return new Ec2GroveProvider(id, name, cfg, operations, waiter, devcontainerCliConfig, fruitGrower, woodshed);
     }
 }

@@ -58,6 +58,7 @@ class ProviderInstanceBootstrapTest {
         assertThat(qemu.type()).isEqualTo(ProviderType.QEMU_LOCAL);
         assertThat(qemu.isDefault()).isTrue();
         assertThat(qemu.config()).isEqualTo(ProviderConfigurations.toConfig(QemuConfig.platformDefaults()));
+        assertThat(qemu.config()).doesNotContainKeys("woodshedUrl", "woodshedRegistries");
 
         ProviderInstance container = byName.get("container");
         assertThat(container.type()).isEqualTo(ProviderType.CONTAINER);

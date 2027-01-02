@@ -1,5 +1,6 @@
 package org.orchard.nursery.aws;
 
+import org.orchard.nursery.woodshed.WoodshedSettings;
 import org.orchard.core.model.Plot;
 import org.orchard.core.model.ProviderType;
 import org.orchard.core.model.PlotState;
@@ -47,15 +48,21 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     private final Ec2Operations operations;
     private final Ec2InstanceWaiter waiter;
     private final DevcontainerCliConfig devcontainerCliConfig;
+    private final WoodshedSettings woodshed;
 
     public Ec2GroveProvider(UUID id, String name, Ec2Config config, Ec2Operations operations,
                             Ec2InstanceWaiter waiter, DevcontainerCliConfig devcontainerCliConfig,
-                            FruitGrower fruitGrower) {
+                            FruitGrower fruitGrower, WoodshedSettings woodshed) {
         super(id, name, Executors.newVirtualThreadPerTaskExecutor(), fruitGrower);
         this.config = config;
         this.operations = operations;
         this.waiter = waiter;
         this.devcontainerCliConfig = devcontainerCliConfig;
+        this.woodshed = woodshed;
+    }
+
+    WoodshedSettings woodshed() {
+        return woodshed;
     }
 
     @Override
@@ -72,8 +79,9 @@ public class Ec2GroveProvider extends AbstractVmGroveProvider<String> {
     protected String launch(VmPlot plot) {
         String publicKey = readPublicKey();
 
-        String userDataBase64 = Ec2UserData.renderBase64(
-            publicKey, plot.authorizedKeys(), devcontainerCliConfig.version());
+        String userDataBase64 = Ec2UserData.encode(Ec2UserData.render(
+            publicKey, plot.authorizedKeys(), devcontainerCliConfig.version(),
+            woodshed.url(), woodshed.registriesOrDefault()));
         String instanceType = config.machineType(plot.spec().cpuCores());
 
         Map<String, String> tags = Map.of(
