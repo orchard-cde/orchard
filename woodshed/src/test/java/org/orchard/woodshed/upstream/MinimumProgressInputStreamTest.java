@@ -1,45 +1,42 @@
 package org.orchard.woodshed.upstream;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpTimeoutException;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
 import java.util.OptionalLong;
+import org.mockito.MockedStatic;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mockStatic;
 
 class MinimumProgressInputStreamTest {
 
     private static final int REQUIRED = 64 * 1024;
 
     private Instant now = Instant.EPOCH;
+    private MockedStatic<Instant> time;
 
-    private final Clock clock = new Clock() {
-        @Override
-        public Instant instant() {
-            return now;
-        }
+    @BeforeEach
+    void controlTime() {
+        time = mockStatic(Instant.class, CALLS_REAL_METHODS);
+        time.when(Instant::now).thenAnswer(call -> now);
+    }
 
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(ZoneId zone) {
-            return this;
-        }
-    };
+    @AfterEach
+    void restoreTime() {
+        time.close();
+    }
 
     private record Chunk(int seconds, int bytes) {
     }
@@ -96,7 +93,7 @@ class MinimumProgressInputStreamTest {
         assertThatThrownBy(() -> in.read(new byte[REQUIRED])).isInstanceOf(HttpTimeoutException.class);
     }
 
-    /** Each read advances the clock and delivers one chunk. */
+    /** Each read advances the time and delivers one chunk. */
     private InputStream stream(OptionalLong length, long required, Chunk... chunks) {
         Deque<Chunk> script = new ArrayDeque<>(List.of(chunks));
         InputStream source = new InputStream() {
@@ -115,6 +112,6 @@ class MinimumProgressInputStreamTest {
                 return chunk.bytes();
             }
         };
-        return new MinimumProgressInputStream(source, clock, required, length);
+        return new MinimumProgressInputStream(source, required, length);
     }
 }

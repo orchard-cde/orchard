@@ -3,7 +3,6 @@ package org.orchard.woodshed.upstream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.http.HttpTimeoutException;
-import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -21,7 +20,6 @@ public final class MinimumProgressInputStream extends InputStream {
     public static final Duration WINDOW = Duration.ofSeconds(60);
 
     private final InputStream in;
-    private final Clock clock;
     private final long required;
     private final OptionalLong length;
     /** The arrivals that make up the current window, oldest first. */
@@ -34,9 +32,8 @@ public final class MinimumProgressInputStream extends InputStream {
      * @param required bytes each window must bring; {@link Long#MAX_VALUE} limits the whole body to one window
      * @param length the declared length of the body, if any
      */
-    public MinimumProgressInputStream(InputStream in, Clock clock, long required, OptionalLong length) {
+    public MinimumProgressInputStream(InputStream in, long required, OptionalLong length) {
         this.in = in;
-        this.clock = clock;
         this.required = required;
         this.length = length;
     }
@@ -53,10 +50,10 @@ public final class MinimumProgressInputStream extends InputStream {
 
     @Override
     public int read(byte[] buffer, int offset, int count) throws IOException {
-        Instant before = clock.instant();
+        Instant before = Instant.now();
         int read = in.read(buffer, offset, count);
         if (read >= 0) {
-            record(Duration.between(before, clock.instant()), read);
+            record(Duration.between(before, Instant.now()), read);
         }
         return read;
     }

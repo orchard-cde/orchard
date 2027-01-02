@@ -2,7 +2,7 @@ package org.orchard.woodshed.pull;
 
 import org.orchard.woodshed.FakeRegistry;
 import org.orchard.woodshed.FakeRegistry.Reply;
-import org.orchard.woodshed.SteppingClock;
+import org.orchard.woodshed.SteppingTime;
 import org.orchard.woodshed.config.WoodshedProperties;
 import org.orchard.woodshed.store.Digest;
 import org.orchard.woodshed.store.FileManifestStore;
@@ -36,16 +36,16 @@ class ManifestServiceTest {
                     Duration.ofSeconds(5), Duration.ofSeconds(5), 256,
                     Duration.ofSeconds(60), Duration.ofHours(24), DataSize.ofMegabytes(1),
                     DataSize.ofGigabytes(1), Duration.ofSeconds(60), 1024, Duration.ofHours(1), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64), DataSize.ofKilobytes(64));
-            // Each reading of the clock is 31 s later than the last: each gap is allowed, the rate is not.
-            var clock = new SteppingClock();
-            clock.step(Duration.ofSeconds(31));
             try (UpstreamClient upstreams = new UpstreamClient(properties)) {
-                var manifests = new ManifestService(upstreams, new FileManifestStore(storage), clock);
+                var manifests = new ManifestService(upstreams, new FileManifestStore(storage));
 
-                var result = manifests.resolve("docker.io", "library/trickle", "latest", null);
+                // Each reading of the time is 31 s later than the last: each gap is allowed, the rate is not.
+                try (var time = SteppingTime.step(Duration.ofSeconds(31))) {
+                    var result = manifests.resolve("docker.io", "library/trickle", "latest", null);
 
-                assertThat(result).isInstanceOfSatisfying(ManifestService.Result.Failed.class,
-                        failed -> assertThat(failed.status()).isEqualTo(HttpStatus.BAD_GATEWAY.value()));
+                    assertThat(result).isInstanceOfSatisfying(ManifestService.Result.Failed.class,
+                            failed -> assertThat(failed.status()).isEqualTo(HttpStatus.BAD_GATEWAY.value()));
+                }
             }
         }
     }
