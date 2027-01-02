@@ -56,7 +56,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # Trellis packages the acorn binaries built by :acorn, so every Gradle build needs Go.
+      # Trellis records the hashes of the acorn binaries built by :acorn, so every Gradle build needs Go.
       - name: Set up Go
         if: steps.changes.outputs.code == 'true'
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0

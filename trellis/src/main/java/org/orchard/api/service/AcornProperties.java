@@ -6,14 +6,19 @@ import java.time.Duration;
 
 /**
  * {@code orchard.acorn.*}: whether trellis installs and starts the acorn daemon in container
- * groves at all (default true; turn it off where no gateway runs), the CA file delivered
+ * groves at all (default true; turn it off where no gateway runs), where its binaries come from
+ * (see {@link AcornBinaries}), the CA file delivered
  * into the grove for the gateway's TLS (blank: acorn falls back to its embedded roots), and
  * how trellis authenticates to fence as its own client to issue and revoke per-grove secrets.
  */
 @ConfigurationProperties("orchard.acorn")
 public class AcornProperties {
 
+    static final String DEFAULT_DOWNLOAD_BASE_URL = "https://github.com/orchard-cde/orchard/releases/download";
+
     private boolean enabled = true;
+    private String binaryDir = "";
+    private String downloadBaseUrl = DEFAULT_DOWNLOAD_BASE_URL;
     private String caFile = "";
     private final Fence fence = new Fence();
 
@@ -39,6 +44,10 @@ public class AcornProperties {
 
     public boolean isEnabled() { return enabled; }
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
+    public String getBinaryDir() { return binaryDir; }
+    public void setBinaryDir(String binaryDir) { this.binaryDir = binaryDir; }
+    public String getDownloadBaseUrl() { return downloadBaseUrl; }
+    public void setDownloadBaseUrl(String downloadBaseUrl) { this.downloadBaseUrl = downloadBaseUrl; }
     public String getCaFile() { return caFile; }
     public void setCaFile(String caFile) { this.caFile = caFile; }
     public Fence getFence() { return fence; }

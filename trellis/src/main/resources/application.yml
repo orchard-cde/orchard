@@ -59,6 +59,10 @@ orchard:
   acorn:
     enabled: ${ORCHARD_ACORN_ENABLED:true}
     ca-file: ${ORCHARD_ACORN_CA_FILE:}
+    # Trellis downloads the daemon's binaries from the release of its own version. A directory
+    # holding orchard-acorn-linux-{amd64,arm64} replaces the download, and is not checksum-checked.
+    binary-dir: ${ORCHARD_ACORN_BINARY_DIR:}
+    download-base-url: ${ORCHARD_ACORN_DOWNLOAD_BASE_URL:https://github.com/orchard-cde/orchard/releases/download}
     fence:
       base-url: ${ORCHARD_ACORN_FENCE_BASE_URL:http://localhost:7779}
       client-id: ${ORCHARD_ACORN_FENCE_CLIENT_ID:orchard-trellis}

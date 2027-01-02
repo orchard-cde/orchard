@@ -66,7 +66,10 @@ tasks.register<Test>("integrationTest") {
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
-    dependsOn(prepareQemuBaseImage, ":gateway:bootJar", ":woodshed:bootJar")
+    dependsOn(prepareQemuBaseImage, ":gateway:bootJar", ":woodshed:bootJar", ":acorn:buildAgent")
+    // A source build has no release for trellis to download acorn from.
+    systemProperty("orchard.acorn.binary-dir", project(":acorn").layout.buildDirectory
+        .dir("agent/${project(":acorn").version}").get().asFile.absolutePath)
     systemProperty("junit.jupiter.execution.timeout.default", "15m")
     systemProperty("orchard.e2e.require-qemu", providers.gradleProperty("orchard.e2e.require-qemu").getOrElse("false"))
     systemProperty("orchard.e2e.require-container", providers.gradleProperty("orchard.e2e.require-container").getOrElse("false"))

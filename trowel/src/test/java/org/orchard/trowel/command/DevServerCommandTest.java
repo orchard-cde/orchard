@@ -1297,4 +1297,62 @@ class DevServerCommandTest {
 
         assertThat(outContent.toString()).contains("could not select the default provider instance: boom");
     }
+
+    private Path serverJarOfVersion(String version) throws java.io.IOException {
+        Path jar = Files.createDirectories(tempDir.resolve(".orchard/bin")).resolve("orchard-server.jar");
+        try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new java.util.jar.JarEntry("META-INF/build-info.properties"));
+            out.write(("build.version=" + version + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        return jar;
+    }
+
+    private Path installedAcorn() throws java.io.IOException {
+        Path dir = Files.createDirectories(tempDir.resolve(".orchard/bin/acorn"));
+        Files.writeString(dir.resolve("orchard-acorn-linux-amd64"), "amd64");
+        Files.writeString(dir.resolve("orchard-acorn-linux-arm64"), "arm64");
+        return dir;
+    }
+
+    private static DevServerCommand.Start start(java.util.Map<String, String> environment) {
+        var start = new DevServerCommand.Start();
+        start.environment = environment;
+        return start;
+    }
+
+    @Test
+    void aServerBuiltFromSourceReadsTheInstalledAcornBinaries() throws java.io.IOException {
+        Path dir = installedAcorn();
+
+        var command = start(java.util.Map.of()).buildCommand(serverJarOfVersion("0.1.0-SNAPSHOT"));
+
+        assertThat(command).contains("--orchard.acorn.binary-dir=" + dir);
+    }
+
+    @Test
+    void aReleasedServerDownloadsRatherThanReadingLeftoverBinaries() throws java.io.IOException {
+        installedAcorn();
+
+        var command = start(java.util.Map.of()).buildCommand(serverJarOfVersion("1.2.3"));
+
+        assertThat(command).noneMatch(arg -> arg.startsWith("--orchard.acorn.binary-dir"));
+    }
+
+    @Test
+    void theOperatorsAcornDirectoryWinsOverTheInstalledOne() throws java.io.IOException {
+        installedAcorn();
+
+        var command = start(java.util.Map.of("ORCHARD_ACORN_BINARY_DIR", "/elsewhere"))
+            .buildCommand(serverJarOfVersion("0.1.0-SNAPSHOT"));
+
+        assertThat(command).noneMatch(arg -> arg.startsWith("--orchard.acorn.binary-dir"));
+    }
+
+    @Test
+    void aSourceBuildWithoutInstalledBinariesPassesNoDirectory() throws java.io.IOException {
+        var command = start(java.util.Map.of()).buildCommand(serverJarOfVersion("0.1.0-SNAPSHOT"));
+
+        assertThat(command).noneMatch(arg -> arg.startsWith("--orchard.acorn.binary-dir"));
+    }
 }

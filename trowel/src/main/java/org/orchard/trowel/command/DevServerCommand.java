@@ -172,6 +172,9 @@ public class DevServerCommand implements Callable<Integer> {
         @Option(names = {"--no-gateway"}, description = "Start without the SSH gateway")
         boolean noGateway;
 
+        // Test seam: the environment the server inherits.
+        Map<String, String> environment = System.getenv();
+
         // Shared by fence and trellis for one start. Passed in their environments, never in argv.
         final String trellisClientSecret = newSecret();
 
@@ -314,9 +317,32 @@ public class DevServerCommand implements Callable<Integer> {
                 command.add("--orchard.acorn.enabled=true");
                 command.add("--orchard.acorn.ca-file=" + acornCaPath());
                 command.add("--orchard.acorn.fence.base-url=http://localhost:" + fencePort);
+                // A source build has no release to download acorn from. An argument would
+                // override the operator's variable, so it is only added when that is unset.
+                Path acorn = orchardHome().resolve("bin").resolve("acorn");
+                if (!environment.containsKey("ORCHARD_ACORN_BINARY_DIR") && Files.isDirectory(acorn)
+                        && isSourceBuild(jar)) {
+                    command.add("--orchard.acorn.binary-dir=" + acorn);
+                }
             }
 
             return command;
+        }
+
+        private static boolean isSourceBuild(Path serverJar) {
+            try (var jar = new java.util.jar.JarFile(serverJar.toFile())) {
+                var entry = jar.getEntry("META-INF/build-info.properties");
+                if (entry == null) {
+                    return false;
+                }
+                var info = new java.util.Properties();
+                try (var in = jar.getInputStream(entry)) {
+                    info.load(in);
+                }
+                return info.getProperty("build.version", "").endsWith("-SNAPSHOT");
+            } catch (IOException e) {
+                return false;
+            }
         }
 
         /**

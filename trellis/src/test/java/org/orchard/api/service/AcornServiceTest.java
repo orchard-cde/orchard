@@ -32,7 +32,6 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -129,7 +128,7 @@ class AcornServiceTest {
         properties.setEnabled(true);
         service = new AcornService(properties, gateway, fence, arch -> {
             requestedArches.add(arch);
-            return Optional.of(FAKE_BINARY);
+            return FAKE_BINARY;
         });
         when(fence.issue(groveId)).thenReturn(SECRET);
     }
@@ -283,7 +282,7 @@ class AcornServiceTest {
     }
 
     private AcornService serviceWithBinary(String script) {
-        return new AcornService(properties, gateway, fence, arch -> Optional.of(script.getBytes(StandardCharsets.UTF_8)));
+        return new AcornService(properties, gateway, fence, arch -> script.getBytes(StandardCharsets.UTF_8));
     }
 
     @Test
@@ -409,6 +408,21 @@ class AcornServiceTest {
         assertThatThrownBy(() -> service.start(provider, groveWith(plot), ripeFruit()))
             .hasMessageContaining("riscv64");
         verify(fence, never()).issue(any());
+    }
+
+    @Test
+    void start_noBinaryAvailable_failsSayingWhy_beforeIssuingAnySecret() {
+        EngineContainerPlot plot = enginePlot();
+        stubEngineTarget(plot);
+        service = new AcornService(properties, gateway, fence, arch -> {
+            throw new IllegalStateException("could not download it");
+        });
+
+        assertThatThrownBy(() -> service.start(provider, groveWith(plot), ripeFruit()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining(groveId.toString())
+            .hasMessageContaining("could not download it");
+        verifyNoInteractions(fence);
     }
 
     @Test

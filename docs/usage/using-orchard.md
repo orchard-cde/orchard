@@ -264,12 +264,22 @@ Acorn is on by default, and a container grove fails to plant if trellis cannot r
 | trellis | `ORCHARD_ACORN_FENCE_CLIENT_SECRET` | The same secret as fence's. `ORCHARD_ACORN_FENCE_CLIENT_ID` defaults to `orchard-trellis`. |
 | trellis | `ORCHARD_GATEWAY_ACORN_URL` | Where every grove reaches the gateway; default `wss://host.docker.internal:8443/acorn/v1/connect`. |
 | trellis | `ORCHARD_ACORN_FENCE_BASE_URL` | Fence's URL; default `http://localhost:7779`. |
+| trellis | `ORCHARD_ACORN_BINARY_DIR` | Blank for a release. A directory holding the binaries, [read instead of downloading](#acorn-binaries). |
+| trellis | `ORCHARD_ACORN_DOWNLOAD_BASE_URL` | Where trellis downloads the binaries from; default `https://github.com/orchard-cde/orchard/releases/download`. |
 | trellis | `ORCHARD_ACORN_CA_FILE` | Extra CA for acorn to trust, delivered into each grove; readable by trellis. Blank: acorn trusts the image's root certificates, or the public roots it carries when the image has none. |
 | gateway | `GATEWAY_ACORN_PORT` | Listener port; default `8443`. |
 | gateway | `GATEWAY_ACORN_BIND_ADDRESS` | Default `0.0.0.0`. |
 | gateway | `GATEWAY_ACORN_TLS_CERT`, `GATEWAY_ACORN_TLS_KEY` | Your PEM certificate chain and PKCS8 key; set both or neither. |
 | gateway | `GATEWAY_ACORN_CA_PATH` | Where the generated CA is kept when you give no certificate; default `~/.orchard/gateway-ca.pem`. |
 | gateway | `GATEWAY_ACORN_MAX_QUEUED_CONTROL_BYTES` | Bytes of non-data frames queued on one acorn connection before it is dropped (`orchard.gateway.acorn-max-queued-control-bytes`); default `4194304`, at least `65536`. |
+
+### Acorn binaries
+
+Neither the trellis jar nor its image contains the daemon. A released trellis downloads `orchard-acorn-linux-amd64` and `orchard-acorn-linux-arm64` from the release of its own version, as `<base>/v<version>/<name>`, when it starts. It accepts only a file whose SHA-256 matches the one built into it, and keeps it under `~/.orchard/acorn/<version>/`, where it is checked again before use. If that directory cannot be written, as in a container with no writable home, the download is held in memory and repeated after a restart. A failed download does not stop trellis: it is tried again when a grove needs that binary, and if it still fails the grove is blighted with the reason.
+
+- **Mirror:** set `ORCHARD_ACORN_DOWNLOAD_BASE_URL` to a server with the same `v<version>/<name>` layout. The checksum still applies.
+- **Air-gapped:** put both files from the release in a directory trellis can read (mount it into the container) and set `ORCHARD_ACORN_BINARY_DIR` to it. **Files from this directory are not checksum-checked**; they run in users' groves and hold each grove's secret, so check them against the release's `checksums-sha256.txt` and keep the directory writable only by you.
+- **Built from source:** there is no release to download. `./gradlew :acorn:buildAgent` writes the files to `acorn/build/agent/<version>/`; set `ORCHARD_ACORN_BINARY_DIR` to that directory. `./gradlew :trellis:bootRun` sets it for you, and so does `trowel dev-server start` [after `./gradlew install`](using-dev-server.md#container-grove-ssh).
 
 ### Port and firewall
 

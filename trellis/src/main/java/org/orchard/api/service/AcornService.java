@@ -14,12 +14,10 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -29,7 +27,7 @@ import java.util.function.Function;
  * and pod groves are never touched — acorn exists only where a grove must dial the gateway out
  * of a container.
  *
- * <p>The binary (static Go builds packaged from {@code :acorn} onto the classpath), the daemon
+ * <p>The binary (a static Go build from {@code :acorn}, see {@link AcornBinaries}), the daemon
  * config and optionally the gateway CA are copied in over {@code <cli> exec -i -u <user>} stdin
  * into {@code ~/.orchard-acorn/}, each via a temp file renamed into place, owned by the remote
  * user. The per-grove secret fence issues on every start appears only inside the config file's
@@ -48,28 +46,20 @@ public final class AcornService {
     private final AcornProperties properties;
     private final GatewayAddress gateway;
     private final FenceAgentClient fence;
-    private final Function<String, Optional<byte[]>> binaries;
+    private final Function<String, byte[]> binaries;
 
     @Autowired
-    public AcornService(AcornProperties properties, GatewayAddress gateway, FenceAgentClient fence) {
-        this(properties, gateway, fence, AcornService::classpathBinary);
+    public AcornService(AcornProperties properties, GatewayAddress gateway, FenceAgentClient fence,
+                        AcornBinaries binaries) {
+        this(properties, gateway, fence, binaries::get);
     }
 
     AcornService(AcornProperties properties, GatewayAddress gateway, FenceAgentClient fence,
-                 Function<String, Optional<byte[]>> binaries) {
+                 Function<String, byte[]> binaries) {
         this.properties = properties;
         this.gateway = gateway;
         this.fence = fence;
         this.binaries = binaries;
-    }
-
-    private static Optional<byte[]> classpathBinary(String goArch) {
-        String resource = "/acorn/orchard-acorn-linux-" + goArch;
-        try (InputStream in = AcornService.class.getResourceAsStream(resource)) {
-            return in == null ? Optional.empty() : Optional.of(in.readAllBytes());
-        } catch (IOException e) {
-            throw new IllegalStateException("could not read packaged acorn binary " + resource, e);
-        }
     }
 
     /**
@@ -98,8 +88,12 @@ public final class AcornService {
             }
             String cli = target.runtime().cli();
             String goArch = resolveGoArch(target, cli, containerId);
-            byte[] binary = binaries.apply(goArch).orElseThrow(() -> new IllegalStateException(
-                "no acorn binary packaged for architecture '" + goArch + "' (grove " + grove.id() + ")"));
+            byte[] binary;
+            try {
+                binary = binaries.apply(goArch);
+            } catch (IllegalStateException e) {
+                throw new IllegalStateException("acorn cannot start in grove " + grove.id() + ": " + e.getMessage(), e);
+            }
 
             String secret = fence.issue(grove.id());
             String dir = resolveHome(target, containerId, user) + "/.orchard-acorn";

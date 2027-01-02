@@ -28,7 +28,7 @@ The rest of this guide covers the **manual contributor workflow** — running Tr
 |-------------|---------|---------|
 | Java | 25+, a Java 25 `java` on `PATH` | Backend (Trellis) and CLI (Trowel); `trowel dev-server` runs orchard-server, fence and the gateway with `java -jar` |
 | Docker & Docker Compose | Latest | PostgreSQL and devcontainer runtime |
-| Go | 1.26+ | Building Trellis, which compiles the acorn daemon it installs in container groves |
+| Go | 1.26+ | Building Trellis, which compiles the acorn daemon and records its checksums |
 | QEMU | Latest | VM engine for the `qemu-local` instance |
 | docker or podman | Latest | Container engine for the `container` instance; groves run on it. It must be reachable (`docker info` or `podman info` succeeds) |
 | devcontainer CLI | 0.93.0 | Used by the `container` instance to build and start each grove's devcontainer on that engine: `npm install -g @devcontainers/cli@0.93.0` |
@@ -55,6 +55,8 @@ This starts PostgreSQL on `localhost:5432` with database `orchard`, user `orchar
 ```bash
 ./gradlew :trellis:bootRun
 ```
+
+`bootRun` points Trellis at the acorn binaries it just built, unless `ORCHARD_ACORN_BINARY_DIR` is set. Running the jar with `java -jar` instead, set it yourself, [as for any source build](using-orchard.md#acorn-binaries).
 
 Trellis starts on **port 8080**. It runs Flyway migrations on startup to create the database schema.
 
@@ -98,6 +100,8 @@ The container provider runs repository-controlled commands and mounts with the t
 ### Container grove SSH
 
 Through the gateway, container groves support shell (with window resize), exec, sftp and `-L` port forwarding. A daemon in the grove, [acorn](using-orchard.md#ssh-into-container-groves-acorn), dials out to the gateway for this. Clear and replant container groves that were planted before acorn. `--no-auth` and `--no-gateway` neither install nor start it.
+
+A released `orchard-server.jar` [downloads the daemon's binaries](using-orchard.md#acorn-binaries). One built from source cannot: `./gradlew install` puts them in `~/.orchard/bin/acorn/`, and `dev-server start` points a `-SNAPSHOT` server there unless `ORCHARD_ACORN_BINARY_DIR` is set. If you copy the server jar by hand, copy `acorn/build/agent/<version>/orchard-acorn-linux-*` to that directory too, and again after changing acorn.
 
 When `dev-server start` runs the gateway it enables acorn, generates a secret for trellis to authenticate to fence with (new at each start, passed in the environment) and hands trellis the gateway's generated CA.
 
@@ -159,6 +163,7 @@ The key path is the `sshKeyPath` field of the `qemu-local` instance; to inject a
 |---------|-------|-----|
 | Container grove BLIGHTED at plant | No reachable engine or wrong devcontainer CLI version | Check `docker info`/`podman info` and `devcontainer --version` prints `0.93.0` |
 | `acorn is not connected` over SSH | The grove's daemon cannot reach the gateway, or has not yet | Retry after a minute; then check `~/.orchard-acorn/daemon.log` in the grove, that the gateway log shows the acorn listener, and the host firewall |
+| Container grove BLIGHTED with `acorn binary ... is unavailable` | Trellis could not download acorn, or `ORCHARD_ACORN_BINARY_DIR` lacks it | See [acorn binaries](using-orchard.md#acorn-binaries) |
 | VM stuck in SPROUTING | QEMU not installed or base image missing | Verify `qemu-system-x86_64` is on PATH and base image exists |
 | Connection refused on :8080 | Trellis not running | Run `./gradlew :trellis:bootRun` |
 | PostgreSQL connection error | Database not started | Run `docker compose up -d postgres` |
