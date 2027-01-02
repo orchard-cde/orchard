@@ -8,6 +8,8 @@ import org.orchard.gateway.acorn.AcornRegistry;
 import org.orchard.gateway.acorn.AcornStream;
 import org.orchard.gateway.acorn.protocol.Messages;
 import org.orchard.gateway.api.TrellisApiClient;
+import org.apache.sshd.server.Environment;
+import org.apache.sshd.server.Signal;
 import org.apache.sshd.server.channel.ChannelSession;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -54,6 +56,7 @@ class AcornAgentInteropTest {
     private static String unavailable;
 
     private final UUID groveId = UUID.randomUUID();
+    private final AcornCommandTest.FakeEnvironment environment = new AcornCommandTest.FakeEnvironment();
     private Process agent;
     private AcornRegistry registry;
     private AcornConnection connection;
@@ -86,8 +89,13 @@ class AcornAgentInteropTest {
     @BeforeEach
     void connect() throws Exception {
         assumeTrue(binary != null, unavailable);
-        agent = new ProcessBuilder(binary.toString(), "serve")
-                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        ProcessBuilder serve = new ProcessBuilder(binary.toString(), "serve")
+                .redirectError(ProcessBuilder.Redirect.INHERIT);
+        // A home of the test's own, whose .profile only a login shell reads.
+        Path home = Files.createTempDirectory(buildDir, "home");
+        Files.writeString(home.resolve(".profile"), "FROM_PROFILE=yes\n");
+        serve.environment().put("HOME", home.toString());
+        agent = serve.start();
         OutputStream toAgent = agent.getOutputStream();
         registry = new AcornRegistry(mock(TrellisApiClient.class), Clock.systemUTC(), Duration.ofSeconds(60));
         AtomicReference<AcornConnection> self = new AtomicReference<>();
@@ -151,8 +159,62 @@ class AcornAgentInteropTest {
         acorn.setOutputStream(run.stdout());
         acorn.setErrorStream(run.stderr());
         acorn.setExitCallback((code, message, now) -> run.exit().complete(code));
-        acorn.start(mock(ChannelSession.class), new AcornCommandTest.FakeEnvironment());
+        acorn.start(mock(ChannelSession.class), environment);
         return run;
+    }
+
+    /** What {@code ssh -T <grove> < script.sh} gets: a shell request with no pty-req. */
+    @Test
+    void shellWithoutAPty_isALoginShellReadingStdin_withStderrApart() throws Exception {
+        // A TERM variable alone asks for no terminal.
+        environment.env.put(Environment.ENV_TERM, "xterm");
+        Run run = start(RelayCommand.Mode.SHELL, null, new ByteArrayInputStream(("""
+                if [ -t 0 ] || [ -t 1 ] || [ -t 2 ]; then echo tty; else echo pipes; fi
+                echo "$FROM_PROFILE $TERM"
+                echo oops >&2
+                exit 7
+                """).getBytes(StandardCharsets.UTF_8)));
+
+        assertThat(run.awaitExit()).isEqualTo(7);
+        assertThat(run.stdout().toString()).isEqualTo("pipes\nyes xterm\n");
+        assertThat(run.stderr().toString()).isEqualTo("oops\n");
+    }
+
+    @Test
+    void shellWithoutAPty_endsAtStdinEof() throws Exception {
+        Run run = start(RelayCommand.Mode.SHELL, null,
+                new ByteArrayInputStream("echo last\n".getBytes(StandardCharsets.UTF_8)));
+
+        assertThat(run.awaitExit()).isZero();
+        assertThat(run.stdout().toString()).isEqualTo("last\n");
+    }
+
+    @Test
+    void shellWithoutAPty_takesWindowChangesAndSignals() throws Exception {
+        PipedOutputStream client = new PipedOutputStream();
+        Run run = start(RelayCommand.Mode.SHELL, null, new PipedInputStream(client));
+        client.write("echo up\n".getBytes(StandardCharsets.UTF_8));
+        client.flush();
+        awaitStdout(run, "up\n");
+
+        environment.env.put(Environment.ENV_COLUMNS, "120");
+        environment.env.put(Environment.ENV_LINES, "50");
+        environment.fire(Signal.WINCH);
+        client.write("echo still\n".getBytes(StandardCharsets.UTF_8));
+        client.flush();
+        awaitStdout(run, "up\nstill\n");
+
+        environment.fire(Signal.TERM);
+        assertThat(run.awaitExit()).isEqualTo(128 + 15);
+        assertThat(connection.isClosed()).isFalse();
+    }
+
+    private static void awaitStdout(Run run, String expected) throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (!run.stdout().toString().equals(expected) && System.nanoTime() < end) {
+            Thread.sleep(10);
+        }
+        assertThat(run.stdout().toString()).isEqualTo(expected);
     }
 
     private Run exec(String command, String stdin) throws IOException {

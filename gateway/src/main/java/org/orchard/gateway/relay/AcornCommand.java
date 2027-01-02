@@ -34,8 +34,9 @@ import java.util.concurrent.atomic.AtomicReference;
  * SSH EOF (output after that is still delivered); agent output becomes stdout/stderr; the
  * {@code EXIT} status becomes the channel's exit status once the agent has sent
  * {@code CLOSE} and every byte before it has been written to the client. Window changes and signals are forwarded as {@code WINCH} and
- * {@code SIGNAL} frames. An exec channel with a pty-req runs its command on a PTY
- * ({@code OPEN_SHELL}), where stderr arrives merged into stdout.
+ * {@code SIGNAL} frames. A channel with a pty-req runs its shell or command on a PTY
+ * ({@code OPEN_SHELL}), where stderr arrives merged into stdout. Without one it runs on pipes
+ * ({@code OPEN_EXEC}), a shell request included, and the agent ignores window changes.
  *
  * <p>Agent output is handed to a writer thread through a queue, and stream budget is returned
  * ({@code consumed}) only after the SSH client has taken the bytes. A client that stops reading
@@ -49,6 +50,11 @@ public class AcornCommand extends AbstractCommandSupport {
     private static final int NO_STATUS = 255;
     private static final int CHUNK = 32 * 1024;
     private static final int WRITE_CHUNK = 8192;
+    /**
+     * The agent's PTY login shell ({@code startShell} in acorn's shell.go), as an exec command for a
+     * shell request without a pty-req. {@code exec} leaves no wrapper between it and signals.
+     */
+    private static final String LOGIN_SHELL = "exec /bin/sh -l";
 
     private record Chunk(byte[] data, boolean stderr) {}
 
@@ -320,7 +326,9 @@ public class AcornCommand extends AbstractCommandSupport {
                     ? openShell(env, envVars, cwd, userHint, line)
                     : new Messages.OpenExec(line, envVars, cwd);
             }
-            case SHELL -> openShell(env, envVars, cwd, userHint, "");
+            case SHELL -> ptyRequested
+                ? openShell(env, envVars, cwd, userHint, "")
+                : new Messages.OpenExec(LOGIN_SHELL, envVars, cwd);
         };
     }
 

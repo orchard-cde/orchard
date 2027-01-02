@@ -338,7 +338,7 @@ class AcornCommandTest {
         env.env.put(Environment.ENV_COLUMNS, "100");
         env.env.put(Environment.ENV_LINES, "40");
         AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.SHELL, null);
-        Run run = start(command, blockingStdin(), env);
+        Run run = start(command, blockingStdin(), env, ptyChannel());
 
         Frame open = agent.awaitOpen();
         assertThat(open.type()).isEqualTo(FrameType.OPEN_SHELL);
@@ -364,6 +364,21 @@ class AcornCommandTest {
 
         assertThat(run.awaitExit()).isEqualTo(0);
         assertThat(run.out()).isEqualTo("$ ");
+    }
+
+    @Test
+    void shellWithoutAPty_sendsOpenExecOfTheLoginShell() throws Exception {
+        FakeAgent agent = new FakeAgent();
+        FakeEnvironment env = new FakeEnvironment();
+        env.env.put(Environment.ENV_TERM, "xterm");
+        AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.SHELL, null);
+        start(command, blockingStdin(), env);
+
+        Frame open = agent.awaitOpen();
+        assertThat(open.type()).isEqualTo(FrameType.OPEN_EXEC);
+        assertThat((Messages.OpenExec) Messages.decode(open.type(), open.payload()))
+            .isEqualTo(new Messages.OpenExec("exec /bin/sh -l", Map.of(Environment.ENV_TERM, "xterm"), "/workspaces/app"));
+        command.destroy(mock(ChannelSession.class));
     }
 
     @Test
@@ -642,7 +657,7 @@ class AcornCommandTest {
         env.env.put(Environment.ENV_USER, "grove-login-name");
         env.env.put("FOO", "bar");
         AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.SHELL, null);
-        start(command, blockingStdin(), env);
+        start(command, blockingStdin(), env, ptyChannel());
 
         Frame open = agent.awaitOpen();
         Messages.OpenShell shell = (Messages.OpenShell) Messages.decode(open.type(), open.payload());
@@ -668,7 +683,7 @@ class AcornCommandTest {
         FakeAgent agent = new FakeAgent();
         FakeEnvironment env = new FakeEnvironment();
         AcornCommand command = new AcornCommand(route(agent.groveId), agent.registry, RelayCommand.Mode.SHELL, null);
-        start(command, blockingStdin(), env);
+        start(command, blockingStdin(), env, ptyChannel());
         Frame open = agent.awaitOpen();
 
         env.env.put(Environment.ENV_COLUMNS, "132");

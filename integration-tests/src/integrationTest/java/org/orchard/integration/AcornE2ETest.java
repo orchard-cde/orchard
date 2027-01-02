@@ -401,13 +401,14 @@ class AcornE2ETest {
     private static void assertTrowelConnect(Trowel trowel, String step) throws Exception {
         List<String> connect = trowel.argv("grove", "connect", trowel.groveId().toString());
 
-        // Which stream the output arrives on is not asserted: a container grove gives a shell a PTY
-        // even when ssh asked for none, which merges stderr into stdout.
+        // Exact output: an echo of the input, a prompt or a merged stderr would all show in it.
         Result piped = execute(trowel.process(connect),
-            "printf '%s-%s\\n' trowel out; printf '%s-%s\\n' trowel err >&2; exit 7\n", true);
+            "if [ -t 0 ]; then echo tty; fi; echo trowel-out; echo trowel-err >&2; exit 7\n", true);
         assertThat(piped.exit()).as("%s: trowel connect exit code (%s)", step, piped).isEqualTo(7);
-        assertThat(piped.out() + piped.err()).as("%s: trowel connect output (%s)", step, piped)
-            .contains("trowel-out", "trowel-err");
+        // trowel's own preamble ends at the first blank line; the rest is what ssh wrote.
+        assertThat(piped.out().substring(piped.out().indexOf("\n\n") + 2))
+            .as("%s: trowel connect stdout (%s)", step, piped).isEqualTo("trowel-out\n");
+        assertThat(piped.err()).as("%s: trowel connect stderr (%s)", step, piped).isEqualTo("trowel-err\n");
 
         // script(1) supplies the local terminal without which ssh asks for no PTY. Its input stays
         // open until the session ends.
