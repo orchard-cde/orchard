@@ -87,9 +87,10 @@ java -jar trowel/build/libs/trowel-0.1.0-SNAPSHOT-all.jar status
 
 ## Verifying a Feature
 
-CI runs `./gradlew build compileIntegrationTestJava`, which compiles the integration tests, and a
-separate "Container e2e" job that runs `ContainerGroveE2ETest` on a hosted runner; the QEMU
-suites, `FruitGrowerIT` among them, and `KubernetesGroveE2ETest` never run in CI. Before declaring a feature complete, run both of these
+CI runs `./gradlew build compileIntegrationTestJava :woodshed:compileJmhJava`, which also compiles
+the integration tests and the Woodshed benchmarks, and a separate "Container e2e" job that runs
+`ContainerGroveE2ETest` on a hosted runner; the QEMU suites, `FruitGrowerIT` among them, and
+`KubernetesGroveE2ETest` never run in CI. Before declaring a feature complete, run both of these
 locally and report the results:
 
 ```bash

@@ -189,3 +189,13 @@ Container groves are built by the engine on the server's host, so set that engin
 3. Restart Docker.
 
 `docker pull` and `docker build` then go through Woodshed. The limits above about a mirror that never answers apply.
+
+## Benchmarks
+
+JMH benchmarks for Woodshed run from source:
+
+```bash
+./gradlew :woodshed:jmh
+```
+
+Results are written to `woodshed/build/results/jmh/results.json`. `-Pjmh.include=<regex,...>` runs only the benchmarks that match. `-Pjmh.quick` is a smoke run that checks they work; its numbers mean nothing.
