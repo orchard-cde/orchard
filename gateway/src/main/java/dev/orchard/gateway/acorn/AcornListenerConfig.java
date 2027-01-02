@@ -83,6 +83,8 @@ public class AcornListenerConfig {
         Thread acceptThread = Thread.ofPlatform().daemon(true).name("acorn-accept").start(() -> acceptLoop(server,
                 raw -> Thread.ofVirtual().name("acorn-connection").start(() -> {
                     try {
+                        // Small WINDOW frames must not wait on the agent's delayed ACK.
+                        raw.setTcpNoDelay(true);
                         endpoint.handle(tls.createSocket(raw, (InputStream) null, true), raw);
                     } catch (IOException e) {
                         log.debug("acorn TLS setup failed: {}", e.getMessage());

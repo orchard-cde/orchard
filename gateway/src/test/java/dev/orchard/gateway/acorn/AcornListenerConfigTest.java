@@ -15,6 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 
 class AcornListenerConfigTest {
@@ -54,6 +56,23 @@ class AcornListenerConfigTest {
         properties.setAcornPort(port);
         properties.setAcornCaPath(dir.resolve("gateway-ca.pem").toString());
         return properties;
+    }
+
+    @Test
+    void anAcceptedSocketSendsWithoutWaitingToCoalesce(@TempDir Path dir) throws Exception {
+        AcornEndpoint endpoint = mock(AcornEndpoint.class);
+        CompletableFuture<Boolean> noDelay = new CompletableFuture<>();
+        doAnswer(invocation -> {
+            try (Socket accepted = invocation.getArgument(1)) {
+                noDelay.complete(accepted.getTcpNoDelay());
+            }
+            return null;
+        }).when(endpoint).handle(any(), any());
+
+        try (var handle = new AcornListenerConfig().acornServer(propertiesOn(0, dir), endpoint);
+             Socket client = new Socket("127.0.0.1", handle.boundPort())) {
+            assertThat(noDelay.get(5, TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     @Test
