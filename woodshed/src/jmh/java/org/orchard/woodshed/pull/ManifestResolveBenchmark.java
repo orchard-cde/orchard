@@ -22,6 +22,7 @@ import org.orchard.woodshed.upstream.UpstreamClient;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
 /** A manifest by digest and by tag, from the store and from a loopback upstream. */
@@ -112,8 +113,11 @@ public class ManifestResolveBenchmark {
         }
     }
 
-    @State(Scope.Thread)
-    public static class NotStored extends Service {
+    /**
+     * The service still answers when it cannot store what it fetched, so the subclasses look in the store after
+     * each invocation.
+     */
+    public abstract static class NotStored extends Service {
 
         @Setup
         public void setUp() throws IOException {
@@ -129,6 +133,35 @@ public class ManifestResolveBenchmark {
         public void tearDown() throws IOException {
             stop();
         }
+
+        void checkManifestSaved() {
+            if (new FileManifestStore(directory).find(digest).isEmpty()) {
+                throw new IllegalStateException("the manifest was not stored");
+            }
+        }
+    }
+
+    @State(Scope.Thread)
+    public static class NotStoredByDigest extends NotStored {
+
+        @TearDown(Level.Invocation)
+        public void check() {
+            checkManifestSaved();
+        }
+    }
+
+    /** A tag is recorded for a lookup by tag only. */
+    @State(Scope.Thread)
+    public static class NotStoredByTag extends NotStored {
+
+        @TearDown(Level.Invocation)
+        public void check() {
+            checkManifestSaved();
+            Optional<Digest> tagged = new FileManifestStore(directory).findTag(BenchRegistry.UPSTREAM, REPOSITORY, TAG);
+            if (!tagged.equals(Optional.of(digest))) {
+                throw new IllegalStateException("the tag was not recorded, found " + tagged);
+            }
+        }
     }
 
     @Benchmark
@@ -143,12 +176,12 @@ public class ManifestResolveBenchmark {
     }
 
     @Benchmark
-    public ManifestService.Result byDigestNotStored(NotStored state) throws InterruptedException {
+    public ManifestService.Result byDigestNotStored(NotStoredByDigest state) throws InterruptedException {
         return state.resolve(state.digest.toString(), false);
     }
 
     @Benchmark
-    public ManifestService.Result byTagNotStored(NotStored state) throws InterruptedException {
+    public ManifestService.Result byTagNotStored(NotStoredByTag state) throws InterruptedException {
         return state.resolve(TAG, false);
     }
 }

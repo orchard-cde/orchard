@@ -28,7 +28,10 @@ jmh {
     // Without this a benchmark that throws is only logged and the task passes.
     failOnError.set(true)
     // -Pjmh.include=<regex,...> selects benchmarks; -Pjmh.quick checks that they run, its numbers mean nothing.
-    providers.gradleProperty("jmh.include").orNull?.let { includes.set(it.split(",")) }
+    // The plugin joins several includes with commas into one regex that matches nothing, so they are joined here.
+    providers.gradleProperty("jmh.include").orNull?.let { include ->
+        includes.set(listOf(include.split(",").joinToString("|") { "(?:$it)" }))
+    }
     if (providers.gradleProperty("jmh.quick").isPresent) {
         warmupIterations.set(0)
         iterations.set(1)
