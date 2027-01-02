@@ -42,11 +42,11 @@ class ConstructorInjectionRuleTest {
             "org.springframework.boot.autoconfigure.SpringBootApplication",
             "org.springframework.boot.test.context.SpringBootTest");
 
-    /** Top-level types that keep field injection. */
+    /** Types whose own fields keep field injection; enclosing and nested types are not covered. */
     private static final Set<String> ALLOWLIST = Set.of(
-            // Its abstract nested Base holds an @Autowired MockMvc, and Base's only subclasses are
+            // This abstract nested class holds an @Autowired MockMvc, and its only subclasses are
             // excluded @SpringBootTest classes, which cannot pass it through a constructor.
-            "dev.orchard.fence.security.OrchardUiClientTest");
+            "dev.orchard.fence.security.OrchardUiClientTest.Base");
 
     private static final List<String> SOURCE_SETS = List.of("main", "test", "integrationTest");
 
@@ -70,8 +70,10 @@ class ConstructorInjectionRuleTest {
             List<TypeDeclaration<?>> chain = enclosingTypes(field);
             boolean excluded = chain.stream().anyMatch(type ->
                     type.getAnnotations().stream().anyMatch(a -> resolvesToOneOf(unit, a, EXCLUDED)));
-            boolean allowlisted = chain.getFirst().getFullyQualifiedName()
-                    .filter(ALLOWLIST::contains).isPresent();
+            boolean allowlisted = field.getParentNode()
+                    .filter(parent -> parent instanceof TypeDeclaration<?> type
+                            && type.getFullyQualifiedName().filter(ALLOWLIST::contains).isPresent())
+                    .isPresent();
             if (excluded || allowlisted) {
                 continue;
             }
@@ -246,6 +248,19 @@ class ConstructorInjectionRuleTest {
                     }
                 }
                 """)).isEmpty();
+    }
+
+    @Test
+    void fieldOutsideAllowlistedBaseIsFlagged() {
+        assertThat(violationsIn("Sample.java", """
+                package dev.orchard.fence.security;
+                import org.springframework.beans.factory.annotation.Autowired;
+                import org.springframework.test.web.servlet.MockMvc;
+                class OrchardUiClientTest {
+                    @Autowired MockMvc mockMvc;
+                    abstract static class Base { }
+                }
+                """)).containsExactly("OrchardUiClientTest.mockMvc");
     }
 
     @Test
