@@ -42,6 +42,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.KeyPair;
 import java.security.MessageDigest;
 import java.time.Duration;
@@ -267,6 +268,7 @@ class AcornE2ETest {
         byte[] content = randomBytes(4 << 20);
         Path sent = Files.write(SCRATCH.resolve("sftp-sent"), content);
         Path received = SCRATCH.resolve("sftp-received");
+        Files.setPosixFilePermissions(sent, PosixFilePermissions.fromString("rw-rw-r--"));
         Files.deleteIfExists(received);
 
         Path batch = Files.writeString(SCRATCH.resolve("sftp-batch"), "put " + sent + " acorn-e2e.bin\n");
@@ -276,6 +278,11 @@ class AcornE2ETest {
         // SFTP resolves a relative path against the home directory, while exec starts in the workspace.
         Result sum = ssh.run("sha256sum \"$HOME/acorn-e2e.bin\"", "");
         assertThat(sum.out()).as("%s: sftp write reached the grove (%s)", step, sum).startsWith(sha256);
+
+        // The upload is 0664; the daemon's own umask 077 would leave it readable by its owner alone.
+        Result mode = ssh.run("stat -c %a \"$HOME/acorn-e2e.bin\"", "");
+        assertThat(Integer.parseInt(mode.out().strip(), 8) & 044)
+            .as("%s: sftp upload keeps group and other read (%s)", step, mode).isEqualTo(044);
 
         Files.writeString(batch, "get acorn-e2e.bin " + received + "\nrm acorn-e2e.bin\n");
         Result get = ssh.sftp(batch);
