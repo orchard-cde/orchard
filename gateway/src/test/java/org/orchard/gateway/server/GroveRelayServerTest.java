@@ -1,5 +1,6 @@
 package org.orchard.gateway.server;
 
+import org.orchard.gateway.relay.PtyAwareChannelSessionFactory;
 import org.apache.sshd.core.CoreModuleProperties;
 import org.apache.sshd.server.SshServer;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,16 @@ class GroveRelayServerTest {
     void contextLoadsAndSshListenerIsUp() {
         assertThat(relayServer).isNotNull();
         assertThat(relayServer.getBoundPort()).isGreaterThan(0);
+    }
+
+    /** Without it no exec is ever given a PTY; see PtyRequestTest. */
+    @Test
+    void listenerRemembersPtyRequests() {
+        SshServer server = (SshServer) ReflectionTestUtils.getField(relayServer, "server");
+        assertThat(server.getChannelFactories())
+                .filteredOn(f -> "session".equals(f.getName()))
+                .singleElement()
+                .isInstanceOf(PtyAwareChannelSessionFactory.class);
     }
 
     /** What the wait does to a slow client is covered by PausedClientTest. */

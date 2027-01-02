@@ -205,7 +205,10 @@ class ProviderConfigurationsTest {
     @EnumSource(ProviderType.class)
     void bind_eachComponentRemoved_rejectedNamingIt(ProviderType type) {
         for (var component : ProviderConfigurations.configClass(type).getRecordComponents()) {
-            if (type == ProviderType.KUBERNETES && !component.getName().equals("namespace")) {
+            // Kubernetes rejects only a missing namespace; every container component has a
+            // compact-constructor default, so stored configs predating a field still bind.
+            if (type == ProviderType.CONTAINER
+                || (type == ProviderType.KUBERNETES && !component.getName().equals("namespace"))) {
                 continue;
             }
             Map<String, Object> map = TestProviderConfigs.full(type);

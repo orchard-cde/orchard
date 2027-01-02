@@ -208,7 +208,13 @@ public abstract class AbstractGroveProvider<P extends Plot, L> implements GroveP
     @Override
     public final ExecTarget execTarget(Plot plot) {
         P narrowed = narrow(plot);
-        return new ExecTarget(hostFor(narrowed), workspacePathFor(narrowed), narrowed.id(), runtime(narrowed));
+        return new ExecTarget(hostFor(narrowed), workspacePathFor(narrowed), narrowed.id(), runtime(narrowed),
+            gatewayAlias());
+    }
+
+    /** Whether this provider's fruit containers need the engine host's alias; see {@link ExecTarget}. */
+    protected boolean gatewayAlias() {
+        return false;
     }
 
     @Override

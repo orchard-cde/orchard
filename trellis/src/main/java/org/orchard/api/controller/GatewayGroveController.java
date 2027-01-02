@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -44,6 +45,33 @@ public class GatewayGroveController {
         }
         return gatewayGroveService.exists(groveId)
             ? ResponseEntity.status(HttpStatus.CONFLICT).build()
+            : ResponseEntity.notFound().build();
+    }
+
+    /**
+     * Whether an acorn daemon may connect for this grove: 204 while it may,
+     * 403 once it is clearing/cleared/orphaned, 404 when the grove is unknown.
+     */
+    @GetMapping("/groves/{groveId}/agent")
+    public ResponseEntity<Void> agentAccess(@PathVariable UUID groveId) {
+        return switch (gatewayGroveService.agentAccess(groveId)) {
+            case ALLOWED -> ResponseEntity.noContent().build();
+            case CLEARED -> ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            case UNKNOWN -> ResponseEntity.notFound().build();
+        };
+    }
+
+    /** What the gateway reports about a grove's acorn daemon. */
+    public record AgentConnection(boolean connected) {}
+
+    /**
+     * The gateway says whether the grove's acorn daemon is connected, on every change and as
+     * a heartbeat: 204, or 404 when the grove is unknown.
+     */
+    @PutMapping("/groves/{groveId}/agent/connection")
+    public ResponseEntity<Void> agentConnection(@PathVariable UUID groveId, @RequestBody AgentConnection connection) {
+        return gatewayGroveService.reportAgentConnection(groveId, connection.connected())
+            ? ResponseEntity.noContent().build()
             : ResponseEntity.notFound().build();
     }
 

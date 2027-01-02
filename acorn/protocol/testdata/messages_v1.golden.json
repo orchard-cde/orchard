@@ -50,10 +50,10 @@
     },
     {
       "name": "open_shell",
-      "description": "OPEN_SHELL: cols, rows, term, env, cwd, user_hint, pty_modes bytes",
+      "description": "OPEN_SHELL: cols, rows, term, env, cwd, user_hint, pty_modes bytes, command (empty: login shell)",
       "type": "OPEN_SHELL",
       "type_code": 4,
-      "payload_hex": "00000078000000280000000e787465726d2d323536636f6c6f720000000200000005454d50545900000000000000044c414e4700000007432e5554462d380000000f2f776f726b7370616365732f617070000000067673636f646500000006350000000100",
+      "payload_hex": "00000078000000280000000e787465726d2d323536636f6c6f720000000200000005454d50545900000000000000044c414e4700000007432e5554462d380000000f2f776f726b7370616365732f617070000000067673636f64650000000635000000010000000000",
       "fields": {
         "cols": 120,
         "rows": 40,
@@ -64,7 +64,8 @@
         },
         "cwd": "/workspaces/app",
         "user_hint": "vscode",
-        "pty_modes_hex": "350000000100"
+        "pty_modes_hex": "350000000100",
+        "command": ""
       },
       "valid": true,
       "error": null
@@ -74,7 +75,7 @@
       "description": "OPEN_SHELL with every field zero or empty",
       "type": "OPEN_SHELL",
       "type_code": 4,
-      "payload_hex": "00000000000000000000000000000000000000000000000000000000",
+      "payload_hex": "0000000000000000000000000000000000000000000000000000000000000000",
       "fields": {
         "cols": 0,
         "rows": 0,
@@ -82,7 +83,27 @@
         "env": {},
         "cwd": "",
         "user_hint": "",
-        "pty_modes_hex": ""
+        "pty_modes_hex": "",
+        "command": ""
+      },
+      "valid": true,
+      "error": null
+    },
+    {
+      "name": "open_shell_command",
+      "description": "OPEN_SHELL with a command to run on the PTY",
+      "type": "OPEN_SHELL",
+      "type_code": 4,
+      "payload_hex": "000000500000001800000005787465726d00000000000000022f770000000364657600000001000000000b7474793b20657869742033",
+      "fields": {
+        "cols": 80,
+        "rows": 24,
+        "term": "xterm",
+        "env": {},
+        "cwd": "/w",
+        "user_hint": "dev",
+        "pty_modes_hex": "00",
+        "command": "tty; exit 3"
       },
       "valid": true,
       "error": null
@@ -283,6 +304,16 @@
       "fields": null,
       "valid": false,
       "error": "field_too_large"
+    },
+    {
+      "name": "open_shell_truncated_command",
+      "description": "OPEN_SHELL command declares 5 bytes and has 2",
+      "type": "OPEN_SHELL",
+      "type_code": 4,
+      "payload_hex": "000000500000001800000005787465726d00000000000000022f77000000036465760000000100000000057474",
+      "fields": null,
+      "valid": false,
+      "error": "truncated_message"
     },
     {
       "name": "map_over_limit",

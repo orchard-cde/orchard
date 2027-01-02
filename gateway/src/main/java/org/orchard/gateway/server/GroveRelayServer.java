@@ -3,6 +3,8 @@ package org.orchard.gateway.server;
 import org.orchard.gateway.auth.KeyAuthenticator;
 import org.orchard.gateway.auth.OwnerTokenAuthenticator;
 import org.orchard.gateway.config.GatewayProperties;
+import org.orchard.gateway.acorn.AcornRegistry;
+import org.orchard.gateway.relay.PtyAwareChannelSessionFactory;
 import org.orchard.gateway.relay.RelayDirectTcpipFactory;
 import org.orchard.gateway.relay.SeedlingRelay;
 import jakarta.annotation.PostConstruct;
@@ -33,17 +35,19 @@ public class GroveRelayServer {
     private final KeyAuthenticator keyAuthenticator;
     private final OwnerTokenAuthenticator ownerTokenAuthenticator;
     private final SeedlingRelay seedlingRelay;
+    private final AcornRegistry acorn;
 
     private SshServer server;
 
     public GroveRelayServer(GatewayProperties properties, HostKeyProvider hostKeyProvider,
                             KeyAuthenticator keyAuthenticator, OwnerTokenAuthenticator ownerTokenAuthenticator,
-                            SeedlingRelay seedlingRelay) {
+                            SeedlingRelay seedlingRelay, AcornRegistry acorn) {
         this.properties = properties;
         this.hostKeyProvider = hostKeyProvider;
         this.keyAuthenticator = keyAuthenticator;
         this.ownerTokenAuthenticator = ownerTokenAuthenticator;
         this.seedlingRelay = seedlingRelay;
+        this.acorn = acorn;
     }
 
     @PostConstruct
@@ -63,9 +67,11 @@ public class GroveRelayServer {
         server.setSubsystemFactories(List.of(seedlingRelay.subsystemFactory()));
 
         List<ChannelFactory> factories = new ArrayList<>(ServerBuilder.DEFAULT_CHANNEL_FACTORIES);
-        factories.replaceAll(f -> "direct-tcpip".equals(f.getName())
-                ? new RelayDirectTcpipFactory(seedlingRelay)
-                : f);
+        factories.replaceAll(f -> switch (f.getName()) {
+            case "direct-tcpip" -> new RelayDirectTcpipFactory(seedlingRelay, acorn);
+            case "session" -> new PtyAwareChannelSessionFactory();
+            default -> f;
+        });
         server.setChannelFactories(factories);
 
         server.start();

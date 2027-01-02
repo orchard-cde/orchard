@@ -545,4 +545,14 @@ class ContainerGroveProviderTest {
             return Optional.empty();
         }
     }
+
+    @Test
+    void execTargetAsksForTheHostAliasOnlyWhileAcornIsEnabled() {
+        ContainerPlot plot = planted(PlotState.ROOTED);
+        assertThat(provider.execTarget(plot).gatewayAlias()).isFalse();
+        try (var enabled = new ContainerGroveProvider(provider.id(), "test", new ContainerConfig(root, null, null),
+                mock(FruitGrower.class), local, true)) {
+            assertThat(enabled.execTarget(plot).gatewayAlias()).isTrue();
+        }
+    }
 }

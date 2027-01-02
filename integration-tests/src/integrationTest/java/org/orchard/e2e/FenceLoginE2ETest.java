@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * fence is booted on a free port rather than its default 7779, which a locally running
  * fence may already hold; its issuer and trellis's issuer-uri are pointed at that port.
  */
-class FenceLoginE2ETest {
+public class FenceLoginE2ETest {
 
     private static ConfigurableApplicationContext fenceContext;
     private static ConfigurableApplicationContext trellisContext;
@@ -68,7 +68,7 @@ class FenceLoginE2ETest {
     }
 
     /** Boots fence on {@code port}, which is also its issuer, as {@code http://localhost:<port>}. */
-    static ConfigurableApplicationContext startFence(int port, String signingKeyPath, String gatewayClientSecret,
+    public static ConfigurableApplicationContext startFence(int port, String signingKeyPath, String gatewayClientSecret,
             String... extraArgs) {
         // The combined integration-tests classpath includes trellis's JPA/Flyway/Postgres
         // dependencies, which Spring Boot's classpath-based autoconfiguration would otherwise

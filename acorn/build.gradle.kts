@@ -18,11 +18,13 @@ fun registerBuild(os: String, arch: String) = tasks.register<Exec>("buildAgent${
     inputs.dir("cmd")
     inputs.dir("internal")
     inputs.file("go.mod")
+    inputs.file("go.sum")
     outputs.file(out)
     environment("CGO_ENABLED", "0")
     environment("GOOS", os)
     environment("GOARCH", arch)
-    commandLine("go", "build", "-trimpath", "-ldflags", "-s -w -X main.version=$agentVersion", "-o", out.get().asFile.absolutePath, "./cmd/orchard-acorn")
+    // No VCS stamp, which differs with the depth and tags of the checkout.
+    commandLine("go", "build", "-trimpath", "-buildvcs=false", "-ldflags", "-s -w -X main.version=$agentVersion", "-o", out.get().asFile.absolutePath, "./cmd/orchard-acorn")
 }
 
 val buildAgentAmd64 = registerBuild("linux", "amd64")

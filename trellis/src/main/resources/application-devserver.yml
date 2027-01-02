@@ -16,6 +16,10 @@ spring:
     enabled: false
 
 orchard:
+  # trowel dev-server turns acorn on when it also runs the gateway; without one nothing would
+  # accept acorn's connection.
+  acorn:
+    enabled: ${ORCHARD_ACORN_ENABLED:false}
   knothole:
     vault-path: ${user.home}/.orchard/data/knothole/vault
     master-key-path: ${user.home}/.orchard/data/knothole/master.key

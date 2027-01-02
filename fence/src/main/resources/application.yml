@@ -19,6 +19,9 @@ fence:
   gateway-client:
     client-id: ${FENCE_GATEWAY_CLIENT_ID:orchard-gateway}
     client-secret: ${FENCE_GATEWAY_CLIENT_SECRET:}
+  trellis-client:
+    client-id: ${FENCE_TRELLIS_CLIENT_ID:orchard-trellis}
+    client-secret: ${FENCE_TRELLIS_CLIENT_SECRET:}
   upstream:
     registration-id: google
     client-id: ${GOOGLE_CLIENT_ID:}
@@ -32,6 +35,10 @@ fence:
       - OPTIONS
     allowed-headers:
       - "*"
+
+orchard:
+  fence:
+    agent-secrets-path: ${FENCE_AGENT_SECRETS_PATH:${user.home}/.orchard/acorn-secrets}
 
 management:
   endpoints:

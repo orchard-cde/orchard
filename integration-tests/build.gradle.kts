@@ -20,6 +20,7 @@ dependencies {
     "integrationTestImplementation"("info.picocli:picocli:4.7.7")
     "integrationTestImplementation"("io.micrometer:micrometer-core")
     "integrationTestImplementation"("org.assertj:assertj-core:3.27.7")
+    "integrationTestImplementation"("org.apache.sshd:sshd-core:2.21.0")
     "integrationTestImplementation"("org.awaitility:awaitility:4.4.1")
     "integrationTestImplementation"(platform("org.junit:junit-bom:6.1.3"))
     "integrationTestImplementation"("org.junit.jupiter:junit-jupiter")
@@ -65,7 +66,10 @@ tasks.register<Test>("integrationTest") {
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
-    dependsOn(prepareQemuBaseImage, ":gateway:bootJar", ":woodshed:bootJar")
+    dependsOn(prepareQemuBaseImage, ":gateway:bootJar", ":woodshed:bootJar", ":acorn:buildAgent")
+    // A source build has no release for trellis to download acorn from.
+    systemProperty("orchard.acorn.binary-dir", project(":acorn").layout.buildDirectory
+        .dir("agent/${project(":acorn").version}").get().asFile.absolutePath)
     systemProperty("junit.jupiter.execution.timeout.default", "15m")
     systemProperty("orchard.e2e.require-qemu", providers.gradleProperty("orchard.e2e.require-qemu").getOrElse("false"))
     systemProperty("orchard.e2e.require-container", providers.gradleProperty("orchard.e2e.require-container").getOrElse("false"))

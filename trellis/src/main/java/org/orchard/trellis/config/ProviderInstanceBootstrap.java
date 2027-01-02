@@ -1,5 +1,6 @@
 package org.orchard.trellis.config;
 
+import org.orchard.api.service.AcornProperties;
 import org.orchard.core.model.ProviderInstance;
 import org.orchard.core.model.ProviderType;
 import org.orchard.nursery.ProviderInstanceRegistry;
@@ -29,10 +30,13 @@ public class ProviderInstanceBootstrap implements ApplicationRunner {
 
     private final ProviderInstanceRepository repository;
     private final ProviderInstanceRegistry registry;
+    private final AcornProperties acorn;
 
-    public ProviderInstanceBootstrap(ProviderInstanceRepository repository, ProviderInstanceRegistry registry) {
+    public ProviderInstanceBootstrap(ProviderInstanceRepository repository, ProviderInstanceRegistry registry,
+                                     AcornProperties acorn) {
         this.repository = repository;
         this.registry = registry;
+        this.acorn = acorn;
     }
 
     @Override
@@ -44,13 +48,19 @@ public class ProviderInstanceBootstrap implements ApplicationRunner {
                 toConfig(ContainerConfig.defaults())));
         }
         boolean anyDefault = false;
+        boolean anyContainer = false;
         for (ProviderInstanceEntity entity : repository.findAll()) {
             ProviderInstance instance = entity.toModel();
             anyDefault |= instance.isDefault();
+            anyContainer |= instance.type() == ProviderType.CONTAINER;
             registry.put(instance);
         }
         if (!anyDefault) {
             log.warn("No default provider instance; planting without an explicit provider fails until one is set");
+        }
+        if (anyContainer && !acorn.isEnabled()) {
+            log.warn("orchard.acorn.enabled is false (ORCHARD_ACORN_ENABLED): container groves have no shell "
+                + "or exec until acorn is enabled");
         }
     }
 

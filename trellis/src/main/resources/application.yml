@@ -49,6 +49,24 @@ orchard:
   gateway:
     ssh-host: localhost
     ssh-port: 2222
+    # Where the acorn daemon in every grove reaches the gateway.
+    acorn-url: ${ORCHARD_GATEWAY_ACORN_URL:wss://host.docker.internal:8443/acorn/v1/connect}
+
+  # Acorn daemon in container groves: on by default. It needs fence and the gateway; turn it
+  # off where they do not run, or container groves fail to plant.
+  # The CA file is the gateway's generated CA (or the operator's TLS CA), delivered into
+  # each grove alongside the daemon config; blank falls back to acorn's embedded roots.
+  acorn:
+    enabled: ${ORCHARD_ACORN_ENABLED:true}
+    ca-file: ${ORCHARD_ACORN_CA_FILE:}
+    # Trellis downloads the daemon's binaries from the release of its own version. A directory
+    # holding orchard-acorn-linux-{amd64,arm64} replaces the download, and is not checksum-checked.
+    binary-dir: ${ORCHARD_ACORN_BINARY_DIR:}
+    download-base-url: ${ORCHARD_ACORN_DOWNLOAD_BASE_URL:https://github.com/orchard-cde/orchard/releases/download}
+    fence:
+      base-url: ${ORCHARD_ACORN_FENCE_BASE_URL:http://localhost:7779}
+      client-id: ${ORCHARD_ACORN_FENCE_CLIENT_ID:orchard-trellis}
+      client-secret: ${ORCHARD_ACORN_FENCE_CLIENT_SECRET:}
 
   security:
     oauth2:

@@ -16,8 +16,9 @@ public class ProviderInstanceConfig {
 
     @Bean
     public ProviderFactory providerFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig,
-                                           WoodshedSettings woodshed) {
-        return new ProviderFactory(fruitGrower, devcontainerCliConfig, woodshed);
+                                           WoodshedSettings woodshed,
+                                           @Value("${orchard.acorn.enabled:true}") boolean acornEnabled) {
+        return new ProviderFactory(fruitGrower, devcontainerCliConfig, woodshed, acornEnabled);
     }
 
     @Bean(destroyMethod = "close")

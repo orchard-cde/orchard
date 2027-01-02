@@ -56,9 +56,28 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      # Trellis records the hashes of the acorn binaries built by :acorn, so every Gradle build needs Go.
+      - name: Set up Go
+        if: steps.changes.outputs.code == 'true'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with:
+          go-version-file: acorn/go.mod
+
       - name: Setup Gradle
         if: steps.changes.outputs.code == 'true'
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb  # v6.5.0
+
+      - name: Check acorn
+        if: steps.changes.outputs.code == 'true'
+        working-directory: acorn
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            printf 'gofmt needed:\n%s\n' "$unformatted" >&2
+            exit 1
+          fi
+          go vet ./...
+          go test -race ./...
 
       - name: Build
         if: steps.changes.outputs.code == 'true'
@@ -76,6 +95,7 @@ jobs:
   # which a hosted runner has. The QEMU suites need nested virtualisation and stay local.
   container-e2e:
     name: Container e2e
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -108,6 +128,12 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Set up Go
+        if: steps.changes.outputs.code == 'true'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with:
+          go-version-file: acorn/go.mod
+
       - name: Setup Gradle
         if: steps.changes.outputs.code == 'true'
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb  # v6.5.0
@@ -122,6 +148,7 @@ jobs:
         run: >
           ./gradlew :integration-tests:integrationTest
           --tests 'org.orchard.e2e.ContainerGroveE2ETest'
+          --tests 'org.orchard.integration.AcornE2ETest'
           -Porchard.e2e.require-container=true
           -Porchard.e2e.branch=${{ github.head_ref || github.ref_name }}
 

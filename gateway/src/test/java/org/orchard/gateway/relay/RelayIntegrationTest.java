@@ -104,7 +104,7 @@ class RelayIntegrationTest {
         GatewayProperties properties = gatewayProperties(internalKeyPath, trellisStub);
         KeyAuthenticator keyAuthenticator = buildKeyAuthenticator(properties);
 
-        SeedlingRelay relay = new SeedlingRelay(buildSshClient(), properties, new PodRelay(properties));
+        SeedlingRelay relay = new SeedlingRelay(buildSshClient(), properties, new PodRelay(properties), org.mockito.Mockito.mock(org.orchard.gateway.acorn.AcornRegistry.class));
         relay.start(); // package-private @PostConstruct equivalent; no Spring context here
 
         gateway = buildGateway(keyAuthenticator, relay);
@@ -321,7 +321,7 @@ class RelayIntegrationTest {
         // Same direct-tcpip swap GroveRelayServer performs in production.
         List<ChannelFactory> factories = new ArrayList<>(ServerBuilder.DEFAULT_CHANNEL_FACTORIES);
         factories.replaceAll(f -> "direct-tcpip".equals(f.getName())
-                ? new RelayDirectTcpipFactory(relay)
+                ? new RelayDirectTcpipFactory(relay, org.mockito.Mockito.mock(org.orchard.gateway.acorn.AcornRegistry.class))
                 : f);
         server.setChannelFactories(factories);
         return server;

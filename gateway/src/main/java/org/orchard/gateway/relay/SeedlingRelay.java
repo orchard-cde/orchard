@@ -4,6 +4,7 @@ import org.orchard.core.model.GatewayRoute;
 import org.orchard.core.model.RouteConnectionDetails.Container;
 import org.orchard.core.model.RouteConnectionDetails.Pod;
 import org.orchard.core.model.RouteConnectionDetails.Vm;
+import org.orchard.gateway.acorn.AcornRegistry;
 import org.orchard.gateway.auth.KeyAuthenticator;
 import org.orchard.gateway.config.GatewayProperties;
 import jakarta.annotation.PostConstruct;
@@ -32,9 +33,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * Jumphost relay. Produces the server shell/exec/subsystem factories, dispatching on the session's
  * route: a VM route is pumped through the gateway→seedling SSH client (username {@code cultivator},
- * internal key, loaded on the first VM route); a container route runs {@code <runtime> exec} on
- * the gateway host via {@link ContainerExecCommand}; a pod route runs it in the grove's pod via
- * {@link PodExecCommand}, built by {@link PodRelay}.
+ * internal key, loaded on the first VM route); a container route is served by the grove's acorn
+ * daemon over its gateway connection via {@link AcornCommand}; a pod route runs it in the grove's
+ * pod via {@link PodExecCommand}, built by {@link PodRelay}.
  */
 @Component
 public class SeedlingRelay {
@@ -48,20 +49,17 @@ public class SeedlingRelay {
     private final SshClient sshClient;
     private final GatewayProperties properties;
     private final PodRelay pods;
-    private final ProcessLauncher launcher;
+    private final AcornRegistry acorn;
 
     private volatile KeyPair internalKey;
 
     @Autowired
-    public SeedlingRelay(SshClient sshClient, GatewayProperties properties, PodRelay pods) {
-        this(sshClient, properties, pods, ProcessLauncher.processBuilder());
-    }
-
-    SeedlingRelay(SshClient sshClient, GatewayProperties properties, PodRelay pods, ProcessLauncher launcher) {
+    public SeedlingRelay(SshClient sshClient, GatewayProperties properties, PodRelay pods,
+                         AcornRegistry acorn) {
         this.sshClient = sshClient;
         this.properties = properties;
         this.pods = pods;
-        this.launcher = launcher;
+        this.acorn = acorn;
     }
 
     @PostConstruct
@@ -162,7 +160,7 @@ public class SeedlingRelay {
         }
         return switch (route.details()) {
             case Vm _ -> new RelayCommand(this, mode, argument);
-            case Container container -> new ContainerExecCommand(route, container, mode, argument, launcher);
+            case Container _ -> new AcornCommand(route, acorn, mode, argument);
             case Pod pod -> pods.command(route, pod, mode, argument);
         };
     }

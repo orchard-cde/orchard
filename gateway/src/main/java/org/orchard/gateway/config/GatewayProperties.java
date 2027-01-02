@@ -9,7 +9,24 @@ import java.time.Duration;
 @ConfigurationProperties("orchard.gateway")
 public class GatewayProperties {
 
+    public static final int DEFAULT_ACORN_MAX_QUEUED_CONTROL_BYTES = 4 << 20;
+    /** A floor against an accidental zero, not a benchmarked value. */
+    private static final int MIN_ACORN_MAX_QUEUED_CONTROL_BYTES = 64 << 10;
+
     private int sshPort = 2222;
+    private int acornPort = 8443;
+    private String acornBindAddress = "0.0.0.0";
+    /** PEM server certificate for the acorn TLS listener; blank means use the generated CA below. */
+    private String acornTlsCert = "";
+    /** PEM private key (PKCS8) for {@link #acornTlsCert}; blank means use the generated CA below. */
+    private String acornTlsKey = "";
+    /** Where the generated acorn CA certificate is written (and re-read) when no TLS cert/key is configured. */
+    private String acornCaPath = Path.of(System.getProperty("user.home"), ".orchard", "gateway-ca.pem").toString();
+    /**
+     * Frames other than {@code DATA} that may wait to be written on one acorn connection before
+     * it is dropped. Pending benchmark.
+     */
+    private int acornMaxQueuedControlBytes = DEFAULT_ACORN_MAX_QUEUED_CONTROL_BYTES;
     private String hostKeyPath = Path.of(System.getProperty("user.home"), ".orchard", "gateway-host-key").toString();
     private String internalSshKeyPath = Path.of(System.getProperty("user.home"), ".ssh", "orchard_ed25519").toString();
     /** How long a relay waits for a client that is not taking output, while its channel stays open. */
@@ -56,6 +73,24 @@ public class GatewayProperties {
 
     public int getSshPort() { return sshPort; }
     public void setSshPort(int sshPort) { this.sshPort = sshPort; }
+    public int getAcornPort() { return acornPort; }
+    public void setAcornPort(int acornPort) { this.acornPort = acornPort; }
+    public String getAcornBindAddress() { return acornBindAddress; }
+    public void setAcornBindAddress(String acornBindAddress) { this.acornBindAddress = acornBindAddress; }
+    public String getAcornTlsCert() { return acornTlsCert; }
+    public void setAcornTlsCert(String acornTlsCert) { this.acornTlsCert = acornTlsCert; }
+    public String getAcornTlsKey() { return acornTlsKey; }
+    public void setAcornTlsKey(String acornTlsKey) { this.acornTlsKey = acornTlsKey; }
+    public String getAcornCaPath() { return acornCaPath; }
+    public void setAcornCaPath(String acornCaPath) { this.acornCaPath = acornCaPath; }
+    public int getAcornMaxQueuedControlBytes() { return acornMaxQueuedControlBytes; }
+    public void setAcornMaxQueuedControlBytes(int bytes) {
+        if (bytes < MIN_ACORN_MAX_QUEUED_CONTROL_BYTES) {
+            throw new IllegalArgumentException("orchard.gateway.acorn-max-queued-control-bytes must be at least "
+                    + MIN_ACORN_MAX_QUEUED_CONTROL_BYTES + " (64 KiB), was " + bytes);
+        }
+        this.acornMaxQueuedControlBytes = bytes;
+    }
     public String getHostKeyPath() { return hostKeyPath; }
     public void setHostKeyPath(String hostKeyPath) { this.hostKeyPath = hostKeyPath; }
     public String getInternalSshKeyPath() { return internalSshKeyPath; }

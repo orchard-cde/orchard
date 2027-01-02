@@ -14,7 +14,8 @@ var (
 	errWindowExceeded = errors.New("agent: flow-control window exceeded")
 )
 
-// flow is one stream's flow control, counted in DATA and STDERR payload bytes.
+// flow is one stream's flow control. Each DATA or STDERR frame is charged its
+// payload length plus protocol.FrameOverhead, and WINDOW returns the charge.
 // Each direction starts with protocol.InitialWindow. It is safe for concurrent
 // use; an error from Grant or Received means the stream must be reset.
 //
@@ -37,7 +38,7 @@ type flow struct {
 	budget uint32
 	// granted is closed and replaced whenever budget arrives.
 	granted chan struct{}
-	// unreturned is what the peer has sent and has not had budget back for.
+	// unreturned is what the peer has been charged and has not had back.
 	unreturned int
 }
 
@@ -45,19 +46,20 @@ func newFlow() *flow {
 	return &flow{budget: protocol.InitialWindow, granted: make(chan struct{})}
 }
 
-// Acquire waits until there is send budget and takes up to n bytes of it,
-// returning how many it took. It fails only when ctx is cancelled. n must count
-// bytes already in hand; Send does that.
+// Acquire waits until there is send budget for a frame and takes the charge for
+// one of up to n payload bytes, returning the payload length it paid for. It
+// fails only when ctx is cancelled. n must be positive and count bytes already
+// in hand; Send does that.
 func (f *flow) Acquire(ctx context.Context, n int) (int, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
 		f.mu.Lock()
-		if f.budget > 0 {
+		if f.budget > protocol.FrameOverhead {
 			// uint64 holds any u32 even where int is 32 bits.
-			took := int(min(uint64(n), uint64(f.budget)))
-			f.budget -= uint32(took)
+			took := int(min(uint64(n), uint64(f.budget-protocol.FrameOverhead)))
+			f.budget -= uint32(took) + protocol.FrameOverhead
 			f.mu.Unlock()
 			return took, nil
 		}
@@ -101,20 +103,21 @@ func (f *flow) Grant(n uint32) error {
 	return nil
 }
 
-// Received counts n bytes from the peer against the window it was given.
+// Received charges a frame of n payload bytes from the peer against the window
+// it was given.
 func (f *flow) Received(n int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if n > protocol.InitialWindow-f.unreturned {
+	if n > protocol.InitialWindow-f.unreturned-protocol.FrameOverhead {
 		return errWindowExceeded
 	}
-	f.unreturned += n
+	f.unreturned += n + protocol.FrameOverhead
 	return nil
 }
 
-// Consumed reopens the window by n received bytes that the consumer has taken.
-// Call it before sending the peer the matching WINDOW, so that data sent on the
-// strength of that frame is not refused.
+// Consumed reopens the window by n of the charge for frames whose bytes the
+// consumer has taken. Call it before sending the peer the matching WINDOW, so
+// that data sent on the strength of that frame is not refused.
 func (f *flow) Consumed(n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

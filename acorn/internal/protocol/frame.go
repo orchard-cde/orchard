@@ -27,9 +27,14 @@ const (
 	MaxString       = 64 << 10
 	MaxMapEntries   = 1024
 
-	// InitialWindow is the payload bytes of DATA and STDERR either side may send
-	// on a stream before the receiver returns budget with WINDOW.
+	// InitialWindow is what DATA and STDERR frames may be charged, either way, on
+	// a stream before the receiver returns budget with WINDOW.
 	InitialWindow = 256 << 10
+	// FrameOverhead is charged against the window for every DATA and STDERR
+	// frame on top of its payload length, so that small frames cannot queue
+	// without bound. Provisional, pending the benchmark of the limits. It must
+	// equal Frame.FRAME_OVERHEAD in the gateway.
+	FrameOverhead = 64
 )
 
 // FrameType identifies the kind of frame on the wire. Values are fixed for v1

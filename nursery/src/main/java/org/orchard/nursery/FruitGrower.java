@@ -354,6 +354,7 @@ public class FruitGrower {
             StringBuilder cmd = new StringBuilder(cli + " run -d");
             cmd.append(" --name ").append(ShellQuote.quote(fruit.containerName()));
             cmd.append(" --label ").append(ShellQuote.quote(ContainerLabels.label(target.targetId())));
+            appendGatewayAlias(target, cmd);
 
             if (!seed.containerEnv().isEmpty()) {
                 for (var entry : seed.containerEnv().entrySet()) {
@@ -686,6 +687,7 @@ public class FruitGrower {
         StringBuilder cmd = new StringBuilder(cli + " run -d");
         cmd.append(" --name ").append(ShellQuote.quote(fruit.containerName()));
         cmd.append(" --label ").append(ShellQuote.quote(ContainerLabels.label(target.targetId())));
+        appendGatewayAlias(target, cmd);
 
         // Runtime flags (issue #29)
         if (Boolean.TRUE.equals(seed.privileged())) {
@@ -794,6 +796,12 @@ public class FruitGrower {
         );
 
         return legacyRunFromImage(target, imageFruit);
+    }
+
+    private static void appendGatewayAlias(ExecTarget target, StringBuilder runCommand) {
+        if (DevcontainerCli.addsGatewayAlias(target)) {
+            runCommand.append(" --add-host ").append(ShellQuote.quote(DevcontainerCli.GATEWAY_HOST_ENTRY));
+        }
     }
 
     static List<Fruit.PortMapping> parsePortOutput(String output) {

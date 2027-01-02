@@ -7,6 +7,8 @@ import org.orchard.vine.PodExec;
 import org.orchard.vine.PodRef;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.Signal;
+import org.apache.sshd.server.channel.ChannelSession;
+import org.apache.sshd.server.command.AbstractCommandSupport;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -39,7 +41,7 @@ import java.util.function.Function;
  * <p>Closing the channel drops the exec connection; a process in the pod that does not notice keeps
  * running.
  */
-public class PodExecCommand extends ContainerExecCommand {
+public class PodExecCommand extends AbstractCommandSupport {
 
     /** Runs the arguments after the first, then marks the end of both streams with the first. */
     private static final String WRAPPER = """
@@ -64,13 +66,20 @@ public class PodExecCommand extends ContainerExecCommand {
     private boolean destroyed;
     /** Why some of the process's output never reached the client; null while all of it has. */
     private volatile String lost;
+    private volatile boolean ptyRequested;
 
+    private final GatewayRoute route;
     private final Pod pod;
+    private final RelayCommand.Mode mode;
+    private final String command;
 
     PodExecCommand(GatewayRoute route, Pod pod, RelayCommand.Mode mode, String command,
                    Function<PodRef, PodExec> execs) {
-        super(route, pod, mode, command, null);
+        super(command, null);
+        this.route = route;
         this.pod = pod;
+        this.mode = mode;
+        this.command = command;
         this.execs = execs;
         byte[] random = new byte[16];
         RANDOM.nextBytes(random);
@@ -78,6 +87,22 @@ public class PodExecCommand extends ContainerExecCommand {
     }
 
     @Override
+    public void start(ChannelSession channel, Environment env) throws IOException {
+        // SSH sends any pty-req before the exec or shell request that starts the command.
+        ptyRequested = channel instanceof PtyAwareChannelSession session && session.ptyRequested();
+        super.start(channel, env);
+    }
+
+    @Override
+    public void run() {
+        if (mode == RelayCommand.Mode.SUBSYSTEM) {
+            writeError("sftp is not available for container groves");
+            onExit(1);
+            return;
+        }
+        exec();
+    }
+
     protected void exec() {
         if (pod.namespace() == null || pod.podName() == null) {
             writeError("pod route for grove " + route.groveId() + " names no pod");
@@ -85,8 +110,9 @@ public class PodExecCommand extends ContainerExecCommand {
             return;
         }
         Environment env = getEnvironment();
-        // MINA records a pty-req as the TERM environment variable; absent means no PTY was requested.
-        String term = env.getEnv().get(Environment.ENV_TERM);
+        // Null means no PTY. The TERM variable alone does not say: a client can set it without asking
+        // for a terminal.
+        String term = ptyRequested ? env.getEnv().getOrDefault(Environment.ENV_TERM, "") : null;
         PodExec.Session started;
         try {
             started = execs.apply(new PodRef(pod.namespace(), pod.podName()))
@@ -156,6 +182,12 @@ public class PodExecCommand extends ContainerExecCommand {
     }
 
     @Override
+    public void destroy(ChannelSession channel) throws Exception {
+        stop();
+        super.destroy(channel);
+    }
+
+    /** Ends what {@link #exec} started, and keeps a start still in flight from outliving the channel. */
     protected void stop() {
         PodExec.Session running;
         synchronized (lock) {
@@ -167,14 +199,34 @@ public class PodExecCommand extends ContainerExecCommand {
         }
     }
 
-    @Override
     protected List<String> argv(String term) {
         List<String> argv = new ArrayList<>();
         if (term == null) {
             argv.addAll(List.of("/bin/sh", "-c", WRAPPER, "orchard-exec", nonce));
         }
-        argv.addAll(execArgv(term, term != null, false));
+        argv.addAll(execArgv(term));
         return argv;
+    }
+
+    /** The enter-script argv for this pod's user, workspace and terminal, as the old shared base built it. */
+    private List<String> execArgv(String term) {
+        ContainerExec exec = ContainerExec.inPod().interactive(true, term != null);
+        if (term != null) {
+            exec = exec.env("TERM", term);
+        }
+        exec = exec.user(pod.user()).workdir(pod.workspaceFolder());
+        return mode == RelayCommand.Mode.EXEC ? exec.shell(command).argv() : exec.loginShell(false).argv();
+    }
+
+    /** Writes one line to the client's stderr; used for failures before any session exists. */
+    protected final void writeError(String message) {
+        try {
+            OutputStream err = getErrorStream();
+            err.write((message + "\n").getBytes(StandardCharsets.UTF_8));
+            err.flush();
+        } catch (IOException e) {
+            log.debug("Could not write to stderr: {}", e.toString());
+        }
     }
 
     private static void resize(PodExec.Session started, Environment env) {

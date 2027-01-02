@@ -42,7 +42,8 @@ public class GroveController {
             grove,
             gatewayGroveService.connectionString(grove).orElse(null),
             secretService.missingFor(grove.cultivatorId(), primarySeed(grove)),
-            id -> registry.get(id).map(ProviderInstance::name));
+            id -> registry.get(id).map(ProviderInstance::name))
+            .withAcorn(gatewayGroveService.acornHealth(grove));
     }
 
     private static Seed primarySeed(Grove grove) {

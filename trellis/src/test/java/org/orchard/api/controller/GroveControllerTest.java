@@ -163,4 +163,18 @@ class GroveControllerTest {
         return new VmPlot(UUID.randomUUID(), groveId, QEMU_ID, "vm-1", PlotState.ROOTED,
             Instant.now(), Instant.now(), host, 2222, List.of(), VmSpec.small());
     }
+
+    @Test
+    void getGrove_carriesAcornHealth() throws Exception {
+        Grove grove = grove();
+        when(groveService.getGrove(grove.id())).thenReturn(Optional.of(grove));
+        when(gatewayGroveService.acornHealth(grove)).thenReturn(
+            new org.orchard.api.dto.AcornHealth(false, Instant.parse("2026-12-30T00:00:00Z")));
+
+        mockMvc.perform(get("/api/groves/{groveId}", grove.id())
+                .requestAttr("cultivatorId", OWNER))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.acorn.connected").value(false))
+            .andExpect(jsonPath("$.acorn.since").value("2026-12-30T00:00:00Z"));
+    }
 }

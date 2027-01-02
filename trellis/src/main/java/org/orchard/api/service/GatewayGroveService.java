@@ -1,5 +1,6 @@
 package org.orchard.api.service;
 
+import org.orchard.api.dto.AcornHealth;
 import org.orchard.api.dto.GatewayKeyResponse;
 import org.orchard.trellis.config.GatewayAddress;
 import org.orchard.core.model.ContainerPlot;
@@ -33,10 +34,12 @@ public class GatewayGroveService {
     private final CultivatorService cultivatorService;
     private final GatewayAddress gatewayAddress;
     private final ProviderInstanceRegistry registry;
+    private final AcornHealthService acornHealth;
 
     public GatewayGroveService(GroveService groveService, SshPublicKeyService sshPublicKeyService,
                                CultivatorService cultivatorService, GatewayAddress gatewayAddress,
-                               ProviderInstanceRegistry registry) {
+                               ProviderInstanceRegistry registry, AcornHealthService acornHealth) {
+        this.acornHealth = acornHealth;
         this.gatewayAddress = gatewayAddress;
         this.registry = registry;
         this.groveService = groveService;
@@ -71,6 +74,40 @@ public class GatewayGroveService {
               User %s
             """.formatted(grove.name().replaceAll("\\p{Cntrl}", " "), grove.name().replaceAll("[^a-zA-Z0-9-]", "-"),
             gatewayAddress.sshHost(), gatewayAddress.sshPort(), grove.id()));
+    }
+
+    /** Whether an acorn daemon may connect for a grove, independent of routability. */
+    public enum AgentAccess {
+        ALLOWED, CLEARED, UNKNOWN
+    }
+
+    /**
+     * Whether an acorn daemon may connect for this grove. Unlike a route this
+     * does not require FLOURISHING — acorn connects while the grove is still
+     * growing — but a grove being cleared, cleared, or orphaned must not hold
+     * a live connection, and an unknown grove has no agent at all.
+     */
+    public AgentAccess agentAccess(UUID groveId) {
+        return groveService.getGrove(groveId)
+            .map(grove -> switch (grove.state()) {
+                case CLEARING, CLEARED, ORPHANED -> AgentAccess.CLEARED;
+                default -> AgentAccess.ALLOWED;
+            })
+            .orElse(AgentAccess.UNKNOWN);
+    }
+
+    /** Records what the gateway says about the grove's daemon; false for an unknown grove. */
+    public boolean reportAgentConnection(UUID groveId, boolean connected) {
+        if (!exists(groveId)) {
+            return false;
+        }
+        acornHealth.report(groveId, connected);
+        return true;
+    }
+
+    /** The grove's acorn health, or null where acorn does not apply. */
+    public AcornHealth acornHealth(Grove grove) {
+        return acornHealth.health(grove);
     }
 
     /** True when a grove with the given id exists (regardless of readiness). */

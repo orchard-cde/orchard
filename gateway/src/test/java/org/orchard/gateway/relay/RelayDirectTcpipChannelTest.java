@@ -5,6 +5,10 @@ import org.orchard.core.model.RouteConnectionDetails.Container;
 import org.orchard.core.model.RouteConnectionDetails.Pod;
 import org.orchard.core.model.ContainerRuntime;
 import org.orchard.core.model.GatewayRoute;
+import org.orchard.gateway.acorn.AcornRegistry;
+import org.orchard.gateway.acorn.protocol.FrameType;
+import org.orchard.gateway.acorn.protocol.Messages;
+import org.orchard.gateway.api.TrellisApiClient;
 import org.orchard.gateway.auth.KeyAuthenticator;
 import org.apache.sshd.client.channel.ChannelDirectTcpip;
 import org.apache.sshd.client.future.OpenFuture;
@@ -25,9 +29,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.orchard.gateway.acorn.protocol.Frame;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -76,7 +85,7 @@ class RelayDirectTcpipChannelTest {
             return tunnelOpenFuture;
         }).when(tunnelOpenFuture).addListener(any());
 
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay, mock(AcornRegistry.class));
         setSession(channel, serverSession);
 
         OpenFuture result = invokeDoInit(channel, "example.internal", 8080, "127.0.0.1", 54321);
@@ -99,7 +108,7 @@ class RelayDirectTcpipChannelTest {
         RuntimeException boom = new RuntimeException("no route to seedling");
         when(relay.relaySession(serverSession, (Vm) ROUTE.details())).thenThrow(boom);
 
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay, mock(AcornRegistry.class));
         setSession(channel, serverSession);
 
         OpenFuture result = invokeDoInit(channel, "example.internal", 8080, "127.0.0.1", 54321);
@@ -107,21 +116,175 @@ class RelayDirectTcpipChannelTest {
         assertThat(result.getException()).isSameAs(boom);
     }
 
-    @Test
-    void directTcpip_onContainerRoute_refused() throws Exception {
-        SeedlingRelay relay = mock(SeedlingRelay.class);
+    private static GatewayRoute containerRoute(UUID groveId) {
+        return new GatewayRoute(groveId, UUID.randomUUID(), "FLOURISHING",
+            new Container(ContainerRuntime.PODMAN, "c0ffee", null, null, null));
+    }
+
+    private static ServerSession sessionFor(GatewayRoute route) {
         ServerSession serverSession = mock(ServerSession.class);
-        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Container(ContainerRuntime.PODMAN, "c0ffee", null, null, null)));
+        when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(route);
+        // Releasing the SSH window writes a window-adjust packet.
+        when(serverSession.createBuffer(Mockito.anyByte(), Mockito.anyInt())).thenAnswer(i -> new ByteArrayBuffer());
+        try {
+            when(serverSession.writePacket(any())).thenReturn(mock(IoWriteFuture.class));
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+        return serverSession;
+    }
 
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
-        setSession(channel, serverSession);
+    private static void awaitOpened(OpenFuture future) throws Exception {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!future.isOpened() && !future.isDone() && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10);
+        }
+    }
 
+    @Test
+    void directTcpip_onContainerRoute_opensTcpStream() throws Exception {
+        AcornCommandTest.FakeAgent agent = new AcornCommandTest.FakeAgent();
+        SeedlingRelay relay = mock(SeedlingRelay.class);
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay, agent.registry);
+        setSession(channel, sessionFor(containerRoute(agent.groveId)));
+
+        OpenFuture result = invokeDoInit(channel, "db.internal", 5432, "127.0.0.1", 54321);
+
+        var open = agent.transport.await(f -> f.type() == FrameType.OPEN_TCP, "OPEN_TCP");
+        assertThat((Messages.OpenTcp) Messages.decode(open.type(), open.payload())).satisfies(o -> {
+            assertThat(o.host()).isEqualTo("db.internal");
+            assertThat(o.port()).isEqualTo(5432);
+        });
+        agent.acceptOpen(open.streamId());
+        awaitOpened(result);
+        assertThat(result.isOpened()).isTrue();
+        assertThat(result.getException()).isNull();
+
+        // Client bytes flow to the daemon as DATA on the same stream; the originator is not involved.
+        channel.getLocalWindow().init(org.apache.sshd.common.PropertyResolver.EMPTY);
+        channel.doWriteData("ping".getBytes(StandardCharsets.UTF_8), 0, 4);
+        var data = agent.transport.await(f -> f.type() == FrameType.DATA, "DATA to the daemon");
+        assertThat(data.streamId()).isEqualTo(open.streamId());
+        assertThat(new String(data.payload(), StandardCharsets.UTF_8)).isEqualTo("ping");
+        verifyNoInteractions(relay);
+    }
+
+    @Test
+    void directTcpip_onContainerRoute_notConnected_failsWithinTenSeconds() throws Exception {
+        AcornRegistry empty = new AcornRegistry(mock(TrellisApiClient.class));
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), empty);
+        setSession(channel, sessionFor(containerRoute(UUID.randomUUID())));
+
+        long started = System.nanoTime();
         OpenFuture result = invokeDoInit(channel, "localhost", 8080, "127.0.0.1", 54321);
+        awaitOpened(result);
 
         assertThat(result.isOpened()).isFalse();
-        assertThat(result.getException())
-                .hasMessage("port forwarding is not available for container and pod groves");
-        verifyNoInteractions(relay);
+        assertThat(result.getException()).hasMessageContaining("acorn is not connected");
+        assertThat(java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)).isLessThan(10);
+    }
+
+    @Test
+    void directTcpip_onContainerRoute_openErr_failsWithAgentMessage() throws Exception {
+        AcornCommandTest.FakeAgent agent = new AcornCommandTest.FakeAgent();
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), agent.registry);
+        setSession(channel, sessionFor(containerRoute(agent.groveId)));
+
+        OpenFuture result = invokeDoInit(channel, "localhost", 1, "127.0.0.1", 54321);
+        var open = agent.transport.await(f -> f.type() == FrameType.OPEN_TCP, "OPEN_TCP");
+        agent.refuseOpen(open.streamId(), "dial refused");
+        awaitOpened(result);
+
+        assertThat(result.isOpened()).isFalse();
+        assertThat(result.getException()).hasMessageContaining("dial refused");
+    }
+
+    /** A client that has stopped reading: the first write never drains. */
+    private static ChannelAsyncOutputStream pausedClient(CountDownLatch writing) throws Exception {
+        ChannelAsyncOutputStream out = mock(ChannelAsyncOutputStream.class);
+        IoWriteFuture stuck = mock(IoWriteFuture.class, Mockito.CALLS_REAL_METHODS);
+        when(stuck.verify(anyLong(), any(org.apache.sshd.common.future.CancelOption[].class))).thenAnswer(i -> {
+            writing.countDown();
+            new CountDownLatch(1).await();
+            return stuck;
+        });
+        when(out.writeBuffer(any())).thenReturn(stuck);
+        return out;
+    }
+
+    private static RelayDirectTcpipChannel openForward(AcornCommandTest.FakeAgent agent) throws Exception {
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), agent.registry);
+        setSession(channel, sessionFor(containerRoute(agent.groveId)));
+        OpenFuture result = invokeDoInit(channel, "db", 5432, "127.0.0.1", 54321);
+        var open = agent.transport.await(f -> f.type() == FrameType.OPEN_TCP, "OPEN_TCP");
+        agent.acceptOpen(open.streamId());
+        awaitOpened(result);
+        channel.getLocalWindow().init(org.apache.sshd.common.PropertyResolver.EMPTY);
+        return channel;
+    }
+
+    @Test
+    void aClientThatStopsReading_doesNotStallTheConnection() throws Exception {
+        AcornCommandTest.FakeAgent agent = new AcornCommandTest.FakeAgent();
+        RelayDirectTcpipChannel channel = openForward(agent);
+        CountDownLatch writing = new CountDownLatch(1);
+        setOut(channel, pausedClient(writing));
+
+        // The agent's frames arrive on one reader thread: none of these may block it.
+        Thread reader = Thread.ofVirtual().start(() -> {
+            agent.data(1, "one");
+            agent.data(1, "two");
+            agent.closeWrite(1);
+            agent.connection.close();
+        });
+
+        assertThat(writing.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(reader.join(java.time.Duration.ofSeconds(5))).isTrue();
+    }
+
+    @Test
+    void anExhaustedStreamWindow_doesNotBlockTheSshThread_andHoldsBackTheSshWindow() throws Exception {
+        AcornCommandTest.FakeAgent agent = new AcornCommandTest.FakeAgent();
+        RelayDirectTcpipChannel channel = openForward(agent);
+        byte[] big = new byte[Frame.INITIAL_WINDOW + 1000];
+        long before = channel.getLocalWindow().getSize();
+        channel.getLocalWindow().consume(big.length);
+
+        Thread ssh = Thread.ofVirtual().start(() -> {
+            try {
+                channel.doWriteData(big, 0, big.length);
+                channel.handleEof();
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+        });
+
+        assertThat(ssh.join(java.time.Duration.ofSeconds(5))).isTrue();
+        // Not all of it has reached the agent, so the client has not got its window back,
+        // and EOF has not overtaken the data.
+        assertThat(channel.getLocalWindow().getSize()).isEqualTo(before - big.length);
+        assertThat(agent.transport.frames()).noneMatch(f -> f.type() == FrameType.CLOSE_WRITE);
+
+        agent.send(new Frame(FrameType.WINDOW, 1, new Messages.Window(1000 + 2 * Frame.FRAME_OVERHEAD).encode()));
+
+        agent.transport.await(f -> f.type() == FrameType.CLOSE_WRITE, "CLOSE_WRITE after the data");
+        assertThat(agent.transport.frames().stream().filter(f -> f.type() == FrameType.DATA)
+            .mapToInt(f -> f.payload().length).sum()).isEqualTo(big.length);
+    }
+
+    @Test
+    void aTimedOutOpen_isCancelledOnTheAgent_withItsOwnMessage() throws Exception {
+        AcornCommandTest.FakeAgent agent = new AcornCommandTest.FakeAgent();
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), agent.registry);
+        channel.openTimeout = Duration.ofMillis(100);
+        setSession(channel, sessionFor(containerRoute(agent.groveId)));
+
+        OpenFuture result = invokeDoInit(channel, "slow.internal", 5432, "127.0.0.1", 54321);
+        awaitOpened(result);
+
+        assertThat(result.getException()).hasMessage("timed out opening a connection to slow.internal:5432");
+        agent.transport.await(f -> f.type() == FrameType.CLOSE && f.streamId() == 1, "CLOSE");
+        assertThat(agent.connection.isClosed()).isFalse();
     }
 
     @Test
@@ -129,12 +292,12 @@ class RelayDirectTcpipChannelTest {
         SeedlingRelay relay = mock(SeedlingRelay.class);
         ServerSession serverSession = mock(ServerSession.class);
         when(serverSession.getAttribute(KeyAuthenticator.ROUTE_KEY)).thenReturn(new GatewayRoute(UUID.randomUUID(), UUID.randomUUID(), "FLOURISHING", new Pod("groves", "grove-1", null, null)));
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay);
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(relay, mock(AcornRegistry.class));
         setSession(channel, serverSession);
 
         OpenFuture result = invokeDoInit(channel, "localhost", 8080, "127.0.0.1", 54321);
 
-        assertThat(result.getException()).hasMessage("port forwarding is not available for container and pod groves");
+        assertThat(result.getException()).hasMessage("port forwarding is not available for pod groves");
         verifyNoInteractions(relay);
     }
 
@@ -182,7 +345,7 @@ class RelayDirectTcpipChannelTest {
         ChannelDirectTcpip tunnel = mock(ChannelDirectTcpip.class);
         when(tunnel.getInvertedOut()).thenReturn(new ChunkedInputStream(chunk0, chunk1, chunk2));
 
-        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class));
+        RelayDirectTcpipChannel channel = new RelayDirectTcpipChannel(mock(SeedlingRelay.class), mock(AcornRegistry.class));
         setTunnel(channel, tunnel);
         setOut(channel, outMock);
 
@@ -255,6 +418,10 @@ class RelayDirectTcpipChannelTest {
         Field sessionField = AbstractChannel.class.getDeclaredField("sessionInstance");
         sessionField.setAccessible(true);
         sessionField.set(channel, session);
+        // The peer's channel number, which a window-adjust packet carries.
+        Method setRecipient = AbstractChannel.class.getDeclaredMethod("setRecipient", long.class);
+        setRecipient.setAccessible(true);
+        setRecipient.invoke(channel, 0L);
     }
 
     private static OpenFuture invokeDoInit(

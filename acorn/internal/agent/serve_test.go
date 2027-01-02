@@ -143,28 +143,19 @@ func TestServeRefusesStreamsItCannotHandle(t *testing.T) {
 	out, err := serve(t, wire(t,
 		hello(t),
 		frame(t, 1, &protocol.OpenShell{Term: "xterm"}),
-		frame(t, 3, &protocol.OpenExec{Command: "true"}),
-		frame(t, 5, &protocol.OpenSftp{}),
-		frame(t, 7, &protocol.OpenTcp{Host: "localhost", Port: 80}),
-		protocol.NewFrame(protocol.TypeOpenTcp, 9, []byte{1}),
-		// Frames already in flight for a refused stream are dropped.
-		protocol.NewFrame(protocol.TypeData, 1, []byte("x")),
-		frame(t, 1, &protocol.Winch{Cols: 1, Rows: 1}),
-		frame(t, 1, &protocol.Signal{Name: "INT"}),
-		protocol.NewFrame(protocol.TypeCloseWrite, 1, nil),
-		protocol.NewFrame(protocol.TypeCloseRead, 1, nil),
-		protocol.NewFrame(protocol.TypeClose, 1, nil),
-		frame(t, 1, &protocol.StreamErr{Code: 2}),
-		frame(t, 1, &protocol.Window{Budget: 1}),
-		frame(t, 11, &protocol.OpenSftp{}),
+		frame(t, 3, &protocol.OpenExec{Command: ""}),
+		protocol.NewFrame(protocol.TypeOpenShell, 5, []byte{1}),
+		protocol.NewFrame(protocol.TypeOpenExec, 7, []byte{1}),
+		protocol.NewFrame(protocol.TypeOpenSftp, 9, []byte{1}),
+		protocol.NewFrame(protocol.TypeOpenTcp, 11, []byte{1}),
 	))
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
 	wantIDs := []uint32{1, 3, 5, 7, 9, 11}
 	wantCodes := []uint32{
-		protocol.CodeUnsupported, protocol.CodeUnsupported, protocol.CodeUnsupported,
-		protocol.CodeUnsupported, protocol.CodeProtocol, protocol.CodeUnsupported,
+		protocol.CodeProtocol, protocol.CodeProtocol, protocol.CodeProtocol,
+		protocol.CodeProtocol, protocol.CodeProtocol, protocol.CodeProtocol,
 	}
 	if len(out) != 1+len(wantIDs) {
 		t.Fatalf("got %d frames, want %d", len(out), 1+len(wantIDs))
@@ -179,7 +170,9 @@ func TestServeRefusesStreamsItCannotHandle(t *testing.T) {
 }
 
 func TestServeEndsSessionOnProtocolViolation(t *testing.T) {
-	open := func(id uint32) protocol.Frame { return frame(t, id, &protocol.OpenSftp{}) }
+	// An invalid OPEN_SHELL returns OPEN_ERR without registering a stream, but
+	// still advances lastStreamID like a real refused open.
+	open := func(id uint32) protocol.Frame { return frame(t, id, &protocol.OpenShell{Term: "xterm"}) }
 	cases := []struct {
 		name   string
 		frames []protocol.Frame
@@ -218,6 +211,42 @@ func TestServeEndsSessionOnProtocolViolation(t *testing.T) {
 	}
 }
 
+// Frames already in flight when an open is refused are not an error.
+func TestServeIgnoresFramesAfterRefusedOpen(t *testing.T) {
+	out, err := serve(t, wire(t,
+		hello(t),
+		frame(t, 1, &protocol.OpenExec{Command: ""}),
+		protocol.NewFrame(protocol.TypeData, 1, []byte("x")),
+		frame(t, 1, &protocol.Window{Budget: 1}),
+		frame(t, 1, &protocol.Winch{Cols: 1, Rows: 1}),
+		frame(t, 1, &protocol.Signal{Name: "INT"}),
+		frame(t, 1, &protocol.StreamErr{Code: 2}),
+		frame(t, 1, &protocol.Exit{}),
+		protocol.NewFrame(protocol.TypeCloseWrite, 1, nil),
+		protocol.NewFrame(protocol.TypeCloseRead, 1, nil),
+		protocol.NewFrame(protocol.TypeClose, 1, nil),
+		frame(t, 3, &protocol.OpenExec{Command: ""}),
+	))
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	if len(out) != 3 || out[2].Header.Type != protocol.TypeOpenErr || out[2].Header.StreamID != 3 {
+		t.Fatalf("output = %+v, want HELLO_OK and two OPEN_ERR", out)
+	}
+}
+
+// An id the gateway skipped was never opened.
+func TestServeRejectsFramesForSkippedStreamID(t *testing.T) {
+	_, err := serve(t, wire(t,
+		hello(t),
+		frame(t, 5, &protocol.OpenExec{Command: ""}),
+		protocol.NewFrame(protocol.TypeData, 3, nil),
+	))
+	if !errors.Is(err, ErrProtocolViolation) {
+		t.Fatalf("Serve error = %v, want %v", err, ErrProtocolViolation)
+	}
+}
+
 func TestServeEndsSessionOnMalformedStreamFrame(t *testing.T) {
 	bad := func(ft protocol.FrameType, payload ...byte) protocol.Frame {
 		return protocol.NewFrame(ft, 1, payload)
@@ -243,7 +272,7 @@ func TestServeEndsSessionOnMalformedStreamFrame(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("Serve error = %v, want %v", err, tc.want)
 			}
-			// HELLO_OK, OPEN_ERR, ERROR and nothing for the later open.
+			// HELLO_OK, OPEN_OK, ERROR and nothing for the later open.
 			if len(out) != 3 || out[2].Header.StreamID != 0 {
 				t.Fatalf("output = %+v, want an ERROR on stream 0 last of three", out)
 			}

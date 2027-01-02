@@ -9,7 +9,7 @@ permissions:
 
 env:
   # service:ports entries; '_' separates ports and becomes a space in the PORTS build arg.
-  SERVICES: 'trellis:8080 fence:7779 gateway:2222_8081 woodshed:5050'
+  SERVICES: 'trellis:8080 fence:7779 gateway:2222_8081_8443 woodshed:5050'
 
 jobs:
   stage:
@@ -27,6 +27,13 @@ jobs:
           distribution: temurin
           java-version: '25'
 
+      # Built once by release.yml, which publishes these same files for trellis to download.
+      - name: Download the acorn binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-acorn
+          path: acorn-bin/
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb  # v6.5.0
 
@@ -34,7 +41,7 @@ jobs:
         run: |
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
-          ./gradlew -PreleaseVersion=${GITHUB_REF_NAME#v} :trellis:bootJar :fence:bootJar :gateway:bootJar :woodshed:bootJar
+          ./gradlew -PreleaseVersion=${GITHUB_REF_NAME#v} -PacornPrebuiltDir=acorn-bin :trellis:bootJar :fence:bootJar :gateway:bootJar :woodshed:bootJar
 
       - name: Stage build contexts
         run: |

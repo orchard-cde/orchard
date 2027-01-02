@@ -10,14 +10,14 @@ class RelayDirectTcpipFactoryTest {
 
     @Test
     void nameMatchesTheChannelTypeMinaDispatchesOnChannelOpen() {
-        RelayDirectTcpipFactory factory = new RelayDirectTcpipFactory(mock(SeedlingRelay.class));
+        RelayDirectTcpipFactory factory = new RelayDirectTcpipFactory(mock(SeedlingRelay.class), mock(org.orchard.gateway.acorn.AcornRegistry.class));
         assertThat(factory.getName()).isEqualTo("direct-tcpip");
     }
 
     @Test
     void createChannelReturnsTheRelayChannelBoundToTheSameRelay() {
         SeedlingRelay relay = mock(SeedlingRelay.class);
-        RelayDirectTcpipFactory factory = new RelayDirectTcpipFactory(relay);
+        RelayDirectTcpipFactory factory = new RelayDirectTcpipFactory(relay, mock(org.orchard.gateway.acorn.AcornRegistry.class));
 
         var channel = factory.createChannel(mock(ServerSession.class));
 

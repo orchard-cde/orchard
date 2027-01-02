@@ -31,9 +31,17 @@ public class ProviderFactory {
     private final DevcontainerCliConfig devcontainerCliConfig;
     private final WoodshedSettings woodshed;
 
+    private final boolean acornEnabled;
+
     public ProviderFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig,
                            WoodshedSettings woodshed) {
+        this(fruitGrower, devcontainerCliConfig, woodshed, false);
+    }
+
+    public ProviderFactory(FruitGrower fruitGrower, DevcontainerCliConfig devcontainerCliConfig,
+                           WoodshedSettings woodshed, boolean acornEnabled) {
         this.woodshed = woodshed;
+        this.acornEnabled = acornEnabled;
         this.fruitGrower = fruitGrower;
         this.devcontainerCliConfig = devcontainerCliConfig;
     }
@@ -51,7 +59,7 @@ public class ProviderFactory {
             case CONTAINER -> {
                 ContainerConfig cfg = (ContainerConfig) bound;
                 yield new ContainerGroveProvider(id, name, cfg, fruitGrower,
-                    new ContainerCommandRunner(cfg.engineUrl()));
+                    new ContainerCommandRunner(cfg.engineUrl()), acornEnabled);
             }
             case KUBERNETES -> {
                 KubernetesConfig cfg = (KubernetesConfig) bound;

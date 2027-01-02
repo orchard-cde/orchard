@@ -258,6 +258,7 @@ func (m *SessionError) decode(d *decoder) {
 }
 
 // OpenShell asks for a PTY shell. PtyModes is the opaque pty-req mode string.
+// An empty Command means the login shell.
 type OpenShell struct {
 	Cols     uint32            `json:"cols"`
 	Rows     uint32            `json:"rows"`
@@ -266,6 +267,7 @@ type OpenShell struct {
 	Cwd      string            `json:"cwd"`
 	UserHint string            `json:"user_hint"`
 	PtyModes []byte            `json:"-"`
+	Command  string            `json:"command"`
 }
 
 func (*OpenShell) Type() FrameType { return TypeOpenShell }
@@ -278,6 +280,7 @@ func (m *OpenShell) encode(e *encoder) {
 	e.string(m.Cwd)
 	e.string(m.UserHint)
 	e.bytes(m.PtyModes)
+	e.string(m.Command)
 }
 
 func (m *OpenShell) decode(d *decoder) {
@@ -288,6 +291,7 @@ func (m *OpenShell) decode(d *decoder) {
 	m.Cwd = d.string()
 	m.UserHint = d.string()
 	m.PtyModes = slices.Clone(d.bytes())
+	m.Command = d.string()
 }
 
 // OpenExec asks to run a command.
@@ -420,7 +424,8 @@ func (m *StreamErr) decode(d *decoder) {
 	m.Message = d.string()
 }
 
-// Window returns flow-control budget, in payload bytes, to a stream's sender.
+// Window returns flow-control budget, the charge of DATA and STDERR frames
+// (see FrameOverhead), to a stream's sender.
 type Window struct {
 	Budget uint32 `json:"budget"`
 }

@@ -12,10 +12,17 @@ fence:
   gateway-client:
     client-id: orchard-gateway
     client-secret: test-secret
+  trellis-client:
+    client-id: orchard-trellis
+    client-secret: test-trellis-secret
   upstream:
     registration-id: google
     client-id: test-google-client-id
     client-secret: test-google-client-secret
+
+orchard:
+  fence:
+    agent-secrets-path: ${java.io.tmpdir}/orchard-fence-test/acorn-secrets
 
 ---
 spring:

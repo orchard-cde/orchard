@@ -24,7 +24,8 @@ public record GroveResponse(
     Instant plantedAt,
     Instant lastAccessedAt,
     List<SecretWarning> missingSecrets,
-    FailureReason failureReason
+    FailureReason failureReason,
+    AcornHealth acorn
 ) {
     public record FruitInfo(
         UUID id,
@@ -74,7 +75,13 @@ public record GroveResponse(
             grove.plantedAt(),
             grove.lastAccessedAt(),
             missingSecrets == null ? List.of() : missingSecrets,
-            grove.failureReason()
+            grove.failureReason(),
+            null
         );
+    }
+
+    public GroveResponse withAcorn(AcornHealth health) {
+        return new GroveResponse(id, name, repositoryUrl, branch, commitSha, state, sshConnectionString, plot,
+            fruits, plantedAt, lastAccessedAt, missingSecrets, failureReason, health);
     }
 }

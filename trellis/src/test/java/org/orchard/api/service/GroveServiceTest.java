@@ -4,10 +4,13 @@ import org.orchard.api.dto.CreateGroveRequest;
 import org.orchard.api.event.GroveStateChangedEvent;
 import org.orchard.core.model.*;
 import org.orchard.harvest.PlotSerializer;
+import org.orchard.nursery.DevcontainerCli;
 import org.orchard.nursery.DevcontainerCliConfig;
+import org.orchard.nursery.FruitGrower;
 import org.orchard.nursery.GroveProvider;
 import org.orchard.nursery.ProviderInstanceRegistry;
 import org.orchard.vine.CommandRunner;
+import org.orchard.vine.ExecTarget;
 import org.orchard.vine.LocalCommandRunner;
 import org.orchard.vine.Vine;
 import org.orchard.roots.entity.FruitEntity;
@@ -26,12 +29,16 @@ import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.io.IOException;
+import java.util.function.Consumer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -48,7 +55,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class GroveServiceTest {
 
     @Mock private GroveRepository groveRepository;
@@ -64,6 +71,7 @@ class GroveServiceTest {
     @Mock private PlatformTransactionManager transactionManager;
     @Mock private SecretInjector secretInjector;
     @Mock private SecretService secretService;
+    @Mock private AcornService acornService;
 
     private static final UUID DEFAULT_ID = UUID.fromString("0d3f2a1b-4c5d-4e6f-8a7b-9c0d1e2f3a4b");
     private static final UUID OWNER_ID = UUID.fromString("1e4a3b2c-5d6e-4f70-8b9c-0d1e2f3a4b5c");
@@ -80,7 +88,7 @@ class GroveServiceTest {
             groveRepository, fruitRepository, registry, providerInstanceService,
             new DevcontainerCliConfig("0.87.0", 0, 0),
             cultivatorService, eventPublisher, sshPublicKeyService,
-            beeService, new TransactionTemplate(transactionManager), secretInjector, secretService
+            beeService, new TransactionTemplate(transactionManager), secretInjector, secretService, acornService
         );
         lenient().when(providerInstanceService.resolveForPlant(any())).thenReturn(DEFAULT_INSTANCE);
         lenient().when(registry.provider(DEFAULT_ID)).thenReturn(defaultProvider);
@@ -488,6 +496,103 @@ class GroveServiceTest {
 
     private static Plot vmPlot() {
         return VmPlot.germinate(UUID.randomUUID(), OWNER_ID, SeedlingSpec.from(VmSpec.small()));
+    }
+
+    @Test
+    void provision_acornFailingToStart_blightsTheGrove() throws Exception {
+        org.mockito.Mockito.doThrow(new IllegalStateException("acorn died"))
+            .when(acornService).start(any(), any(), any());
+
+        provisionRecording(containerPlot(), "https://github.com/user/repo", "main", "/h/ws",
+            mock(CommandRunner.class));
+
+        assertThat(lastSavedGrove().getState()).isEqualTo(GroveState.BLIGHTED);
+    }
+
+    /** A grove host holding one devcontainer.json; {@code tempDirectory} null means none can be made. */
+    private static CommandRunner devcontainerHost(String devcontainerJson, String tempDirectory) {
+        return new CommandRunner() {
+            @Override
+            public String execute(String c) throws IOException {
+                if (c.startsWith("mktemp")) {
+                    if (tempDirectory == null) {
+                        throw new IOException("mktemp: Read-only file system");
+                    }
+                    return tempDirectory;
+                }
+                if (c.contains("rev-parse")) {
+                    return "abc123";
+                }
+                return c.startsWith("test -f") ? "yes" : "";
+            }
+
+            @Override
+            public String execute(String c, long timeoutSeconds) throws IOException {
+                return execute(c);
+            }
+
+            @Override
+            public String execute(String c, byte[] stdin, long timeoutSeconds) {
+                return "";
+            }
+
+            @Override
+            public Optional<String> readFile(String p) {
+                return p.endsWith("/.devcontainer/devcontainer.json")
+                    ? Optional.of(devcontainerJson) : Optional.empty();
+            }
+
+            @Override
+            public void executeStreaming(String c, Consumer<String> consumer, long timeoutSeconds) {
+                consumer.accept("{\"outcome\":\"success\",\"containerId\":\"abc123\"}");
+            }
+        };
+    }
+
+    /** Plants through the real devcontainer path, with the target the plot's provider would build. */
+    private GroveState plantThroughDevcontainerCli(ContainerRuntime runtime, boolean acornEnabled,
+                                                   String devcontainerJson, String tempDirectory) {
+        CommandRunner host = devcontainerHost(devcontainerJson, tempDirectory);
+        var grower = new FruitGrower(new DevcontainerCli(new DevcontainerCliConfig("0.87.0", 0, 0)), true, null);
+        when(ownerProvider.host(any())).thenReturn(host);
+        when(ownerProvider.workspacePath(any())).thenReturn("/h/ws");
+        when(ownerProvider.plantSubstrate(any())).thenAnswer(inv ->
+            CompletableFuture.completedFuture(((Plot) inv.getArgument(0)).withState(PlotState.ROOTED)));
+        when(ownerProvider.growFruit(any(), any())).thenAnswer(inv -> grower.grow(
+            new ExecTarget(host, "/h/ws", ((Plot) inv.getArgument(0)).id(), runtime, acornEnabled),
+            inv.getArgument(1)));
+        lenient().when(sshPublicKeyService.listForCultivator(any())).thenReturn(List.of());
+
+        groveService.provisionGrove(Grove.plant(UUID.randomUUID(), "test", "https://github.com/user/repo", "main")
+            .withPlot(containerPlot()), SeedSpec.AUTO);
+        return lastSavedGrove().getState();
+    }
+
+    @Test
+    void provision_dockerGatewayAliasNotAdded_blightsTheGrove(CapturedOutput output) {
+        assertThat(plantThroughDevcontainerCli(ContainerRuntime.DOCKER, true, "{\"image\": \"ubuntu\"}", null))
+            .isEqualTo(GroveState.BLIGHTED);
+        assertThat(output.getAll()).contains("host.docker.internal:host-gateway");
+        verifyNoInteractions(acornService);
+    }
+
+    @Test
+    void provision_podmanNeedsNoGatewayAlias_isNotBlighted() {
+        assertThat(plantThroughDevcontainerCli(ContainerRuntime.PODMAN, true, "{\"image\": \"ubuntu\"}", null))
+            .isEqualTo(GroveState.FLOURISHING);
+    }
+
+    @Test
+    void provision_acornDisabled_isNotBlighted() {
+        assertThat(plantThroughDevcontainerCli(ContainerRuntime.DOCKER, false, "{\"image\": \"ubuntu\"}", null))
+            .isEqualTo(GroveState.FLOURISHING);
+    }
+
+    @Test
+    void provision_joiningAContainersNetwork_leavesTheAliasOutWithoutBlighting() {
+        assertThat(plantThroughDevcontainerCli(ContainerRuntime.DOCKER, true,
+            "{\"image\": \"ubuntu\", \"runArgs\": [\"--network=container:db\"]}", "/tmp/orchard-x"))
+            .isEqualTo(GroveState.FLOURISHING);
     }
 
     @Test
@@ -1676,6 +1781,20 @@ class GroveServiceTest {
     }
 
     @Test
+    void completeStart_acornStartThrows_blights() {
+        Grove grove = startingGrove();
+        List<Transition> transitions = recordTransitions(1);
+        ripenSucceeds();
+        doThrow(new IllegalStateException("could not install acorn"))
+            .when(acornService).start(any(), any(), any());
+
+        groveService.completeStart(grove);
+
+        assertThat(transitions).extracting(Transition::next)
+            .containsExactly(GroveState.GROWING, GroveState.GROWING, GroveState.BLIGHTED);
+    }
+
+    @Test
     void completeStart_lostRace_doesNotInject() {
         Grove grove = startingGrove();
         recordTransitions(0);
@@ -1903,6 +2022,8 @@ class GroveServiceTest {
         verify(groveRepository, atLeastOnce()).save(saved.capture());
         assertThat(saved.getValue().getState()).isEqualTo(GroveState.CLEARED);
         verify(fruitRepository).deleteAllById(any());
+        // Clearing the grove also revokes its acorn secret in fence.
+        verify(acornService).revoke(grove.id());
     }
 
     /**

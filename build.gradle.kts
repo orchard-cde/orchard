@@ -61,11 +61,15 @@ tasks.register<Copy>("install") {
 
     val installDir = File(System.getProperty("user.home"), ".orchard/bin")
 
-    dependsOn(":trowel:nativeCompile")
+    dependsOn(":trowel:nativeCompile", ":acorn:buildAgent")
 
     from(tasks.getByPath(":trellis:bootJar")) {
         rename { "orchard-server.jar" }
     }
     from(project(":trowel").layout.buildDirectory.dir("native/nativeCompile"))
+    // trowel dev-server points a source-built server at these.
+    from(project(":acorn").layout.buildDirectory.dir("agent/${project(":acorn").version}")) {
+        into("acorn")
+    }
     into(installDir)
 }

@@ -341,7 +341,64 @@ class DevServerCommandTest {
     void fenceEnv_carriesTheUiClientSecret() {
         DevServerCommand.Start start = new DevServerCommand.Start();
         assertThat(start.fenceEnv()).containsOnly(
+                java.util.Map.entry("FENCE_CLIENT_SECRET", "orchard-dev-ui-secret"),
+                java.util.Map.entry("FENCE_TRELLIS_CLIENT_SECRET", start.trellisClientSecret));
+    }
+
+    @Test
+    void fenceEnv_withoutGateway_carriesNoTrellisSecret() {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        start.noGateway = true;
+        assertThat(start.fenceEnv()).containsOnly(
                 java.util.Map.entry("FENCE_CLIENT_SECRET", "orchard-dev-ui-secret"));
+    }
+
+    @Test
+    void buildCommand_withGateway_enablesAcornWithCaPathAndSharedTrellisSecret() {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        start.setCorePortForTest(17778);
+        start.setFencePortForTest(17779);
+
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
+
+        assertThat(cmd).contains(
+                "--orchard.acorn.enabled=true",
+                "--orchard.acorn.ca-file=" + DevServerCommand.acornCaPath(),
+                "--orchard.acorn.fence.base-url=http://localhost:17779");
+        assertThat(cmd).noneMatch(arg -> arg.contains(start.trellisClientSecret));
+        assertThat(start.coreEnv()).containsOnly(
+                java.util.Map.entry("ORCHARD_ACORN_FENCE_CLIENT_SECRET", start.trellisClientSecret));
+        assertThat(start.fenceEnv()).containsEntry("FENCE_TRELLIS_CLIENT_SECRET", start.trellisClientSecret);
+    }
+
+    @Test
+    void trellisClientSecret_is256RandomBitsPerStart() {
+        String secret = new DevServerCommand.Start().trellisClientSecret;
+
+        assertThat(java.util.Base64.getUrlDecoder().decode(secret)).hasSize(32);
+        assertThat(new DevServerCommand.Start().trellisClientSecret).isNotEqualTo(secret);
+    }
+
+    @Test
+    void buildCommand_withoutGateway_leavesAcornDisabled() {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        start.noGateway = true;
+
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
+
+        assertThat(cmd).noneMatch(arg -> arg.startsWith("--orchard.acorn."));
+        assertThat(start.coreEnv()).isEmpty();
+    }
+
+    @Test
+    void buildCommand_noAuth_leavesAcornDisabled() {
+        DevServerCommand.Start start = new DevServerCommand.Start();
+        start.noAuth = true;
+
+        java.util.List<String> cmd = start.buildCommand(Path.of("/bin/orchard-server.jar"));
+
+        assertThat(cmd).noneMatch(arg -> arg.startsWith("--orchard.acorn."));
+        assertThat(start.coreEnv()).isEmpty();
     }
 
     @Test
@@ -362,7 +419,8 @@ class DevServerCommandTest {
         DevServerCommand.Start start = new DevServerCommand.Start();
         assertThat(start.buildFenceCommand(Path.of("/bin/fence.jar")))
                 .noneMatch(arg -> arg.startsWith("--fence.client.client-secret"))
-                .noneMatch(arg -> arg.contains(DevServerCommand.DEV_UI_CLIENT_SECRET));
+                .noneMatch(arg -> arg.contains(DevServerCommand.DEV_UI_CLIENT_SECRET))
+                .noneMatch(arg -> arg.contains(start.trellisClientSecret));
     }
 
     @Test
@@ -700,7 +758,8 @@ class DevServerCommandTest {
             "--orchard.gateway.internal-ssh-key-path=" + DevServerCommand.internalSshKeyPath(),
             "--orchard.gateway.fence.issuer-uri=http://localhost:17779",
             "--orchard.gateway.trellis.base-url=http://localhost:17778",
-            "--orchard.gateway.oauth2.client-secret=" + DevServerCommand.DEV_GATEWAY_CLIENT_SECRET
+            "--orchard.gateway.oauth2.client-secret=" + DevServerCommand.DEV_GATEWAY_CLIENT_SECRET,
+            "--orchard.gateway.acorn-ca-path=" + DevServerCommand.acornCaPath()
         );
     }
 
@@ -1237,5 +1296,63 @@ class DevServerCommandTest {
         startWithProvider("qemu").selectDefaultProvider(client);
 
         assertThat(outContent.toString()).contains("could not select the default provider instance: boom");
+    }
+
+    private Path serverJarOfVersion(String version) throws java.io.IOException {
+        Path jar = Files.createDirectories(tempDir.resolve(".orchard/bin")).resolve("orchard-server.jar");
+        try (var out = new java.util.jar.JarOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new java.util.jar.JarEntry("META-INF/build-info.properties"));
+            out.write(("build.version=" + version + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        return jar;
+    }
+
+    private Path installedAcorn() throws java.io.IOException {
+        Path dir = Files.createDirectories(tempDir.resolve(".orchard/bin/acorn"));
+        Files.writeString(dir.resolve("orchard-acorn-linux-amd64"), "amd64");
+        Files.writeString(dir.resolve("orchard-acorn-linux-arm64"), "arm64");
+        return dir;
+    }
+
+    private static DevServerCommand.Start start(java.util.Map<String, String> environment) {
+        var start = new DevServerCommand.Start();
+        start.environment = environment;
+        return start;
+    }
+
+    @Test
+    void aServerBuiltFromSourceReadsTheInstalledAcornBinaries() throws java.io.IOException {
+        Path dir = installedAcorn();
+
+        var command = start(java.util.Map.of()).buildCommand(serverJarOfVersion("0.1.0-SNAPSHOT"));
+
+        assertThat(command).contains("--orchard.acorn.binary-dir=" + dir);
+    }
+
+    @Test
+    void aReleasedServerDownloadsRatherThanReadingLeftoverBinaries() throws java.io.IOException {
+        installedAcorn();
+
+        var command = start(java.util.Map.of()).buildCommand(serverJarOfVersion("1.2.3"));
+
+        assertThat(command).noneMatch(arg -> arg.startsWith("--orchard.acorn.binary-dir"));
+    }
+
+    @Test
+    void theOperatorsAcornDirectoryWinsOverTheInstalledOne() throws java.io.IOException {
+        installedAcorn();
+
+        var command = start(java.util.Map.of("ORCHARD_ACORN_BINARY_DIR", "/elsewhere"))
+            .buildCommand(serverJarOfVersion("0.1.0-SNAPSHOT"));
+
+        assertThat(command).noneMatch(arg -> arg.startsWith("--orchard.acorn.binary-dir"));
+    }
+
+    @Test
+    void aSourceBuildWithoutInstalledBinariesPassesNoDirectory() throws java.io.IOException {
+        var command = start(java.util.Map.of()).buildCommand(serverJarOfVersion("0.1.0-SNAPSHOT"));
+
+        assertThat(command).noneMatch(arg -> arg.startsWith("--orchard.acorn.binary-dir"));
     }
 }

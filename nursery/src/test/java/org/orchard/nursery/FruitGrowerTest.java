@@ -895,4 +895,25 @@ class FruitGrowerTest {
     private static ExecTarget execTarget(CommandRunner runner) {
         return new ExecTarget(runner, WORKSPACE_PATH, SEEDLING_ID, ContainerRuntime.DOCKER);
     }
+
+    private static List<String> runCommandsFor(Seed seed, ContainerRuntime runtime, boolean gatewayAlias)
+            throws Exception {
+        var runner = new RecordingRunner();
+        new FruitGrower().grow(new ExecTarget(runner, "/h/ws", SEEDLING_ID, runtime, gatewayAlias),
+            buddedFruit(seed)).get();
+        var run = runner.commands.stream().filter(c -> c.startsWith(runtime.cli() + " run -d")).toList();
+        assertThat(run).hasSize(1);
+        return run;
+    }
+
+    @Test
+    void directRunPaths_addTheHostAliasOnlyOnDockerWithTheAliasRequested() throws Exception {
+        Seed devfile = DevfileSeed.builder().name("n").image("img").build();
+        for (Seed seed : List.of(devfile, defaultSeed())) {
+            assertThat(runCommandsFor(seed, ContainerRuntime.DOCKER, true).getFirst())
+                .contains(" --add-host 'host.docker.internal:host-gateway'");
+            assertThat(runCommandsFor(seed, ContainerRuntime.DOCKER, false).getFirst()).doesNotContain("--add-host");
+            assertThat(runCommandsFor(seed, ContainerRuntime.PODMAN, true).getFirst()).doesNotContain("--add-host");
+        }
+    }
 }

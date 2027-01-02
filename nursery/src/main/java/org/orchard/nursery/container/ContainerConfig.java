@@ -50,6 +50,8 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
 
     @Override
     public Map<String, Object> relocatingFields() {
-        return Collections.singletonMap("engineUrl", engineUrl);
+        Map<String, Object> fields = new java.util.LinkedHashMap<>();
+        fields.put("engineUrl", engineUrl);
+        return Collections.unmodifiableMap(fields);
     }
 }

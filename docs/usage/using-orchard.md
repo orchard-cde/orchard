@@ -82,7 +82,7 @@ trowel grove list
 trowel grove show <grove-id>
 ```
 
-This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port. A container plot shows as `container` with its runtime, and a pod plot as `container` with none; neither has SSH details of its own. For a routable grove of any of the three kinds, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container or [Kubernetes](#kubernetes-groves) grove supports shell and exec sessions; sftp and port forwarding are not available. A client that stops reading, such as one behind a pager, pauses its session: the gateway waits `GATEWAY_WAIT_FOR_SPACE_TIMEOUT` (default `365d`) for it, while the channel stays open, before the write fails and output is lost.
+This shows the grove's state, its provider (`Provider: <name> (<vm|container>)`), plot info, fruit (container) status, and SSH connection details. A VM plot shows its host and SSH port. A container plot shows as `container` with its runtime, and a pod plot as `container` with none; neither has SSH details of its own. For a routable grove of any of the three kinds, `ssh-config` returns an SSH config block that points at Orchard's SSH gateway. Through the gateway a container grove supports shell (with window resize), exec, sftp and `-L` port forwarding, served by [acorn](#ssh-into-container-groves-acorn); `-R` forwarding is not available. A [Kubernetes](#kubernetes-groves) grove supports shell and exec sessions; sftp and port forwarding are not available. A client that stops reading, such as one behind a pager, pauses its session: the gateway waits `GATEWAY_WAIT_FOR_SPACE_TIMEOUT` (default `365d`) for it, while the channel stays open, before the write fails and output is lost.
 
 ## Secrets
 
@@ -210,6 +210,9 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
 | `machineTypeMapping` | map (int → {memoryMb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
 
+
+While `orchard.acorn.enabled` is true, docker fruit containers are created with `host.docker.internal:host-gateway`, which Linux docker does not provide by itself; podman does, so nothing is added there. An image or Dockerfile devcontainer gets it through `runArgs`, a compose devcontainer through an added compose file setting `extra_hosts` on its service (or on the service whose network that one shares), both passed with `--override-config` from a temporary directory. A devcontainer or compose service that joins another container's network (for a service, one outside the project) gets no alias. If the alias is needed and cannot be added for any other reason (no readable devcontainer.json, a config that cannot be parsed or merged, an override that cannot be written, or `devcontainer up` rejecting it), the grove is `BLIGHTED`. The acorn daemon logs to `~/.orchard-acorn/daemon.log` in the grove.
+
 #### kubernetes
 
 | Field | Type | Notes |
@@ -234,6 +237,72 @@ A timeout or delay is a positive whole number.
 **Image tags.** `ubuntu:latest` and `moby/buildkit:rootless` move, so a new upstream release can change how groves are built without any change to Orchard or the instance. No pull policy is set, so Kubernetes' default applies: a `latest` (or untagged) image is checked with its registry each time a pod starts, and any other tag is pulled only by a node that does not already have it. Nodes can therefore run different `moby/buildkit:rootless` builds, each the one it first pulled. Set the image fields to a version or a digest to hold them still. A grove keeps the `pauseImage` it was planted with across stop and start.
 
 The environment's kubeconfig is the first file listed in `KUBECONFIG` that exists (the files are not merged), else `~/.kube/config`. A proxy to the API server is taken from the kubeconfig's `proxy-url`. With the environment's kubeconfig, `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` (upper case) are read too. A loopback API server is never proxied; otherwise the JVM's `-Dhttps.proxyHost` and `-Dhttps.proxyPort` apply.
+
+## SSH into container groves (acorn)
+
+A container grove runs no SSH server. Trellis installs `orchard-acorn`, a small daemon, in the grove after every plant and start. Acorn dials out to a TLS listener on the gateway, and the gateway carries each SSH session over that connection. The grove publishes no port. Planting does not wait for the first connection, so SSH in the first moments of a grove, or just after a gateway restart, can fail with `acorn is not connected`; acorn retries, at most about a minute apart.
+
+**Acorn health.** A grove stays `FLOURISHING` while its container runs, whether or not acorn is connected. For a flourishing container grove with acorn enabled, the grove API (`GET /api/groves/{id}`) adds `acorn`: `{"connected": true|false, "since": <timestamp>}`; elsewhere it is null. The gateway reports each change to trellis and repeats live connections every 30 seconds; trellis counts a connection it has not heard of for 90 seconds as gone. `since` is null when nothing has been reported since trellis started.
+
+**Limits.** The gateway drops a connection that sends no `HELLO_OK` within 10 seconds, allows 64 unauthenticated connections (16 per source address, which groves behind one NAT or proxy share), 4 connections per grove and 256 open streams (sessions and forwards) per grove.
+
+**Paths.** Exec and shell start in the workspace folder; relative `sftp` and `scp` paths resolve against the remote user's home.
+
+**Upgrading.** Acorn is now always on: clear container groves planted before that and plant them again (on docker, the host alias acorn dials is added only when the container is created). Setting `ORCHARD_ACORN_ENABLED=false` removes shell and exec for container groves.
+
+Acorn needs the fence auth server, the gateway, and a linux/amd64 or linux/arm64 image. Its log in the grove is `~/.orchard-acorn/daemon.log`.
+
+### Enabling it
+
+Acorn is on by default, and a container grove fails to plant if trellis cannot reach fence with acorn's client secret. Without fence and the gateway, set `ORCHARD_ACORN_ENABLED=false`. The `devserver` profile leaves it off; `trowel dev-server start` turns it on when it runs the gateway and [does the rest for you](using-dev-server.md#container-grove-ssh). When running the components yourself:
+
+| Component | Setting (environment variable) | Value |
+|-----------|--------------------------------|-------|
+| fence | `FENCE_TRELLIS_CLIENT_SECRET` | A secret you generate. `FENCE_TRELLIS_CLIENT_ID` defaults to `orchard-trellis`. |
+| fence | `FENCE_AGENT_SECRETS_PATH` | File holding the hashes of the per-grove secrets; default `~/.orchard/acorn-secrets`. Run a single fence instance. |
+| trellis | `ORCHARD_ACORN_ENABLED` | Nothing to set: default `true`. `false` leaves container groves without shell or exec. |
+| trellis | `ORCHARD_ACORN_FENCE_CLIENT_SECRET` | The same secret as fence's. `ORCHARD_ACORN_FENCE_CLIENT_ID` defaults to `orchard-trellis`. |
+| trellis | `ORCHARD_GATEWAY_ACORN_URL` | Where every grove reaches the gateway; default `wss://host.docker.internal:8443/acorn/v1/connect`. |
+| trellis | `ORCHARD_ACORN_FENCE_BASE_URL` | Fence's URL; default `http://localhost:7779`. |
+| trellis | `ORCHARD_ACORN_BINARY_DIR` | Blank for a release. A directory holding the binaries, [read instead of downloading](#acorn-binaries). |
+| trellis | `ORCHARD_ACORN_DOWNLOAD_BASE_URL` | Where trellis downloads the binaries from; default `https://github.com/orchard-cde/orchard/releases/download`. |
+| trellis | `ORCHARD_ACORN_CA_FILE` | Extra CA for acorn to trust, delivered into each grove; readable by trellis. Blank: acorn trusts the image's root certificates, or the public roots it carries when the image has none. |
+| gateway | `GATEWAY_ACORN_PORT` | Listener port; default `8443`. |
+| gateway | `GATEWAY_ACORN_BIND_ADDRESS` | Default `0.0.0.0`. |
+| gateway | `GATEWAY_ACORN_TLS_CERT`, `GATEWAY_ACORN_TLS_KEY` | Your PEM certificate chain and PKCS8 key; set both or neither. |
+| gateway | `GATEWAY_ACORN_CA_PATH` | Where the generated CA is kept when you give no certificate; default `~/.orchard/gateway-ca.pem`. |
+| gateway | `GATEWAY_ACORN_MAX_QUEUED_CONTROL_BYTES` | Bytes of non-data frames queued on one acorn connection before it is dropped (`orchard.gateway.acorn-max-queued-control-bytes`); default `4194304`, at least `65536`. |
+
+### Acorn binaries
+
+Neither the trellis jar nor its image contains the daemon. A released trellis downloads `orchard-acorn-linux-amd64` and `orchard-acorn-linux-arm64` from the release of its own version, as `<base>/v<version>/<name>`, when it starts. It accepts only a file whose SHA-256 matches the one built into it, and keeps it under `~/.orchard/acorn/<version>/`, where it is checked again before use. If that directory cannot be written, as in a container with no writable home, the download is held in memory and repeated after a restart. A failed download does not stop trellis: it is tried again when a grove needs that binary, and if it still fails the grove is blighted with the reason.
+
+- **Mirror:** set `ORCHARD_ACORN_DOWNLOAD_BASE_URL` to a server with the same `v<version>/<name>` layout. The checksum still applies.
+- **Air-gapped:** put both files from the release in a directory trellis can read (mount it into the container) and set `ORCHARD_ACORN_BINARY_DIR` to it. **Files from this directory are not checksum-checked**; they run in users' groves and hold each grove's secret, so check them against the release's `checksums-sha256.txt` and keep the directory writable only by you.
+- **Built from source:** there is no release to download. `./gradlew :acorn:buildAgent` writes the files to `acorn/build/agent/<version>/`; set `ORCHARD_ACORN_BINARY_DIR` to that directory. `./gradlew :trellis:bootRun` sets it for you, and so does `trowel dev-server start` [after `./gradlew install`](using-dev-server.md#container-grove-ssh).
+
+### Port and firewall
+
+Containers reach the gateway through the engine's host alias, by default `wss://host.docker.internal:8443/acorn/v1/connect`. The alias leads to the host from a container network, not over loopback, so a listener bound to `127.0.0.1` is unreachable.
+
+With the default bind address the port is open on every interface of the gateway host. Allow it from your container networks and block it from everywhere else with the host firewall. The listener answers only `/acorn/v1/connect`, and a connection needs the grove's id and secret.
+
+Every grove dials the one address in trellis's `orchard.gateway.acorn-url` (`ORCHARD_GATEWAY_ACORN_URL`). It must be a `wss://` URL that every grove can reach, including groves on a remote engine. Change it when you change the port:
+
+```bash
+export ORCHARD_GATEWAY_ACORN_URL=wss://host.docker.internal:9443/acorn/v1/connect
+```
+
+A grove reads it when it next starts.
+
+### TLS
+
+Connections are always `wss`; there is no plaintext mode. There are two options:
+
+- **Generated CA (default).** The gateway writes a CA to `GATEWAY_ACORN_CA_PATH` (its key beside it, `gateway-ca-key.pem`) and issues a certificate from it at each start, for `localhost`, `host.docker.internal` and `host.containers.internal` only. Point `ORCHARD_ACORN_CA_FILE` at that CA, copying the file if trellis runs on another host. If the listener cannot start (port taken, say), the gateway logs an error and serves VM and pod groves without it.
+- **Your own certificate.** Set `GATEWAY_ACORN_TLS_CERT` and `GATEWAY_ACORN_TLS_KEY`. The certificate must cover the host name in `orchard.gateway.acorn-url`; an engine on another host needs this option. With a private CA, set `ORCHARD_ACORN_CA_FILE` to it; with a public one, leave it blank. Here a listener that cannot start stops the gateway.
+
+A proxy in front of the listener must pass the WebSocket upgrade and connect to the gateway over TLS. Acorn must then trust the proxy's certificate.
 
 ## Kubernetes groves
 

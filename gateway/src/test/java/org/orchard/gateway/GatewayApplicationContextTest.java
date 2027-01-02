@@ -37,6 +37,10 @@ class GatewayApplicationContextTest {
         }
         registry.add("orchard.gateway.internal-ssh-key-path", keyFile::toString);
         registry.add("orchard.gateway.ssh-port", () -> 0);
+        // The acorn listener also binds for real; keep it ephemeral and its generated CA out of ~/.orchard.
+        registry.add("orchard.gateway.acorn-port", () -> 0);
+        Path acornDir = Files.createTempDirectory("orchard-gateway-test-acorn");
+        registry.add("orchard.gateway.acorn-ca-path", () -> acornDir.resolve("gateway-ca.pem").toString());
         Path hostKeyDir = Files.createTempDirectory("orchard-gateway-test-hostkey");
         registry.add("orchard.gateway.host-key-path", () -> hostKeyDir.resolve("gateway-host-key").toString());
     }
