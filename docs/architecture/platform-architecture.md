@@ -8,7 +8,7 @@ For the themed naming glossary, see [README.md](../../README.md#themed-glossary)
 
 ```mermaid
 graph TD
-    trellis[trellis - Spring Boot app<br/>incl. dev.orchard.api REST layer]
+    trellis[trellis - Spring Boot app<br/>incl. org.orchard.api REST layer]
     roots[roots - JPA entities & repos]
     nursery[nursery - VM provisioning]
     vine[vine - substrate-agnostic exec abstraction]
@@ -19,6 +19,8 @@ graph TD
     trowel[trowel - CLI]
     fence[fence - auth subsystem]
     gateway[gateway - SSH jumphost]
+    woodshed[woodshed - pull-through image cache]
+    grove[grove]
     canopy[canopy - web UI<br/>separate repo: orchard-cde/orchard-ui]
 
     trellis --> core
@@ -50,11 +52,12 @@ graph TD
     trowel -. "HTTP REST" .-> trellis
     gateway -. "HTTP" .-> trellis
     gateway -. "HTTP" .-> fence
+    grove -. "HTTP image pulls, when configured" .-> woodshed
 ```
 
-**Key**: Solid arrows are compile-time module dependencies. Dashed arrows are runtime network communication. `api/` is not a separate module — its controllers/services/DTOs live at `trellis/src/main/java/dev/orchard/api/`. `fence` and `gateway` are standalone Spring Boot apps with no compile-time dependency from `trellis`; `gateway` reaches both over HTTP at runtime. Canopy is a separate Next.js application in the [`orchard-cde/orchard-ui`](https://github.com/orchard-cde/orchard-ui) repository.
+**Key**: Solid arrows are compile-time module dependencies. Dashed arrows are runtime network communication. `api/` is not a separate module — its controllers/services/DTOs live at `trellis/src/main/java/org/orchard/api/`. `fence`, `gateway` and `woodshed` are standalone Spring Boot apps with no compile-time dependency from `trellis`; `gateway` reaches `trellis` and `fence` over HTTP at runtime, and groves pull images through `woodshed` when the server (`orchard.woodshed.url`) points at it (see [Woodshed](../usage/woodshed.md)). Canopy is a separate Next.js application in the [`orchard-cde/orchard-ui`](https://github.com/orchard-cde/orchard-ui) repository.
 
-**Packaging**: Trellis ships as a Spring Boot jar (`orchard-server-<version>.jar`, built by `:trellis:bootJar`, run with Java 25), as do `fence` and `gateway`. Trowel ships as a native binary (`:trowel:nativeCompile`) and as a fat jar.
+**Packaging**: Trellis ships as a Spring Boot jar (`orchard-server-<version>.jar`, built by `:trellis:bootJar`, run with Java 25), as do `fence`, `gateway` and `woodshed` (`woodshed-<version>.jar`; it is also published as a container image). Trowel ships as a native binary (`:trowel:nativeCompile`) and as a fat jar.
 
 ---
 
@@ -64,7 +67,7 @@ graph TD
 
 Trowel communicates with the Trellis backend over **HTTP/1.1 REST with JSON** payloads.
 
-**Client implementation**: `trowel/src/main/java/dev/orchard/trowel/client/OrchardClient.java`
+**Client implementation**: `trowel/src/main/java/org/orchard/trowel/client/OrchardClient.java`
 - Uses Java's `java.net.http.HttpClient` (no external HTTP library)
 - 10-second connect timeout
 - JSON serialization via Jackson with `JavaTimeModule`
@@ -123,7 +126,7 @@ Canopy is a **separate Next.js application** in the [`orchard-cde/orchard-ui`](h
 
 Canopy uses the browser `EventSource` API via a custom `useGroveEvents()` React hook to receive real-time grove state changes.
 
-Backend implementation in `trellis/src/main/java/dev/orchard/api/controller/GroveEventController.java`:
+Backend implementation in `trellis/src/main/java/org/orchard/api/controller/GroveEventController.java`:
 - **Endpoint**: `GET /api/groves/{groveId}/events` (`text/event-stream`)
 - **Event name**: `grove-state-changed`
 - **Timeout**: 30 minutes
@@ -189,7 +192,7 @@ The platform supports two authentication modes, controlled by `orchard.security.
 
 ### 2.1 GroveProvider Interface
 
-Defined in `nursery/src/main/java/dev/orchard/nursery/GroveProvider.java` — the single substrate
+Defined in `nursery/src/main/java/org/orchard/nursery/GroveProvider.java` — the single substrate
 abstraction (issue #86). Every nursery implementation implements it directly; there is no second
 provider hierarchy.
 
@@ -230,7 +233,7 @@ path is `/workspace`.
 
 ### 2.2 ProviderInstanceRegistry
 
-`nursery/src/main/java/dev/orchard/nursery/ProviderInstanceRegistry.java` is the only provider lookup; every provider is a runtime-managed instance ([§2.6](#26-provider-instances)):
+`nursery/src/main/java/org/orchard/nursery/ProviderInstanceRegistry.java` is the only provider lookup; every provider is a runtime-managed instance ([§2.6](#26-provider-instances)):
 - Keys providers by instance UUID; `GroveProvider.id()` is that UUID and `name()` the instance name. Providers are built lazily from the instance's config.
 - Tracks the default instance; at most one at a time. `defaultInstance()` returns it or empty.
 - `provider(id)` returns the provider or throws `IllegalStateException("Provider instance '<id>' is not registered")`; `get(id)` returns the `ProviderInstance` as an `Optional`.
@@ -261,7 +264,7 @@ Each is configured by an instance: `trowel provider add <type>` or `/api/nursery
 
 ### 2.4 QEMU Provider Flow
 
-The QEMU provider (`nursery/src/main/java/dev/orchard/nursery/qemu/QemuGroveProvider.java`) provisions local VMs:
+The QEMU provider (`nursery/src/main/java/org/orchard/nursery/qemu/QemuGroveProvider.java`) provisions local VMs:
 
 ```mermaid
 sequenceDiagram
@@ -290,9 +293,9 @@ sequenceDiagram
 
 ### 2.5 Kubernetes Provider
 
-`KubernetesGroveProvider` (`nursery/src/main/java/dev/orchard/nursery/kubernetes/`) extends `AbstractGroveProvider<PodPlot, PodRef>`. A `PodPlot` names a namespace and a `grove-<plot id>` pod; the PersistentVolumeClaim has the same name. The pod is the dev container: it runs the provider's `pauseImage` (`registry.k8s.io/pause` by default), every top-level directory of the built image is mounted from the volume by `subPath`, and nothing is privileged. It has no engine, so `runtime` is a property of `EngineContainerPlot` only.
+`KubernetesGroveProvider` (`nursery/src/main/java/org/orchard/nursery/kubernetes/`) extends `AbstractGroveProvider<PodPlot, PodRef>`. A `PodPlot` names a namespace and a `grove-<plot id>` pod; the PersistentVolumeClaim has the same name. The pod is the dev container: it runs the provider's `pauseImage` (`registry.k8s.io/pause` by default), every top-level directory of the built image is mounted from the volume by `subPath`, and nothing is privileged. It has no engine, so `runtime` is a property of `EngineContainerPlot` only.
 
-- **Planting.** `launch` first asks, as a dry run, to create a privileged pod in the namespace and plants nothing unless admission rejects it; the namespace is at Pod Security `privileged` and held to `baseline` by the ValidatingAdmissionPolicy in `deploy/kubernetes/grove-admission-policy.yaml`. It then creates the claim and a plant pod that mounts it: a `builderImage` (`ubuntu:latest` by default) container, root with the runtime's default capabilities, with the devcontainer CLI beside a rootless BuildKit (`buildkitImage`). The clone and seed discovery run there. `growFruit` packs the workspace once `initializeCommand` has run, then builds to an OCI layout directory with the devcontainer CLI: from the workspace's config; for a compose devcontainer from that config rewritten in the plant pod, after the packing, with the one service's image or build, as `docker compose config` resolves them there (`compose.sh`, `ComposeService`); for a devfile from a generated `{"image": …}` config outside the workspace. It resolves the `devcontainer.metadata` label (`PodDevcontainer`, which leaves out what a pod cannot give and names it for the log; a devfile does not read the label), `umoci unpack`s the image and the workspace onto the volume in the plant pod, deletes that pod, records the grove pod's manifest as an annotation on the claim, starts it, and runs the lifecycle commands. The in-pod scripts are `nursery/src/main/resources/kubernetes/`. `growFruit`, `pickFruit`, `compostFruit` and `ripenFruit` are overridden: there is no engine to call.
+- **Planting.** `launch` first asks, as a dry run, to create a privileged pod in the namespace and plants nothing unless admission rejects it; the namespace is at Pod Security `privileged` and held to `baseline` by the `orchard-grove-baseline` ValidatingAdmissionPolicy, which the Orchard Helm chart installs. It then creates the claim and a plant pod that mounts it: a `builderImage` (`ubuntu:latest` by default) container, root with the runtime's default capabilities, with the devcontainer CLI beside a rootless BuildKit (`buildkitImage`). The clone and seed discovery run there. `growFruit` packs the workspace once `initializeCommand` has run, then builds to an OCI layout directory with the devcontainer CLI: from the workspace's config; for a compose devcontainer from that config rewritten in the plant pod, after the packing, with the one service's image or build, as `docker compose config` resolves them there (`compose.sh`, `ComposeService`); for a devfile from a generated `{"image": …}` config outside the workspace. It resolves the `devcontainer.metadata` label (`PodDevcontainer`, which leaves out what a pod cannot give and names it for the log; a devfile does not read the label), `umoci unpack`s the image and the workspace onto the volume in the plant pod, deletes that pod, records the grove pod's manifest as an annotation on the claim, starts it, and runs the lifecycle commands. The in-pod scripts are `nursery/src/main/resources/kubernetes/`. `growFruit`, `pickFruit`, `compostFruit` and `ripenFruit` are overridden: there is no engine to call.
 - **Exec.** Every command that runs as the devcontainer goes through `/.orchard/enter`, which applies `remoteUser`, `remoteEnv` and the workspace folder. `vine` is a `ContainerVine` over the grove pod; `host` is the grove pod, or the plant pod before it exists, and runs as root. `PodCommandRunner` runs commands under an in-pod timeout, and `PodExec` (`vine`) runs them over `v5.channel.k8s.io`, the first protocol that can close stdin, with the official client's stream handler. `KubernetesClients` (`vine`) builds the API client for both nursery and gateway, and configures the client's JSON for the whole JVM so that fields it does not know are skipped.
 - **Lifecycle.** `dormant` deletes the pods and keeps the claim; there is no `WILTING` step. `water` creates the grove pod recorded on the claim. `uproot` deletes pods and claim. Deletions wait until the object is gone.
 - **Inspection.** No claim → `WITHERED`; a Ready grove pod → `ROOTED`; otherwise `DORMANT`. A `DORMANT` pod plot can still have a pod, so `dormantMayHoldCompute` is true: stop calls `dormant` for it, and reconciliation does so for a `DORMANT` grove ([§3.4](#34-grove-stop-and-start), [§5](#5-startup-reconciliation)).
@@ -342,7 +345,7 @@ Credentials for cloud instances are a later change, and there is no admin gating
 
 ### 3.1 End-to-End Sequence
 
-`trellis/src/main/java/dev/orchard/api/service/GroveService.java`:
+`trellis/src/main/java/org/orchard/api/service/GroveService.java`:
 
 **Phase 1 — Synchronous (within transaction)**:
 1. Ensure cultivator exists
@@ -491,7 +494,7 @@ Any async failure sets the grove `BLIGHTED` (through `advance`, expecting the st
 
 ## 4. Container Management (FruitGrower)
 
-`nursery/src/main/java/dev/orchard/nursery/FruitGrower.java`
+`nursery/src/main/java/org/orchard/nursery/FruitGrower.java`
 
 On a VM plot, container operations run over SSH; container plots run them through the provider's `host` `CommandRunner` (the local machine). Pod plots do not use `FruitGrower` ([§2.5](#25-kubernetes-provider)).
 
@@ -522,7 +525,7 @@ On a VM plot, container operations run over SSH; container plots run them throug
 
 ## 5. Startup Reconciliation
 
-`trellis/src/main/java/dev/orchard/trellis/GroveReconciler.java`
+`trellis/src/main/java/org/orchard/trellis/GroveReconciler.java`
 
 Runs on application startup via `ApplicationRunner`:
 

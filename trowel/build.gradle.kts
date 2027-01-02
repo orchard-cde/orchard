@@ -7,7 +7,7 @@ graalvmNative {
     binaries {
         named("main") {
             imageName.set("trowel")
-            mainClass.set("dev.orchard.trowel.Trowel")
+            mainClass.set("org.orchard.trowel.Trowel")
             buildArgs.add("--no-fallback")
             buildArgs.add("-H:IncludeResources=version\\.properties")
         }
@@ -27,7 +27,7 @@ dependencies {
 }
 
 application {
-    mainClass.set("dev.orchard.trowel.Trowel")
+    mainClass.set("org.orchard.trowel.Trowel")
 }
 
 tasks.withType<JavaCompile> {
@@ -41,7 +41,7 @@ tasks.register<Jar>("fatJar") {
     isReproducibleFileOrder = true
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     manifest {
-        attributes["Main-Class"] = "dev.orchard.trowel.Trowel"
+        attributes["Main-Class"] = "org.orchard.trowel.Trowel"
     }
     from(sourceSets.main.get().output)
     dependsOn(configurations.runtimeClasspath)

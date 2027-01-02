@@ -2,6 +2,8 @@
 # Prepares the cluster KubernetesGroveE2ETest runs against: a kind cluster.
 # Safe to run again; the cluster is reused.
 #
+#   ORCHARD_GROVE_POLICY     required: the grove admission policy file (the Orchard Helm chart's
+#                            files/grove-admission-policy.yaml)
 #   ORCHARD_KIND_CLUSTER     cluster name (default orchard-e2e)
 #   ORCHARD_E2E_KUBECONFIG   kubeconfig written for the test (default ~/.kube/orchard-e2e.config)
 #   CONTAINER_ENGINE         docker or podman; the default is docker when its daemon answers, else podman
@@ -12,6 +14,8 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 cluster=${ORCHARD_KIND_CLUSTER:-orchard-e2e}
 kubeconfig=${ORCHARD_E2E_KUBECONFIG:-$HOME/.kube/orchard-e2e.config}
+policy=${ORCHARD_GROVE_POLICY:-}
+[ -f "$policy" ] || { echo "set ORCHARD_GROVE_POLICY to the grove admission policy file" >&2; exit 1; }
 
 engine=${CONTAINER_ENGINE:-}
 if [ -z "$engine" ]; then
@@ -63,7 +67,7 @@ if ! kubectl --kubeconfig "$kubeconfig" -n kube-system rollout status deployment
 fi
 
 # What a cluster admin installs for grove namespaces.
-kubectl --kubeconfig "$kubeconfig" apply -f "$root/deploy/kubernetes/grove-admission-policy.yaml"
+kubectl --kubeconfig "$kubeconfig" apply -f "$policy"
 
 # A rootless engine gives the node too few user ids for the ranges in BuildKit's /etc/subuid, so such a
 # node gets the same image with ranges that fit in 65536 ids, under the name the plant pods ask for.
@@ -74,7 +78,7 @@ if ! "$engine" exec "$cluster-control-plane" \
     # The provider's default image. The node keeps the retagged copy because Kubernetes pulls a tag other
     # than 'latest' only when the node lacks it; a 'latest' or untagged default would replace it.
     buildkit=docker.io/$(sed -n 's/.*DEFAULT_BUILDKIT_IMAGE = "\(.*\)";.*/\1/p' \
-        "$root/nursery/src/main/java/dev/orchard/nursery/kubernetes/KubernetesConfig.java")
+        "$root/nursery/src/main/java/org/orchard/nursery/kubernetes/KubernetesConfig.java")
     cat >"$work/Containerfile" <<EOF
 FROM $buildkit
 USER 0

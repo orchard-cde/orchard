@@ -18,6 +18,7 @@ dependencies {
     "integrationTestRuntimeOnly"("com.h2database:h2")
 
     "integrationTestImplementation"("info.picocli:picocli:4.7.7")
+    "integrationTestImplementation"("io.micrometer:micrometer-core")
     "integrationTestImplementation"("org.assertj:assertj-core:3.27.7")
     "integrationTestImplementation"("org.apache.sshd:sshd-core:2.21.0")
     "integrationTestImplementation"("org.awaitility:awaitility:4.4.1")
@@ -44,6 +45,8 @@ dependencies {
     implementation(project(":nursery"))
     implementation(project(":vine"))
     implementation(project(":fence"))
+    // After trellis: both ship an application.yml, and the first on the classpath wins.
+    implementation(project(":woodshed"))
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
 }
 
@@ -63,7 +66,7 @@ tasks.register<Test>("integrationTest") {
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
-    dependsOn(prepareQemuBaseImage, ":gateway:bootJar")
+    dependsOn(prepareQemuBaseImage, ":gateway:bootJar", ":woodshed:bootJar")
     systemProperty("junit.jupiter.execution.timeout.default", "15m")
     systemProperty("orchard.e2e.require-qemu", providers.gradleProperty("orchard.e2e.require-qemu").getOrElse("false"))
     systemProperty("orchard.e2e.require-container", providers.gradleProperty("orchard.e2e.require-container").getOrElse("false"))
@@ -74,6 +77,9 @@ tasks.register<Test>("integrationTest") {
     // Run as a subprocess, so the gateway's application.yml stays off the test classpath.
     systemProperty("orchard.e2e.gateway-jar", project(":gateway").layout.buildDirectory
         .file("libs/gateway-${project(":gateway").version}.jar").get().asFile.absolutePath)
+    // Run in the kind cluster, for pod groves to pull through.
+    systemProperty("orchard.e2e.woodshed-jar", project(":woodshed").layout.buildDirectory
+        .file("libs/woodshed-${project(":woodshed").version}.jar").get().asFile.absolutePath)
     systemProperty("orchard.qemu.base-image-path", qemuBaseImage.absolutePath)
     val knotholeDir = layout.buildDirectory.dir("integration-test-knothole").get().asFile
     systemProperty("orchard.knothole.vault-path", File(knotholeDir, "vault").absolutePath)

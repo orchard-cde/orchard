@@ -13,7 +13,7 @@ if (providers.gradleProperty("codegenomePassword").isPresent) {
 }
 
 allprojects {
-    group = "dev.orchard"
+    group = "org.orchard"
     version = providers.gradleProperty("releaseVersion").orElse("0.1.0-SNAPSHOT").get()
 
     repositories {

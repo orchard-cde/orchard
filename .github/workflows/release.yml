@@ -56,9 +56,9 @@ jobs:
 
       # The jars are architecture-independent; one leg builds them so the merged
       # download never holds two files with the same name.
-      - name: Build orchard-server, fence, gateway and trowel jars
+      - name: Build orchard-server, fence, gateway, woodshed and trowel jars
         if: matrix.arch == 'amd64'
-        run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :trellis:bootJar :fence:bootJar :gateway:bootJar :trowel:fatJar
+        run: ./gradlew -PreleaseVersion=${{ steps.version.outputs.version }} :trellis:bootJar :fence:bootJar :gateway:bootJar :woodshed:bootJar :trowel:fatJar
 
       - name: Check orchard-server jar version
         if: matrix.arch == 'amd64'
@@ -92,6 +92,7 @@ jobs:
           cp trellis/build/libs/trellis-${{ steps.version.outputs.version }}.jar artifacts/orchard-server-${{ steps.version.outputs.version }}.jar
           cp fence/build/libs/fence-${{ steps.version.outputs.version }}.jar artifacts/
           cp gateway/build/libs/gateway-${{ steps.version.outputs.version }}.jar artifacts/
+          cp woodshed/build/libs/woodshed-${{ steps.version.outputs.version }}.jar artifacts/
           cp trowel/build/libs/trowel-${{ steps.version.outputs.version }}-all.jar artifacts/
 
       - name: Upload artifacts
@@ -124,7 +125,7 @@ jobs:
       - name: Checksum artifacts
         run: |
           ls -la
-          for jar in orchard-server-*.jar fence-*.jar gateway-*.jar trowel-*-all.jar; do unzip -tq "$jar"; done
+          for jar in orchard-server-*.jar fence-*.jar gateway-*.jar woodshed-*.jar trowel-*-all.jar; do unzip -tq "$jar"; done
           sha256sum *.tar.gz *.jar | tee checksums-sha256.txt
 
       - name: Create GitHub Release
@@ -137,6 +138,7 @@ jobs:
             orchard-server-*.jar
             fence-*.jar
             gateway-*.jar
+            woodshed-*.jar
             trowel-*-all.jar
             checksums-sha256.txt
 

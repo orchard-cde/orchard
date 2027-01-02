@@ -115,7 +115,7 @@ Limitations:
 
 ## Providers
 
-A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured; nothing reads provider settings from `application.yml`. You create, change, and remove them with `trowel provider` while the server runs.
+A provider instance is a named, runtime-managed configuration of one provider type (`qemu-local`, `aws-ec2`, `azure-vm`, `gcp-compute`, `container`, `kubernetes`), stored in the Trellis database. Instances are the only way a provider is configured. You create, change, and remove them with `trowel provider` while the server runs.
 
 On first start with no instances, the server seeds two from platform defaults: `qemu-local` (type `qemu-local`, the default) and `container` (type `container`). The default is the instance `trowel grove plant` uses without `--provider`; exactly one instance is the default at a time. QEMU environment initialisation (binary check, base-image download, key generation) runs at the first plant on a QEMU instance.
 
@@ -303,15 +303,16 @@ A plant runs one plant pod in the grove namespace: the devcontainer CLI builds t
 
 The cluster needs:
 
-- the grove admission policy, `deploy/kubernetes/grove-admission-policy.yaml`, which a cluster admin applies once (Kubernetes 1.30 or later);
+- the grove admission policy `orchard-grove-baseline`, a ValidatingAdmissionPolicy and its binding which a cluster admin installs once (Kubernetes 1.30 or later). It ships with the Orchard Helm chart as `files/grove-admission-policy.yaml`. Installing the chart with `groves.enabled=true` applies it; otherwise apply that file yourself;
 - a grove namespace labelled `orchard.org/groves=true`, so that the policy applies, and at Pod Security `privileged`, because the plant pod's BuildKit must be unconfined:
 
   ```bash
-  kubectl apply -f deploy/kubernetes/grove-admission-policy.yaml
+  # only if the chart did not install the policy
+  kubectl apply -f <chart directory>/files/grove-admission-policy.yaml
   kubectl label namespace orchard-groves orchard.org/groves=true pod-security.kubernetes.io/enforce=privileged
   ```
 
-  Apply the policy first. It holds every pod of the namespace (containers, init and ephemeral) to the Pod Security `baseline` rules, with one exception: unconfined seccomp and AppArmor for the container named `buildkitd`, running as UID 1000, in a pod labelled `orchard.org/role=plant`. Before each plant the server asks, as a server-side dry run, to create a privileged pod there, and plants nothing unless that is rejected;
+  Install the policy first. It holds every pod of the namespace (containers, init and ephemeral) to the Pod Security `baseline` rules, with one exception: unconfined seccomp and AppArmor for the container named `buildkitd`, running as UID 1000, in a pod labelled `orchard.org/role=plant`. Before each plant the server asks, as a server-side dry run, to create a privileged pod there, and plants nothing unless that is rejected;
 - permission for the server's identity, in that namespace, to create, get, list and delete `pods`, to `get` and `create` `pods/exec`, to create, get, update and delete `persistentvolumeclaims` and to list `events` (used to explain why a pod did not start). It needs no cluster-scoped permission;
 - with the Orchard Helm chart and `groves.enabled=true`, that permission comes from RoleBindings to the chart's ClusterRoles in the namespace: the chart makes them for the namespaces listed in `groves.namespaces`, or bind them by hand (the chart's post-install notes give the commands). The namespace is set on the provider instance; a refused call names it;
 - an API server that serves the `v5.channel.k8s.io` exec protocol;

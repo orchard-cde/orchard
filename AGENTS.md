@@ -27,6 +27,7 @@ Everything in this project uses orchard/gardening terminology:
 | **Roots** | Persistence layer | Database/storage |
 | **Trellis** | The Spring Boot application server | Support structure wiring all modules together |
 | **Greenhouse** | Prebuild service | Pre-built images and caching |
+| **Woodshed** | Image cache | Pull-through OCI cache for groves; its own Spring Boot app |
 | **Vine** | Substrate-agnostic exec seam | `GroveProvider.vine(Plot)`: carries commands into the grove; `docker exec`/`podman exec` for container groves, `/.orchard/enter` over the Kubernetes exec API for pod groves, SSH for VMs |
 | **Host** | Where git and the docker/devcontainer CLIs run | `GroveProvider.host(Plot)`: the VM over SSH, the local machine for a container grove, or a pod over the Kubernetes exec API (the plant pod until the grove pod exists). `vine` reaches into the grove, `host` runs beside it |
 | **Apiary** | AI assistant integration | BeeKeeper extension point — OpenCode, Claude, Gemini, Codex |
@@ -36,26 +37,12 @@ Everything in this project uses orchard/gardening terminology:
 
 ## Module Structure
 
-```
-orchard/
-├── core/       # Domain models (records, enums)
-├── roots/      # JPA entities, Spring Data repos, Flyway migrations
-├── harvest/    # DevcontainerParser - parses .devcontainer/devcontainer.json
-├── nursery/    # GroveProvider (the substrate seam), QemuGroveProvider, KubernetesGroveProvider, FruitGrower
-├── vine/       # Substrate-agnostic exec abstraction - Vine, CommandRunner, SshVine, PodExec, KubernetesClients
-├── greenhouse/ # Prebuild service - ImageBuilder, PrebuildScheduler, PrebuildService
-├── apiary/     # AI assistant integration - BeeKeeper extension point
-├── fence/      # Authentication subsystem - OAuth2/OIDC device flow + token issuance
-├── knothole/   # Secret store - SecretVault seam, AES-GCM file vault
-├── trellis/    # Spring Boot app entry point (port 8080) + REST controllers, services, DTOs
-├── gateway/    # SSH gateway - MINA SSHD jumphost relaying SSH to VM plots and exec sessions into container and pod groves
-└── trowel/     # Picocli CLI application
-```
+The module list and what each module does are in [README.md](README.md#project-structure). `orchard/settings.gradle.kts` is the list of record.
 
 There is no `api/` module. Its controllers, services, and DTOs live under
-`trellis/src/main/java/dev/orchard/api/` — the package name survived the module merge, so the
-path looks like two modules but is one. `integration-tests/` also exists, holding the e2e
-`src/integrationTest` source set; note that `./gradlew build` does NOT compile it.
+`trellis/src/main/java/org/orchard/api/` — the package name survived the module merge, so the
+path looks like two modules but is one. `integration-tests/` holds the e2e `src/integrationTest`
+source set; `./gradlew build` does NOT compile it.
 
 ## Tech Stack
 
@@ -64,7 +51,7 @@ path looks like two modules but is one. `integration-tests/` also exists, holdin
 - **Framework**: Spring Boot 4.1
 - **Database**: PostgreSQL with Flyway migrations
 - **CLI**: Picocli 4.7.6
-- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one unprivileged pod per grove that is the dev container, on a volume holding its filesystem; images are built and unpacked in one plant pod with no registry; nothing is `privileged`, the grove namespace must hold the admission policy in `deploy/kubernetes/`, and what a devcontainer asks that a pod cannot give is ignored with a warning; a compose devcontainer is built from its one service; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`
+- **Grove providers**: QEMU (local VM), container (a docker/podman engine via the devcontainer CLI), Kubernetes (one unprivileged pod per grove that is the dev container, on a volume holding its filesystem; images are built and unpacked in one plant pod with no registry; nothing is `privileged`, the grove namespace must hold the `orchard-grove-baseline` admission policy, which the Orchard Helm chart ships, and what a devcontainer asks that a pod cannot give is ignored with a warning; a compose devcontainer is built from its one service; Gateway serves one cluster, from its own config), AWS EC2 (GCP and Azure stubbed). Providers are configured as instances (`trowel provider add <type>`, `/api/nursery/providers`); the first start seeds `qemu-local` (default) and `container`; a `kubernetes` instance is added by hand. Nothing reads provider settings from `application.yml`.
 
 ## Key Patterns
 
@@ -130,8 +117,11 @@ OpenSSH client. Cluster DNS fails on a host that has run out of inotify instance
 (`fs.inotify.max_user_instances`). On a rootless engine the script gives the node a BuildKit image with
 user ID ranges that fit it.
 
+The script needs the grove admission policy, which the Orchard Helm chart ships
+(`files/grove-admission-policy.yaml`); name a copy of it in `ORCHARD_GROVE_POLICY`.
+
 ```bash
-sh scripts/setup-kind-e2e.sh
+ORCHARD_GROVE_POLICY=<path to grove-admission-policy.yaml> sh scripts/setup-kind-e2e.sh
 ./gradlew :integration-tests:integrationTest --tests '*KubernetesGroveE2ETest' --rerun -Porchard.e2e.require-kubernetes=true
 ```
 

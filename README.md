@@ -23,7 +23,7 @@ Orchard is a cloud development environment (CDE) platform that provisions ready-
 - **VS Code Remote SSH**: Connect directly from your local VS Code to a VM grove
 - **Web UI (Canopy)**: Manage workspaces from your browser — [separate repo](https://github.com/orchard-cde/orchard-ui)
 - **CLI (Trowel)**: Plant and manage groves from the command line
-- **AI Coding Assistants**: Attach AI-powered Bees to any grove — OpenCode today; Claude Code ([#41](https://github.com/orchard-cde/orchard/issues/41)), Gemini ([#42](https://github.com/orchard-cde/orchard/issues/42)) and Codex ([#43](https://github.com/orchard-cde/orchard/issues/43)) are planned
+- **AI Coding Assistants**: Attach AI-powered Bees to any grove — OpenCode and Claude Code today; Gemini ([#42](https://github.com/orchard-cde/orchard/issues/42)) and Codex ([#43](https://github.com/orchard-cde/orchard/issues/43)) are planned
 
 ## Quick Start
 
@@ -213,28 +213,33 @@ We use orchard/gardening terminology throughout the codebase:
 | **Harvest** | Building container images |
 | **Trellis** | The Spring Boot application server |
 | **Greenhouse** | Prebuild service for image caching (TBD) |
+| **Woodshed** | Pull-through image cache for groves ([usage](docs/usage/woodshed.md)) |
 | **Apiary** | AI coding assistant integration subsystem |
 | **Bee** | An AI coding assistant attached to a grove |
 | **BeeKeeper** | Extension point for managing a specific AI assistant type |
 
 ## Project Structure
 
+Every Gradle module under `orchard/`, from `settings.gradle.kts`:
+
 ```
 orchard/
-├── core/       # Domain models (Java records)
-├── vine/       # Substrate-agnostic exec abstraction (Vine, CommandRunner: SSH, container and pod exec)
-├── roots/      # Persistence layer (JPA, Flyway)
-├── harvest/    # Devcontainer spec parsing
-├── nursery/    # Grove providers (QEMU, container, Kubernetes, AWS; GCP and Azure stubbed)
-├── greenhouse/ # Prebuild service (image caching)
-├── apiary/     # AI assistant integration (BeeKeeper extension point)
-├── fence/      # Authentication subsystem (OAuth2/OIDC device flow)
-├── gateway/    # SSH gateway (MINA SSHD jumphost relaying to VM, container and pod groves)
-├── trellis/    # Spring Boot application (REST API + services)
-└── trowel/     # Command-line interface
+├── core/        # Domain models (Java records, enums)
+├── roots/       # Persistence: JPA entities, Spring Data repos, Flyway migrations
+├── harvest/     # Devcontainer parsing (.devcontainer/devcontainer.json)
+├── nursery/     # Grove providers (QEMU, container, Kubernetes, AWS; GCP and Azure stubbed)
+├── vine/        # Substrate-agnostic exec: Vine, CommandRunner over SSH, container or pod exec
+├── greenhouse/  # Prebuild service (image caching)
+├── apiary/      # AI assistant integration (BeeKeeper extension point)
+├── fence/       # Authentication: OAuth2/OIDC device flow, token issuance
+├── knothole/    # Secret store: SecretVault seam, AES-GCM file vault
+├── trellis/     # Spring Boot application, port 8080: REST controllers, services, DTOs
+├── gateway/     # SSH gateway (MINA SSHD) relaying to VM, container and pod groves
+├── woodshed/    # Pull-through OCI image cache, port 5050, its own Spring Boot app
+├── acorn/       # Go agent injected into container groves for SSH parity (not a JVM module)
+├── trowel/      # Picocli command-line interface
+└── integration-tests/  # End-to-end tests (src/integrationTest); not compiled by ./gradlew build
 ```
-
-`integration-tests/` (end-to-end tests spanning `trellis`, `trowel`, `fence`, `nursery`) is omitted above as a build-only module, not part of the shipped architecture.
 
 ## Documentation
 
@@ -288,7 +293,7 @@ cultivator = "<your-uuid>"
 - [x] VS Code extension for direct integration — [orchard-vscode-extension](https://github.com/orchard-cde/orchard-vscode-extension)
 - [ ] Multi-container workspace support
 - [x] AI coding assistant integration — OpenCode BeeKeeper adapter
-- [ ] Claude Code, Gemini and Codex BeeKeeper adapters ([#41](https://github.com/orchard-cde/orchard/issues/41), [#42](https://github.com/orchard-cde/orchard/issues/42), [#43](https://github.com/orchard-cde/orchard/issues/43))
+- [ ] Gemini and Codex BeeKeeper adapters ([#42](https://github.com/orchard-cde/orchard/issues/42), [#43](https://github.com/orchard-cde/orchard/issues/43))
 
 ## License
 

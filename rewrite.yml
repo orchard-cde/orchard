@@ -1,6 +1,6 @@
 ---
 type: specs.openrewrite.org/v1beta/recipe
-name: dev.orchard.DependencyCleanup
+name: org.orchard.DependencyCleanup
 displayName: Remove explicit version pins duplicated by Spring Boot BOM
 recipeList:
   - org.openrewrite.java.dependencies.RemoveDependency:
@@ -19,7 +19,7 @@ recipeList:
 # Apache-2.0 core recipes only. CommonStaticAnalysis and JUnit5BestPractices live in MSAL modules
 # the Code Genome Project serves to Moderne customers only (CONTRIBUTING.md).
 type: specs.openrewrite.org/v1beta/recipe
-name: dev.orchard.BestPractices
+name: org.orchard.BestPractices
 displayName: Orchard best practices
 recipeList:
   - org.openrewrite.gradle.GradleBestPractices
@@ -27,7 +27,7 @@ recipeList:
   - org.openrewrite.java.format.EmptyNewlineAtEndOfFile
 ---
 type: specs.openrewrite.org/v1beta/style
-name: dev.orchard.Style
+name: org.orchard.Style
 displayName: Orchard code style — never fold imports into wildcards
 styleConfigs:
   # JUnit Jupiter 6 ships org.junit.jupiter.api.MediaType. When OrderImports folds
@@ -47,7 +47,7 @@ styleConfigs:
 # NOT ACTIVE: placeholder for the Spring Boot 4 migration (#10). Needs rewrite-spring, an MSAL
 # module served to Moderne customers only.
 type: specs.openrewrite.org/v1beta/recipe
-name: dev.orchard.SpringBootMigration
+name: org.orchard.SpringBootMigration
 displayName: Migrate to Spring Boot 4 (INACTIVE - see issue #10)
 recipeList:
   - org.openrewrite.java.spring.boot4.UpgradeSpringBoot_4_0
@@ -56,7 +56,7 @@ recipeList:
 # rewrite-testing-frameworks (MSAL, customers only). Java source only: the Gradle coordinate
 # renames were done by hand in integration-tests/build.gradle.kts.
 type: specs.openrewrite.org/v1beta/recipe
-name: dev.orchard.TestcontainersMigration
+name: org.orchard.TestcontainersMigration
 displayName: Migrate to Testcontainers 2.x API (INACTIVE - run on demand)
 recipeList:
   - org.openrewrite.java.testing.testcontainers.Testcontainers2Migration
