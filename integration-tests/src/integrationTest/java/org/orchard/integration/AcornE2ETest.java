@@ -32,6 +32,7 @@ import org.springframework.util.FileSystemUtils;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -47,6 +48,7 @@ import java.security.KeyPair;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -56,8 +58,10 @@ import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.fail;
 import static org.awaitility.Awaitility.await;
 
 /**
@@ -162,17 +166,24 @@ class AcornE2ETest {
             GroveResponse flourishing = groves.awaitRooted(groveId, "flourishing");
             assertThat(flourishing.fruits()).as("flourishing: fruits").isNotEmpty();
             Ssh ssh = registerSshKey(groves, groveId);
+            Trowel trowel = registerTrowelSshKey(trellisUrl, groveId);
+            assertThat(flourishing.sshConnectionString())
+                .as("trowel runs the ssh it finds on PATH, which is what keeps this test's ssh isolated")
+                .startsWith("ssh ");
 
             assertSshFeatures(ssh, "flourishing");
+            assertTrowelConnect(trowel, "flourishing");
 
             stopGateway();
             startGateway(trellisUrl);
             assertSshFeatures(ssh, "gateway restart");
+            assertTrowelConnect(trowel, "gateway restart");
 
             groves.stopAndAwaitDormant(groveId);
             groves.start(groveId);
             groves.awaitRooted(groveId, "start");
             assertSshFeatures(ssh, "grove start");
+            assertTrowelConnect(trowel, "grove start");
 
             groves.clearAndAwaitCleared(groveId);
         } finally {
@@ -353,6 +364,64 @@ class AcornE2ETest {
             alias);
     }
 
+    /**
+     * {@code trowel ssh-key add} under a home of the test's own. {@code trowel grove connect} takes
+     * no ssh options, and OpenSSH finds its home in the password database rather than in HOME, so
+     * an {@code ssh} first on trowel's PATH points it at a config and known_hosts of the test's own.
+     */
+    private static Trowel registerTrowelSshKey(String trellisUrl, UUID groveId) throws Exception {
+        Path home = Files.createDirectories(SCRATCH.resolve("trowel-home"));
+        Path bin = Files.createDirectories(SCRATCH.resolve("trowel-bin"));
+        Path knownHosts = SCRATCH.resolve("trowel-known-hosts");
+        Path config = Files.writeString(SCRATCH.resolve("trowel-ssh-config"), """
+            UserKnownHostsFile %s
+            GlobalKnownHostsFile /dev/null
+            IdentityAgent none
+            BatchMode yes
+            LogLevel ERROR
+            """.formatted(knownHosts));
+        String realSsh = Arrays.stream(System.getenv("PATH").split(File.pathSeparator))
+            .map(directory -> Path.of(directory, "ssh"))
+            .filter(Files::isExecutable)
+            .findFirst().orElseThrow().toString();
+        Path shim = Files.writeString(bin.resolve("ssh"),
+            "#!/bin/sh\nexec '%s' -F '%s' \"$@\"\n".formatted(realSsh, config));
+        Files.setPosixFilePermissions(shim, PosixFilePermissions.fromString("rwx------"));
+
+        Trowel trowel = new Trowel(trellisUrl, groveId, home, bin, knownHosts);
+        Result add = execute(trowel.process(trowel.argv("ssh-key", "add", "--name", "e2e-trowel")), "", true);
+        assertThat(add.exit()).as("trowel ssh-key add (%s)", add).isZero();
+        return trowel;
+    }
+
+    /**
+     * {@code trowel grove connect} into OpenSSH, with and without a terminal. It passes no command
+     * or options on to ssh, so what the grove is to run is typed at its shell.
+     */
+    private static void assertTrowelConnect(Trowel trowel, String step) throws Exception {
+        List<String> connect = trowel.argv("grove", "connect", trowel.groveId().toString());
+
+        // Which stream the output arrives on is not asserted: a container grove gives a shell a PTY
+        // even when ssh asked for none, which merges stderr into stdout.
+        Result piped = execute(trowel.process(connect),
+            "printf '%s-%s\\n' trowel out; printf '%s-%s\\n' trowel err >&2; exit 7\n", true);
+        assertThat(piped.exit()).as("%s: trowel connect exit code (%s)", step, piped).isEqualTo(7);
+        assertThat(piped.out() + piped.err()).as("%s: trowel connect output (%s)", step, piped)
+            .contains("trowel-out", "trowel-err");
+
+        // script(1) supplies the local terminal without which ssh asks for no PTY. Its input stays
+        // open until the session ends.
+        String command = connect.stream().map(argument -> "'" + argument + "'").collect(Collectors.joining(" "));
+        Result terminal = execute(
+            trowel.process(List.of("script", "-qec", "stty cols 80 rows 24; exec " + command, "/dev/null")),
+            "tty; stty size; exit 5\n", false);
+        assertThat(terminal.exit()).as("%s: trowel connect PTY exit code (%s)", step, terminal).isEqualTo(5);
+        assertThat(terminal.out()).as("%s: trowel connect gets a PTY of the terminal's size", step)
+            .contains("/dev/pts/", "24 80");
+
+        assertThat(trowel.knownHosts()).as("%s: ssh used the test's known_hosts", step).isNotEmptyFile();
+    }
+
     private static Path gatewayLog() {
         return SCRATCH.resolve("gateway.log");
     }
@@ -422,15 +491,64 @@ class AcornE2ETest {
 
     private record Result(int exit, String out, String err) {}
 
+    private static Result execute(ProcessBuilder builder, String stdin, boolean closeStdin) throws Exception {
+        Path out = Files.createTempFile(SCRATCH, "ssh", ".out");
+        Path err = Files.createTempFile(SCRATCH, "ssh", ".err");
+        Process process = builder.redirectOutput(out.toFile()).redirectError(err.toFile()).start();
+        try (OutputStream in = process.getOutputStream()) {
+            try {
+                in.write(stdin.getBytes(StandardCharsets.UTF_8));
+                in.flush();
+            } catch (IOException e) {
+                // ssh may exit before it has read its input; the exit code says why.
+            }
+            if (closeStdin) {
+                in.close();
+            }
+            if (!process.waitFor(SSH_TIMEOUT.toSeconds(), TimeUnit.SECONDS)) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly().waitFor();
+                fail("%s should end within %s; stdout: %s; stderr: %s",
+                    builder.command(), SSH_TIMEOUT, Files.readString(out), Files.readString(err));
+            }
+        }
+        return new Result(process.exitValue(), Files.readString(out), Files.readString(err));
+    }
+
+    /** The trowel CLI as its own process, the way a cultivator runs it. */
+    private record Trowel(String server, UUID groveId, Path home, Path bin, Path knownHosts) {
+
+        List<String> argv(String... arguments) {
+            List<String> argv = new ArrayList<>(List.of(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Duser.home=" + home, org.orchard.trowel.Trowel.class.getName(), "--server", server));
+            argv.addAll(List.of(arguments));
+            return argv;
+        }
+
+        ProcessBuilder process(List<String> argv) {
+            ProcessBuilder builder = new ProcessBuilder(argv);
+            Map<String, String> env = builder.environment();
+            env.put("CLASSPATH", System.getProperty("java.class.path"));
+            env.put("PATH", bin + File.pathSeparator + env.get("PATH"));
+            env.put("HOME", home.toString());
+            env.put("SHELL", "/bin/sh");
+            env.remove("SSH_AUTH_SOCK");
+            env.remove("ORCHARD_TARGET");
+            env.remove("ORCHARD_SERVER_URL");
+            return builder;
+        }
+    }
+
     private record Ssh(UUID groveId, Path key, List<String> options, String alias) {
 
         /** Runs {@code command}, sending {@code stdin} and then closing it. */
         Result run(String command, String stdin) throws Exception {
-            return execute(argv("ssh", List.of(), command), stdin);
+            return execute(new ProcessBuilder(argv("ssh", List.of(), command)), stdin, true);
         }
 
         Result sftp(Path batch) throws Exception {
-            return execute(argv("sftp", List.of("-b", batch.toString()), null), "");
+            return execute(new ProcessBuilder(argv("sftp", List.of("-b", batch.toString()), null)), "", true);
         }
 
         /** A session left running; its stderr goes to a file so that it cannot fill a pipe. */
@@ -452,23 +570,5 @@ class AcornE2ETest {
             return argv;
         }
 
-        private static Result execute(List<String> argv, String stdin) throws Exception {
-            Path out = Files.createTempFile(SCRATCH, "ssh", ".out");
-            Path err = Files.createTempFile(SCRATCH, "ssh", ".err");
-            Process process = new ProcessBuilder(argv)
-                .redirectOutput(out.toFile()).redirectError(err.toFile()).start();
-            try (OutputStream in = process.getOutputStream()) {
-                in.write(stdin.getBytes(StandardCharsets.UTF_8));
-            } catch (IOException e) {
-                // ssh may exit before it has read its input; the exit code says why.
-            }
-            boolean finished = process.waitFor(SSH_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
-            if (!finished) {
-                process.destroyForcibly().waitFor();
-            }
-            assertThat(finished).as("%s should end within %s; stderr: %s", argv, SSH_TIMEOUT,
-                Files.readString(err)).isTrue();
-            return new Result(process.exitValue(), Files.readString(out), Files.readString(err));
-        }
     }
 }
