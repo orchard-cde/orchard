@@ -4,7 +4,7 @@ import org.orchard.core.model.EngineContainerPlot;
 import org.orchard.core.model.Fruit;
 import org.orchard.core.model.Grove;
 import org.orchard.nursery.GroveProvider;
-import org.orchard.nursery.container.ContainerConfig;
+import org.orchard.trellis.config.GatewayAddress;
 import org.orchard.vine.ExecTarget;
 import org.orchard.vine.ShellQuote;
 import org.slf4j.Logger;
@@ -45,21 +45,20 @@ public final class AcornService {
     private static final long TIMEOUT_SECONDS = 120;
     private static final int SETTLE_SECONDS = 2;
 
-    /** Used when the provider carries no gateway URL of its own. */
-    public static final String DEFAULT_GATEWAY_URL = ContainerConfig.DEFAULT_GATEWAY_URL;
-
     private final AcornProperties properties;
+    private final GatewayAddress gateway;
     private final FenceAgentClient fence;
     private final Function<String, Optional<byte[]>> binaries;
 
     @Autowired
-    public AcornService(AcornProperties properties, FenceAgentClient fence) {
-        this(properties, fence, AcornService::classpathBinary);
+    public AcornService(AcornProperties properties, GatewayAddress gateway, FenceAgentClient fence) {
+        this(properties, gateway, fence, AcornService::classpathBinary);
     }
 
-    AcornService(AcornProperties properties, FenceAgentClient fence,
+    AcornService(AcornProperties properties, GatewayAddress gateway, FenceAgentClient fence,
                  Function<String, Optional<byte[]>> binaries) {
         this.properties = properties;
+        this.gateway = gateway;
         this.fence = fence;
         this.binaries = binaries;
     }
@@ -108,8 +107,7 @@ public final class AcornService {
             install(target, containerId, user, dir, "orchard-acorn", binary, "0755");
 
             Map<String, Object> config = new LinkedHashMap<>();
-            String gatewayUrl = provider.acornGatewayUrl(plot);
-            config.put("url", gatewayUrl == null || gatewayUrl.isBlank() ? DEFAULT_GATEWAY_URL : gatewayUrl);
+            config.put("url", gateway.acornUrl());
             config.put("groveId", grove.id().toString());
             config.put("secret", secret);
             if (properties.getCaFile() != null && !properties.getCaFile().isBlank()) {

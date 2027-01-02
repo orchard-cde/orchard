@@ -49,6 +49,8 @@ orchard:
   gateway:
     ssh-host: localhost
     ssh-port: 2222
+    # Where the acorn daemon in every grove reaches the gateway.
+    acorn-url: ${ORCHARD_GATEWAY_ACORN_URL:wss://host.docker.internal:8443/acorn/v1/connect}
 
   # Acorn daemon in container groves: on by default. It needs fence and the gateway; turn it
   # off where they do not run, or container groves fail to plant.

@@ -359,10 +359,6 @@ abstract class ProviderOptions {
             description = "unix:// or tcp:// engine endpoint; omitted on add uses the environment's engine")
         String engineUrl;
 
-        @CommandLine.Option(names = "--gateway-url",
-            description = "WebSocket URL the in-grove acorn daemon dials to reach this host's gateway; omitted on add uses wss://host.docker.internal:8443/acorn/v1/connect")
-        String gatewayUrl;
-
         @CommandLine.Option(names = "--machine-type", paramLabel = "cpu-count=N,memory-mb=N",
             description = "Memory for a CPU count (repeatable); omitted on add uses the defaults")
         List<String> machineTypes = new ArrayList<>();
@@ -371,7 +367,6 @@ abstract class ProviderOptions {
         void collect(Fields f) {
             f.nullable("workspaceRoot", workspaceRoot);
             f.nullable("engineUrl", engineUrl);
-            f.nullable("gatewayUrl", gatewayUrl);
             f.machineTypes(machineTypes, MachineTypes.CONTAINER_SHAPE);
         }
     }

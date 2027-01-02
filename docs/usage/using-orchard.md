@@ -140,10 +140,10 @@ trowel provider rm local
 
 An instance may be named by UUID or exact name. `list` is also `ls`, and marks the default with `* `; `show` prints `default: true|false`. `remove` is also `delete` and `rm`.
 
-- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `gatewayUrl`, `workspaceRoot`, `builderImage`, `buildkitImage`, `pauseImage`, `storageClass`, `kubeconfig`, `readyTimeoutSeconds`, `setupTimeoutSeconds`, `buildTimeoutSeconds`, `deleteTimeoutSeconds`, `closeDrainTimeoutSeconds`, `apiRetries`, `apiRetryDelayMillis`, `apiRetryTimeoutSeconds`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
+- `add` requires an option for every field below except `machineTypeMapping` and the nullable fields (`sshKeyPath`, `engineUrl`, `workspaceRoot`, `builderImage`, `buildkitImage`, `pauseImage`, `storageClass`, `kubeconfig`, `readyTimeoutSeconds`, `setupTimeoutSeconds`, `buildTimeoutSeconds`, `deleteTimeoutSeconds`, `closeDrainTimeoutSeconds`, `apiRetries`, `apiRetryDelayMillis`, `apiRetryTimeoutSeconds`); omitting one of those sends null. A null `machineTypeMapping` uses the type's defaults. A missing option is named on stderr and nothing is sent.
 - Booleans are `--enable-kvm`/`--no-enable-kvm` and `--auto-provision`/`--no-auto-provision`; `add qemu-local` needs one form of each. `--ip-mode` takes `AUTO`, `PUBLIC`, or `PRIVATE`.
 - `--machine-type` is repeatable, one CPU count per occurrence, as comma-separated `key=value` parts: `cpu-count=<int>,type=<name>` for `aws-ec2`, `azure-vm`, and `gcp-compute`; `cpu-count=<int>,memory-mb=<int>,disk-gb=<int>` for `qemu-local`; `cpu-count=<int>,memory-mb=<int>` for `container`. Integers must be positive; spaces around parts are ignored. A missing, unknown, duplicate, or non-positive part, an empty entry, or a CPU count given twice exits 2 and changes nothing.
-- `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path`, `--clear-engine-url`, `--clear-gateway-url`, `--clear-builder-image`, `--clear-buildkit-image`, `--clear-pause-image`, `--clear-storage-class`, `--clear-kubeconfig`, `--clear-ready-timeout-seconds`, `--clear-setup-timeout-seconds`, `--clear-build-timeout-seconds`, `--clear-delete-timeout-seconds`, `--clear-close-drain-timeout-seconds`, `--clear-api-retries`, `--clear-api-retry-delay-millis` and `--clear-api-retry-timeout-seconds` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
+- `edit <type> <id-or-name>` starts from the stored config and changes only the options you pass; `--name` renames. `--machine-type` on `edit` replaces the whole mapping. `--clear-ssh-key-path`, `--clear-engine-url`, `--clear-builder-image`, `--clear-buildkit-image`, `--clear-pause-image`, `--clear-storage-class`, `--clear-kubeconfig`, `--clear-ready-timeout-seconds`, `--clear-setup-timeout-seconds`, `--clear-build-timeout-seconds`, `--clear-delete-timeout-seconds`, `--clear-close-drain-timeout-seconds`, `--clear-api-retries`, `--clear-api-retry-delay-millis` and `--clear-api-retry-timeout-seconds` set those fields to null; `--clear-machine-types` sets `machineTypeMapping` to null (the defaults). A clear flag together with its value option exits 2.
 - `default <name|id>` makes an instance the default. `rm` is refused (409) for the default instance and for an instance that owns a grove that is not `CLEARED`.
 - Editing an instance is allowed while it owns groves. The provider is rebuilt and the instance's `FLOURISHING` and `DORMANT` groves are re-inspected; edits apply to the next operation on each grove. Fields that relocate existing state cannot change while the instance owns groves that are not `CLEARED` (409 otherwise): a QEMU instance's `vmStoragePath`, a container instance's `engineUrl`, an EC2 instance's `region`, a Kubernetes instance's `namespace` and `kubeconfig`. Two concurrent edits of one instance are serialized by the row lock: the second waits, then applies on top of the first. A write that loses a version race anyway gets 409 "modified concurrently".
 - The type cannot be changed after creation: `edit` with a different type subcommand is refused. Names are unique (a clash is a 409).
@@ -209,7 +209,7 @@ An instance may be named by UUID or exact name. `list` is also `ls`, and marks t
 | `workspaceRoot` | path | Host directory under which each plot's workspace lives. Nullable: null uses `~/.orchard/plots` on the server. |
 | `engineUrl` | string | `unix://` or `tcp://` endpoint. Nullable: null (or blank) uses the environment's engine. |
 | `machineTypeMapping` | map (int → {memoryMb}) | Keyed by CPU count; `--machine-type cpu-count=N,memory-mb=N`. An unmapped count uses the 2-CPU shape; null uses the defaults. |
-| `gatewayUrl` | string | `wss://` URL the in-grove acorn daemon dials to reach this host's gateway. Nullable: null (or blank) uses `wss://host.docker.internal:8443/acorn/v1/connect`. It can be changed while groves exist; each grove reads it when it next starts. |
+
 
 While `orchard.acorn.enabled` is true, docker fruit containers are created with `host.docker.internal:host-gateway`, which Linux docker does not provide by itself; podman does, so nothing is added there. An image or Dockerfile devcontainer gets it through `runArgs`, a compose devcontainer through an added compose file setting `extra_hosts` on its service (or on the service whose network that one shares), both passed with `--override-config` from a temporary directory. A devcontainer or compose service that joins another container's network (for a service, one outside the project) gets no alias. If the alias is needed and cannot be added for any other reason (no readable devcontainer.json, a config that cannot be parsed or merged, an override that cannot be written, or `devcontainer up` rejecting it), the grove is `BLIGHTED`. The acorn daemon logs to `~/.orchard-acorn/daemon.log` in the grove.
 
@@ -262,6 +262,7 @@ Acorn is on by default, and a container grove fails to plant if trellis cannot r
 | fence | `FENCE_AGENT_SECRETS_PATH` | File holding the hashes of the per-grove secrets; default `~/.orchard/acorn-secrets`. Run a single fence instance. |
 | trellis | `ORCHARD_ACORN_ENABLED` | Nothing to set: default `true`. `false` leaves container groves without shell or exec. |
 | trellis | `ORCHARD_ACORN_FENCE_CLIENT_SECRET` | The same secret as fence's. `ORCHARD_ACORN_FENCE_CLIENT_ID` defaults to `orchard-trellis`. |
+| trellis | `ORCHARD_GATEWAY_ACORN_URL` | Where every grove reaches the gateway; default `wss://host.docker.internal:8443/acorn/v1/connect`. |
 | trellis | `ORCHARD_ACORN_FENCE_BASE_URL` | Fence's URL; default `http://localhost:7779`. |
 | trellis | `ORCHARD_ACORN_CA_FILE` | Extra CA for acorn to trust, delivered into each grove; readable by trellis. Blank: acorn trusts the image's root certificates, or the public roots it carries when the image has none. |
 | gateway | `GATEWAY_ACORN_PORT` | Listener port; default `8443`. |
@@ -276,10 +277,10 @@ Containers reach the gateway through the engine's host alias, by default `wss://
 
 With the default bind address the port is open on every interface of the gateway host. Allow it from your container networks and block it from everywhere else with the host firewall. The listener answers only `/acorn/v1/connect`, and a connection needs the grove's id and secret.
 
-Each container provider instance has its own `gatewayUrl`. Change it when you change the port:
+Every grove dials the one address in trellis's `orchard.gateway.acorn-url` (`ORCHARD_GATEWAY_ACORN_URL`). It must be a `wss://` URL that every grove can reach, including groves on a remote engine. Change it when you change the port:
 
 ```bash
-trowel provider edit container container --gateway-url wss://host.docker.internal:9443/acorn/v1/connect
+export ORCHARD_GATEWAY_ACORN_URL=wss://host.docker.internal:9443/acorn/v1/connect
 ```
 
 A grove reads it when it next starts.
@@ -289,7 +290,7 @@ A grove reads it when it next starts.
 Connections are always `wss`; there is no plaintext mode. There are two options:
 
 - **Generated CA (default).** The gateway writes a CA to `GATEWAY_ACORN_CA_PATH` (its key beside it, `gateway-ca-key.pem`) and issues a certificate from it at each start, for `localhost`, `host.docker.internal` and `host.containers.internal` only. Point `ORCHARD_ACORN_CA_FILE` at that CA, copying the file if trellis runs on another host. If the listener cannot start (port taken, say), the gateway logs an error and serves VM and pod groves without it.
-- **Your own certificate.** Set `GATEWAY_ACORN_TLS_CERT` and `GATEWAY_ACORN_TLS_KEY`. The certificate must cover the host name in `gatewayUrl`; an engine on another host needs this option. With a private CA, set `ORCHARD_ACORN_CA_FILE` to it; with a public one, leave it blank. Here a listener that cannot start stops the gateway.
+- **Your own certificate.** Set `GATEWAY_ACORN_TLS_CERT` and `GATEWAY_ACORN_TLS_KEY`. The certificate must cover the host name in `orchard.gateway.acorn-url`; an engine on another host needs this option. With a private CA, set `ORCHARD_ACORN_CA_FILE` to it; with a public one, leave it blank. Here a listener that cannot start stops the gateway.
 
 A proxy in front of the listener must pass the WebSocket upgrade and connect to the gateway over TLS. Acorn must then trust the proxy's certificate.
 

@@ -151,14 +151,6 @@ public interface GroveProvider {
     String workspacePath(Plot plot);
 
     /**
-     * The WebSocket URL an in-grove acorn daemon dials to reach this host's gateway, or null
-     * when this provider has no in-grove daemon (VM and pod groves have none).
-     */
-    default String acornGatewayUrl(Plot plot) {
-        return null;
-    }
-
-    /**
      * Verifies the devcontainer CLI on the substrate. Called after the substrate is reachable and
      * cloud-init has finished; see issue #148.
      *

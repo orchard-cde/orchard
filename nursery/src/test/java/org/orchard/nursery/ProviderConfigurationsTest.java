@@ -128,7 +128,7 @@ class ProviderConfigurationsTest {
         assertThat(((QemuConfig) ProviderConfigurations.bind(ProviderType.QEMU_LOCAL, qemu)).machineTypeMapping())
             .isEqualTo(QemuConfig.platformDefaults().machineTypeMapping());
         assertThat(((ContainerConfig) ProviderConfigurations.bind(ProviderType.CONTAINER, container)).machineTypeMapping())
-            .isEqualTo(new ContainerConfig(null, null, null, null).machineTypeMapping());
+            .isEqualTo(new ContainerConfig(null, null, null).machineTypeMapping());
     }
 
     @Test
@@ -146,30 +146,6 @@ class ProviderConfigurationsTest {
             .isEqualTo(Map.of(2, "e2-standard-2", 4, "e2-standard-4", 8, "e2-standard-8"));
         assertThat(((AzureConfig) ProviderConfigurations.bind(ProviderType.AZURE_VM, azure)).machineTypeMapping())
             .isEqualTo(Map.of(2, "Standard_B2s", 4, "Standard_B4ms", 8, "Standard_D8s_v3"));
-    }
-
-    @Test
-    void bind_containerWithoutGatewayUrl_usesTheDefault() {
-        // TestProviderConfigs.full(CONTAINER) predates the gatewayUrl field: existing
-        // stored provider instances must still bind, with the default filled in.
-        ContainerConfig config = (ContainerConfig) ProviderConfigurations.bind(ProviderType.CONTAINER,
-            TestProviderConfigs.full(ProviderType.CONTAINER));
-
-        assertThat(config.gatewayUrl()).isEqualTo(ContainerConfig.DEFAULT_GATEWAY_URL);
-    }
-
-    @Test
-    void containerConfig_blankGatewayUrlIsTheDefault_andRoundTrips() {
-        assertThat(new ContainerConfig(null, null, null, " ").gatewayUrl())
-            .isEqualTo(ContainerConfig.DEFAULT_GATEWAY_URL);
-
-        ContainerConfig config = (ContainerConfig) ProviderConfigurations.bind(ProviderType.CONTAINER,
-            ProviderConfigurations.toConfig(new ContainerConfig(null, "tcp://engine:2375", null,
-                "wss://gw.example:8443/acorn/v1/connect")));
-
-        assertThat(config.gatewayUrl()).isEqualTo("wss://gw.example:8443/acorn/v1/connect");
-        // Rewritten into the grove on every start, so it moves nothing and stays editable.
-        assertThat(config.relocatingFields()).doesNotContainKey("gatewayUrl");
     }
 
     @Test
@@ -378,15 +354,5 @@ class ProviderConfigurationsTest {
     @EnumSource(ProviderType.class)
     void configClass_everyType_isAProviderConfiguration(ProviderType type) {
         assertThat(ProviderConfiguration.class.isAssignableFrom(ProviderConfigurations.configClass(type))).isTrue();
-    }
-
-    @Test
-    void aGatewayUrlThatAcornWouldRefuseIsRejected() {
-        for (String url : new String[] {"ws://gw:8443/acorn/v1/connect", "https://gw:8443/", "wss:///path", "gw:8443"}) {
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> new ContainerConfig(null, null, null, url))
-                .as(url)
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("wss://");
-        }
     }
 }

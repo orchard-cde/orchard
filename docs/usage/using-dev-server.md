@@ -101,7 +101,7 @@ Through the gateway, container groves support shell (with window resize), exec, 
 
 When `dev-server start` runs the gateway it enables acorn, generates a secret for trellis to authenticate to fence with (new at each start, passed in the environment) and hands trellis the gateway's generated CA.
 
-- **Port:** the gateway listens for acorn on `8443`. To change it, export `GATEWAY_ACORN_PORT` before `dev-server start` and set the same port in the instance's `gatewayUrl` (`trowel provider edit container container --gateway-url wss://host.docker.internal:<port>/acorn/v1/connect`).
+- **Port:** the gateway listens for acorn on `8443`. To change it, export `GATEWAY_ACORN_PORT` before `dev-server start` and `ORCHARD_GATEWAY_ACORN_URL=wss://host.docker.internal:<port>/acorn/v1/connect`.
 - **Firewall:** the listener binds `0.0.0.0` so that containers can reach it, which also opens it to your network. Block the port from outside the host. `GATEWAY_ACORN_BIND_ADDRESS` narrows it; `127.0.0.1` does not work.
 - **TLS:** dev-server always uses the generated CA, `~/.orchard/gateway-ca.pem`. Do not set `GATEWAY_ACORN_TLS_CERT` with it: trellis is still pointed at the generated CA, not at yours. For your own certificate, [run the components yourself](using-orchard.md#tls).
 

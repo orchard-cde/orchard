@@ -5,8 +5,6 @@ import org.orchard.core.model.PlotSizes;
 import org.orchard.nursery.MachineTypes;
 import org.orchard.nursery.ProviderConfiguration;
 
-import java.net.URI;
-import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Map;
@@ -17,19 +15,10 @@ import java.util.stream.Stream;
  * Configuration for the container provider: the host directory under which each plot's workspace
  * lives (default {@code ${user.home}/.orchard/plots}), and the engine endpoint ({@code unix://} or
  * {@code tcp://}), null to use the environment's engine, and the memory per CPU count.
- *
- * <p>{@code gatewayUrl} is the WebSocket URL acorn dials inside the grove to reach this host's
- * gateway. It must be a {@code wss://} URL; blank means {@link #DEFAULT_GATEWAY_URL}, the local
- * engine's host alias (see {@code DevcontainerCli} for when it is added to a container). It is
- * rewritten into the grove on every start, so it can be changed while groves exist.
  */
 public record ContainerConfig(Path workspaceRoot, String engineUrl,
-                              Map<Integer, ContainerConfig.MachineShape> machineTypeMapping,
-                              String gatewayUrl)
+                              Map<Integer, ContainerConfig.MachineShape> machineTypeMapping)
     implements ProviderConfiguration<ContainerGroveProvider>, MachineTypes<ContainerConfig.MachineShape> {
-
-    /** The engine's host alias, on the gateway's acorn listener port. */
-    public static final String DEFAULT_GATEWAY_URL = "wss://host.docker.internal:8443/acorn/v1/connect";
 
     public record MachineShape(int memoryMb) {
     }
@@ -48,26 +37,10 @@ public record ContainerConfig(Path workspaceRoot, String engineUrl,
         if (machineTypeMapping == null) {
             machineTypeMapping = DEFAULT_MACHINE_TYPES;
         }
-        if (gatewayUrl == null || gatewayUrl.isBlank()) {
-            gatewayUrl = DEFAULT_GATEWAY_URL;
-        }
-        // acorn dials nothing but wss, and would exit at start on anything else.
-        if (!isWssUrl(gatewayUrl)) {
-            throw new IllegalArgumentException("gatewayUrl must be a wss:// URL with a host: " + gatewayUrl);
-        }
-    }
-
-    private static boolean isWssUrl(String url) {
-        try {
-            URI uri = new URI(url);
-            return "wss".equalsIgnoreCase(uri.getScheme()) && uri.getRawAuthority() != null;
-        } catch (URISyntaxException e) {
-            return false;
-        }
     }
 
     public static ContainerConfig defaults() {
-        return new ContainerConfig(null, null, null, null);
+        return new ContainerConfig(null, null, null);
     }
 
     @Override

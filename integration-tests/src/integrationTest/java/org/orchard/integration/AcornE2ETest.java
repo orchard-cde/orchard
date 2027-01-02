@@ -1,7 +1,6 @@
 package org.orchard.integration;
 
 import org.orchard.api.dto.GroveResponse;
-import org.orchard.api.dto.ProviderInstanceResponse;
 import org.orchard.e2e.ContainerPrerequisiteExtension;
 import org.orchard.e2e.FenceLoginE2ETest;
 import org.orchard.e2e.GroveClient;
@@ -51,7 +50,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -130,6 +128,9 @@ class AcornE2ETest {
     static void acorn(DynamicPropertyRegistry registry) {
         registry.add("orchard.gateway.ssh-port", () -> GATEWAY_SSH_PORT);
         registry.add("orchard.acorn.enabled", () -> true);
+        // Podman resolves this alias by itself; for docker the grove's container is given it.
+        registry.add("orchard.gateway.acorn-url",
+            () -> "wss://host.docker.internal:" + ACORN_PORT + "/acorn/v1/connect");
         registry.add("orchard.acorn.ca-file", CA_FILE::toString);
         registry.add("orchard.acorn.fence.base-url", () -> FENCE_URL);
         registry.add("orchard.acorn.fence.client-secret", () -> TRELLIS_CLIENT_SECRET);
@@ -193,11 +194,6 @@ class AcornE2ETest {
 
     private static void configureContainerProvider(GroveClient groves) {
         groves.configureContainer(SCRATCH.resolve("plots"));
-        ProviderInstanceResponse container = groves.provider("container");
-        Map<String, Object> config = new LinkedHashMap<>(container.config());
-        // Podman resolves this alias by itself; for docker the grove's container is given it.
-        config.put("gatewayUrl", "wss://host.docker.internal:" + ACORN_PORT + "/acorn/v1/connect");
-        groves.updateProvider(container, config);
     }
 
     private void assertSshFeatures(Ssh ssh, String step) throws Exception {

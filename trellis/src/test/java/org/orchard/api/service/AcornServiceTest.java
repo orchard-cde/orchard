@@ -22,6 +22,7 @@ import org.orchard.vine.LocalCommandRunner;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.orchard.trellis.config.GatewayAddress;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -118,13 +119,15 @@ class AcornServiceTest {
     private final List<String> requestedArches = new ArrayList<>();
 
     private AcornProperties properties;
+    private GatewayAddress gateway;
     private AcornService service;
 
     @BeforeEach
     void setUp() {
         properties = new AcornProperties();
+        gateway = new GatewayAddress("localhost", 2222, "wss://gw.example:8443/acorn/v1/connect");
         properties.setEnabled(true);
-        service = new AcornService(properties, fence, arch -> {
+        service = new AcornService(properties, gateway, fence, arch -> {
             requestedArches.add(arch);
             return Optional.of(FAKE_BINARY);
         });
@@ -157,7 +160,6 @@ class AcornServiceTest {
     void start_installsBinaryAndConfigOverStdin_andStartsDetached() {
         EngineContainerPlot plot = enginePlot();
         stubEngineTarget(plot);
-        when(provider.acornGatewayUrl(plot)).thenReturn("wss://gw.example:8443/acorn/v1/connect");
 
         service.start(provider, groveWith(plot), ripeFruit());
 
@@ -281,7 +283,7 @@ class AcornServiceTest {
     }
 
     private AcornService serviceWithBinary(String script) {
-        return new AcornService(properties, fence, arch -> Optional.of(script.getBytes(StandardCharsets.UTF_8)));
+        return new AcornService(properties, gateway, fence, arch -> Optional.of(script.getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test
@@ -360,18 +362,6 @@ class AcornServiceTest {
         if (Files.exists(pid)) {
             ProcessHandle.of(Long.parseLong(Files.readString(pid).trim())).ifPresent(ProcessHandle::destroy);
         }
-    }
-
-    @Test
-    void start_withoutProviderGatewayUrl_usesTheDefault() {
-        EngineContainerPlot plot = enginePlot();
-        stubEngineTarget(plot);
-
-        service.start(provider, groveWith(plot), ripeFruit());
-
-        assertThat(runner.stdins()).anySatisfy(stdin ->
-            assertThat(new String(stdin, StandardCharsets.UTF_8))
-                .contains("\"url\":\"" + AcornService.DEFAULT_GATEWAY_URL + "\""));
     }
 
     @Test

@@ -53,7 +53,7 @@ class ContainerGroveProviderTest {
     @BeforeEach
     void setUp() {
         local = new ScriptedRunner();
-        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(root, null, null, null), mock(FruitGrower.class), local);
+        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(root, null, null), mock(FruitGrower.class), local);
     }
 
     @AfterEach
@@ -104,7 +104,7 @@ class ContainerGroveProviderTest {
     @Test
     void theRouteCarriesThePlotsRuntimeTheFruitsContainerAndTheConfiguredEngine() {
         var remote = new ContainerGroveProvider(UUID.randomUUID(), "remote",
-            new ContainerConfig(root, "tcp://engine:2375", null, null), mock(FruitGrower.class), local);
+            new ContainerConfig(root, "tcp://engine:2375", null), mock(FruitGrower.class), local);
         ContainerPlot plot = planted(PlotState.ROOTED);
         Fruit fruit = Fruit.bud(plot.groveId(), plot.id(), Seed.devcontainer().name("f").image("ubuntu").build())
             .withContainerDetails("c0ffee", List.of())
@@ -164,7 +164,7 @@ class ContainerGroveProviderTest {
     void launch_workspaceRootWithSpace_quotesMkdir() throws Exception {
         Path spaced = root.resolve("with space");
         provider.close();
-        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(spaced, null, null, null), mock(FruitGrower.class), local);
+        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(spaced, null, null), mock(FruitGrower.class), local);
         ContainerPlot plot = draft();
 
         provider.plantSubstrate(plot).get();
@@ -472,7 +472,7 @@ class ContainerGroveProviderTest {
     @Test
     void hostChannel_carriesConfiguredEngineEnv() throws Exception {
         provider.close();
-        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(root, "unix:///tmp/x.sock", null, null),
+        provider = new ContainerGroveProvider(UUID.randomUUID(), "test", new ContainerConfig(root, "unix:///tmp/x.sock", null),
             mock(FruitGrower.class), new ContainerCommandRunner("unix:///tmp/x.sock"));
 
         assertThat(provider.host(planted(PlotState.ROOTED)).execute("printenv DOCKER_HOST").trim())
@@ -550,7 +550,7 @@ class ContainerGroveProviderTest {
     void execTargetAsksForTheHostAliasOnlyWhileAcornIsEnabled() {
         ContainerPlot plot = planted(PlotState.ROOTED);
         assertThat(provider.execTarget(plot).gatewayAlias()).isFalse();
-        try (var enabled = new ContainerGroveProvider(provider.id(), "test", new ContainerConfig(root, null, null, null),
+        try (var enabled = new ContainerGroveProvider(provider.id(), "test", new ContainerConfig(root, null, null),
                 mock(FruitGrower.class), local, true)) {
             assertThat(enabled.execTarget(plot).gatewayAlias()).isTrue();
         }

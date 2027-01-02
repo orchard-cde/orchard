@@ -222,7 +222,7 @@ class ProviderCommandTest {
         assertThat(exit).isZero();
         assertThat(requests).containsExactly("POST " + BASE);
         assertThat(body.get()).isEqualTo("{\"name\":\"local\",\"type\":\"container\",\"config\":{"
-            + "\"workspaceRoot\":\"/srv/plots\",\"engineUrl\":null,\"gatewayUrl\":null,\"machineTypeMapping\":null}}");
+            + "\"workspaceRoot\":\"/srv/plots\",\"engineUrl\":null,\"machineTypeMapping\":null}}");
     }
 
     @Test
@@ -465,26 +465,7 @@ class ProviderCommandTest {
 
         assertThat(exit).isZero();
         assertThat(body.get()).isEqualTo("{\"name\":\"local\",\"type\":\"container\",\"config\":{"
-            + "\"workspaceRoot\":null,\"engineUrl\":null,\"gatewayUrl\":null,\"machineTypeMapping\":null}}");
-    }
-
-    @Test
-    void add_container_sendsGatewayUrl() {
-        int exit = run("add", "container", "--name", "local", "--gateway-url", "wss://gw:8443/acorn/v1/connect");
-
-        assertThat(exit).isZero();
-        assertThat(body.get()).contains("\"gatewayUrl\":\"wss://gw:8443/acorn/v1/connect\"");
-    }
-
-    @Test
-    void edit_container_clearGatewayUrlSendsNull() {
-        listBody = "[{\"id\":\"" + AWS_ID + "\",\"type\":\"container\",\"name\":\"local\",\"isDefault\":false,\"config\":"
-            + "{\"gatewayUrl\":\"wss://gw:8443/acorn/v1/connect\"}," + STAMPS + "}]";
-
-        int exit = run("edit", "container", "local", "--clear-gateway-url");
-
-        assertThat(exit).isZero();
-        assertThat(body.get()).contains("\"gatewayUrl\":null");
+            + "\"workspaceRoot\":null,\"engineUrl\":null,\"machineTypeMapping\":null}}");
     }
 
     @Test
